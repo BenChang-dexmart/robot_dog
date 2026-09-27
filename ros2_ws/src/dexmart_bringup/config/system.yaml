@@ -1,0 +1,22 @@
+/**:
+  ros__parameters:
+    backend: mock
+/dexmart_motor_driver:
+  ros__parameters:
+    motor_can_interface: ""
+    motor_can_bitrate: 1000000
+    motor_tx_policy: RX_ONLY
+    control_rate_hz: 50.0
+    feedback_timeout_sec: 0.35
+    command_timeout_sec: 0.35
+    publish_rate_hz: 50.0
+    diagnostic_rate_hz: 1.0
+/dexmart_hi14_imu_driver:
+  ros__parameters:
+    imu_can_interface: ""
+    imu_can_bitrate: 500000
+    imu_node_id: 8
+    frame_id: imu_link
+    feedback_timeout_sec: 0.25
+    mock_rate_hz: 100.0
+    diagnostic_rate_hz: 2.0

@@ -1,0 +1,78 @@
+// Motor configuration and observed state for one joint slot or detected ID.
+
+
+module dexmart_msgs {
+  module msg {
+    struct MotorStatus {
+      uint8 slot_index;
+
+      string joint_name;
+
+      uint8 motor_id;
+
+      boolean assigned;
+
+      boolean enabled_in_config;
+
+      boolean safety_limits_configured;
+
+      double min_position;
+
+      double max_position;
+
+      double max_velocity;
+
+      double max_torque;
+
+      double max_kp;
+
+      double max_kd;
+
+      string state;
+
+      boolean online;
+
+      boolean feedback_valid;
+
+      boolean feedback_stale;
+
+      double feedback_age_sec;
+
+      double position_delta_rad;
+
+      double position_rad;
+
+      double velocity_rad_s;
+
+      double torque_nm;
+
+      uint8 mos_temp_raw;
+
+      uint8 motor_temp_raw;
+
+      uint8 error_code;
+
+      string error_text;
+
+      boolean fault_latched;
+
+      boolean requested_enable;
+
+      boolean actual_enable_known;
+
+      boolean actual_enabled;
+
+      uint8 mode;
+
+      double target_position;
+
+      double target_velocity;
+
+      double target_kp;
+
+      double target_kd;
+
+      double target_torque_ff;
+    };
+  };
+};

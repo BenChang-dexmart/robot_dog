@@ -1,0 +1,134 @@
+# DEXMART Quadruped ROS 2 Motor + HI14 Drivers
+
+> 繁體中文交付整理與未完成項目：[`docs/HANDOVER_GUIDE_zh-TW.md`](docs/HANDOVER_GUIDE_zh-TW.md)。
+
+This repository provides the current ROS 2 acceptance path for a 12-joint quadruped: PJI106 / OMS2 motors use **Raw MIT over SocketCAN**, and the HI14 is received as CANopen TPDO telemetry. The production GUI talks to ROS 2; it does not own CAN sockets. The active driver milestone is motors + HI14 + GUI. The current inventory also reports a CANopen LiDAR and three USB RealSense D435f cameras, but their ROS 2 integration has not started. There is no Radar subsystem in the current robot scope.
+
+## Current implementation scope
+
+- 12 generic joint slots and one shared SocketCAN owner for the motor bus.
+- Reused Raw MIT codec, motor model, safety validation and SocketCAN transport.
+- ROS motor command arbitration, cyclic scheduling (default 50 Hz), `/joint_states`, status, diagnostics and explicit services.
+- HI14 Node 8 TPDO1–4 receive/decode and `sensor_msgs/Imu` publication.
+- Bilingual English / Traditional Chinese ROS-aware PySide6 GUI with motor, commissioning, IMU and diagnostics pages.
+- Mock-first bringup.
+
+The current hardware inventory reports 12 PJI106/OMS2 motor modules. This does not mean all 12 are connected to one bus or have been discovered: the CAN expansion connector is still pending. All 12 slots remain in configuration and status. Motor ID 6 is the only physically confirmed motor ID; its physical joint is still unknown. No other IDs, leg mapping, directions, zero offsets or joint safety limits have been invented.
+
+The older `cra373_ws` CiA402 prototype is not part of this runtime. Motor CANopen, CiA402, RPDO and TPDO control are not used for PJI106 motors. The HI14 uses its own receive-only CANopen TPDO decoder.
+
+## Architecture
+
+```text
+PySide6 ROS GUI
+      │ ROS topics / services
+      ▼
+Motor Driver Node ───────── HI14 IMU Node
+      │                          │
+Motor Manager / Safety       HI14 decoder
+      │                          │
+50 Hz MIT scheduler          CANopen TPDO RX
+      │                          │
+MIT codec                   SocketCAN RX
+      │                          │
+single SocketCAN owner      configurable IMU CAN interface
+      │                          │
+PJI106 / OMS2 × 12           HI14, Node 8
+```
+
+`can_control/mit_codec.py`, `socketcan_transport.py`, `motor_model.py`, `motor_manager.py`, `panel_safety.py` and `imu_canopen.py` remain the reusable protocol/backend layer. ROS callbacks validate and stage desired state; only the motor scheduler sends cyclic MIT commands. One motor CAN socket serves all configured motors. The IMU driver owns one separate receive socket and has no NMT/SDO/transmit path.
+
+`SocketCANTransport` also takes a non-blocking per-interface advisory file lock. This prevents two DEXMART processes (for example, the ROS motor driver and Direct Debug tool) from opening the same interface concurrently. It does not prevent unrelated utilities or third-party programs from opening/transmitting on that CAN interface.
+
+## ROS workspace
+
+Recorded development environment: ROS 2 **Lyrical**, Python 3.14. From the project root, build the workspace:
+
+```bash
+cd ros2_ws
+source /opt/ros/lyrical/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+```
+
+`dexmart_msgs` uses native ROS IDL inputs. The installed Lyrical `.msg/.srv` adapter corrupts IDL path tuples when the workspace is beneath a non-ASCII directory such as `桌面`; direct IDL generation builds correctly from this project path.
+
+Start both mock drivers and the GUI:
+
+```bash
+# Run from the project root.
+source /opt/ros/lyrical/setup.bash
+source ros2_ws/install/setup.bash
+ros2 launch dexmart_bringup system.launch.py backend:=mock start_gui:=true
+```
+
+The default launch has `backend=mock`, `start_gui=false`, blank CAN interfaces, 1 Mbps motor bitrate, 500 kbps IMU bitrate, HI14 node ID 8, and `motor_tx_policy=RX_ONLY`. It never configures Linux CAN interfaces. Interface names must be supplied only after they are confirmed on the target Robot Linux host.
+
+## ROS interfaces
+
+| Interface | Type | Purpose |
+|---|---|---|
+| `/joint_states` | `sensor_msgs/msg/JointState` | Fresh feedback from assigned, online motors only. Mock Node 6 feedback uses a literal captured frame fixture; missing joints are not fabricated as zero in this topic. |
+| `/motor_status` | `dexmart_msgs/msg/MotorStatusArray` | 12 configured slots, detected IDs, requested state, feedback age, faults, limits and bus health. Actual servo enable is reported as unknown because MIT feedback does not confirm it. |
+| `/motor_commands` | `dexmart_msgs/msg/MotorCommandArray` | Desired state input; all entries pass the same driver-side safety validation. |
+| `/imu/data` | `sensor_msgs/msg/Imu` | HI14 acceleration (mg→m/s²), gyro (deg/s→rad/s), quaternion. |
+| `/imu/euler` | `geometry_msgs/msg/Vector3Stamped` | HI14 debug Euler XYZ values in degrees. |
+| `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | Motor CAN and HI14 rates, freshness, interface counters, faults and quaternion norm. |
+
+Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/discover`, `/motor/safe_feedback_poll`, `/motor/set_mapping`.
+
+Motor command modes are `DISABLED`, `POSITION`, `VELOCITY` and `RAW_MIT`; torque-only mode is not exposed. `Set Zero` is intentionally not exposed. Interface/bitrate inspection is read-only; no node invokes `sudo ip link` or changes a CAN interface.
+
+### Timestamp and axis policy
+
+HI14 TPDOs contain no sensor-origin timestamp in the captured format. `/imu/data` and `/imu/euler` use the host ROS clock timestamp captured at RX. Motor freshness uses host monotonic RX time; `/joint_states` uses the ROS host clock at publication. No IMU axis remap, mounting transform or calibration is applied. HI14 quaternion source order is WXYZ and the ROS quaternion fields are assigned as X, Y, Z, W.
+
+## Motor configuration and safety
+
+`config/motors.json` contains 12 generic slots. Slot 1 is provisionally assigned ID 6 only to record the known device; `mapping_confirmed=false`, `enabled_in_config=false`, and all mechanical/safety values remain null. The ID does not identify a physical leg or joint. The other 11 motor IDs remain unassigned until commissioning.
+
+Command validation rejects NaN/Inf, protocol overrange, absent per-joint limits, stale/offline feedback, faults, disabled configuration and E-stop. Position commands require configured joint position limits. Position UI mode starts at current feedback and has a Use Current Position action. A motor fault latches and blocks further motion. NTC bytes are displayed as raw values; no Celsius conversion is claimed. If a ROS E-stop arrives while TX is `RX_ONLY`, the node latches and clears commands but reports that no FD was sent. Software E-stop is not a physical emergency stop.
+
+Motor 6 manual bench evidence includes Raw MIT communication, FC/FD, a 50 Hz cyclic velocity command and reported physical movement. The regression vector remains command ID `0x006`, feedback ID `0x016`; `v=+1 rad/s`, `Kp=0`, `Kd=1`, `tau_ff=0` encodes as `7F FF 81 F0 00 33 37 FF`. The 2026-09-24 progress report records 144 offline tests passed before the test sources were removed during cleanup. The ROS 2 driver/GUI has not yet controlled the real motor; see [2026-09-24 progress](docs/progress/2026-09-24_hardware_ros2_progress.md) for the hardware/software evidence boundary and unresolved joint-limit behavior.
+
+### Physical CAN transmit lock
+
+The motor driver has an explicit `motor_tx_policy` parameter:
+
+| Policy | Runtime boundary |
+|---|---|
+| `RX_ONLY` | Default. Opens and receives from SocketCAN; all CAN TX, including shutdown disable, is blocked. |
+| `FD_ONLY` | Permits only `FF FF FF FF FF FF FF FD` through the central transport fence. Used for separately approved discovery/safe polling gates. |
+| `MOTION` | Enables explicit operator-requested FC and cyclic MIT control, subject to all driver safety checks. Never the default. |
+
+This is independent of `backend`. Both drivers default to `mock`; real hardware is never selected automatically. For a later **approved** RX-only gate, pass `backend:=socketcan`, confirmed `motor_can_interface:=...`, confirmed `imu_can_interface:=...`, and leave `motor_tx_policy:=RX_ONLY`. A separately approved FD-only gate may use `motor_tx_policy:=FD_ONLY`. `MOTION` must remain disabled until a separate movement gate is approved and commissioned limits are present.
+
+## HI14 data verified from the supplied capture
+
+Node ID 8 uses standard CAN TPDO IDs `0x188`, `0x288`, `0x388`, `0x488`, with DLC 6, 6, 6 and 8. Captured data represented approximately 100 Hz per TPDO and decoded to acceleration `(1, 16, 998) mg`, angular rate `(0, -0.3, 0) deg/s`, Euler `(-0.12, 0.93, 0.70) deg`, quaternion `(0.9996, 0.0082, -0.0010, 0.0061)` in WXYZ order. RX-only physical validation was performed earlier; this implementation does not repeat it.
+
+The earlier HI14 validation used `can0` at 500 kbps while motors were unplugged. That is not the final bus assignment. `imu_can_interface` remains configurable; `can1` is only a possible future assignment and must be confirmed on the full robot.
+
+## Package layout
+
+```text
+.                                  # Quadruped project root
+├── can_control/                 # Reusable MIT, safety, CAN, HI14, ROS nodes and GUI
+├── config/motors.json           # 12 generic slots; known ID 6 only
+├── docs/                        # Architecture, progress and evidence
+└── ros2_ws/src/
+    ├── can_control -> ../..     # Existing package, reused in the workspace
+    ├── dexmart_msgs/             # Motor/status messages and safety services
+    └── dexmart_bringup/          # Mock-first launch and configurable parameters
+```
+
+## Current evidence and limitations
+
+- 12 motor modules are reported in the hardware inventory, but the expansion connector has not arrived. Full-bus discovery, duplicate-ID checking and simultaneous 12-motor operation have not been commissioned.
+- Motor ID 6 has manually demonstrated Raw MIT velocity movement, including visible movement under a short 60 RPM command at one joint position. The position-dependent joint stop remains `JOINT_LIMIT_SOURCE_UNRESOLVED`; this does not establish a safe velocity/limit profile for any joint.
+- Motor 6 physical joint, direction, zero and safe limits remain unknown. Production Robot Linux identity, native CAN hardware, motor/IMU interface assignment and simultaneous bus topology remain to be confirmed.
+- HI14 Gate A passed as standalone RX-only on `can0` at 500 kbps while motors were disconnected. This is not a final interface assignment.
+- Motor feedback IDs above `0x0F` remain `SPEC_UNRESOLVED_HIGH_MOTOR_ID_FEEDBACK`; runtime support remains `0x01`–`0x0F`.
+- The physical Motor 6 checks were manual bench tests outside the ROS 2 path. ROS 2 real-CAN motor control remains unverified; offline/mock tests do not count as hardware acceptance.
+- LiDAR is reported as CANopen, but its model, bitrate, Node ID, PDO mapping and data format are unknown. Three D435f cameras are reported present; camera integration has not started. No Radar is in scope.
+- No drive EEPROM write or Set Zero was performed in the documented tests. This documentation update did not open CAN or transmit frames.

@@ -1,0 +1,14 @@
+// Batched desired command state; the driver validates and schedules it.
+
+#include "dexmart_msgs/msg/MotorCommand.idl"
+#include "std_msgs/msg/Header.idl"
+
+module dexmart_msgs {
+  module msg {
+    struct MotorCommandArray {
+      std_msgs::msg::Header header;
+
+      sequence<dexmart_msgs::msg::MotorCommand> commands;
+    };
+  };
+};

@@ -1,0 +1,19 @@
+// Save a manually commissioned local joint_name-to-motor_id mapping.
+
+
+module dexmart_msgs {
+  module srv {
+    struct SetMotorMapping_Request {
+      uint8 slot_index;
+
+      uint8 motor_id;
+
+      string joint_name;
+    };
+    struct SetMotorMapping_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

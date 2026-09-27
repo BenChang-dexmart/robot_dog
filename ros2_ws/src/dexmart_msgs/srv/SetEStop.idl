@@ -1,0 +1,15 @@
+// Latch or reset software E-stop; never a substitute for physical E-stop.
+
+
+module dexmart_msgs {
+  module srv {
+    struct SetEStop_Request {
+      boolean stop;
+    };
+    struct SetEStop_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

@@ -1,0 +1,9 @@
+{"event": "SAFETY_READ_START", "channel": "can0", "bitrate": 1000000, "node_id": 6}
+{"can_id": "0x606", "data": "40 03 30 05 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3003:05"}
+{"event": "SDO_TX_SUBMITTED", "label": "3003:05", "submitted_monotonic_ns": 10427345455439}
+{"can_id": "0x586", "data": "4B 03 30 05 64 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3003:05", "received_monotonic_ns": 10427346112593, "timestamp": 1790219855.5490606}
+{"event": "PARAMETER", "name": "03-05", "raw": "64 00", "value": 100}
+{"can_id": "0x606", "data": "40 05 30 1E 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3005:1E"}
+{"event": "SDO_TX_SUBMITTED", "label": "3005:1E", "submitted_monotonic_ns": 10427346285129}
+{"can_id": "0x586", "data": "4B 05 30 1E 01 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3005:1E", "received_monotonic_ns": 10427346846471, "timestamp": 1790219855.549845}
+{"event": "PARAMETER", "name": "05-30", "raw": "01 00", "value": 1}

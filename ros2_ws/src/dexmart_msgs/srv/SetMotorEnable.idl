@@ -1,0 +1,17 @@
+// Explicit single-joint enable or disable request.
+
+
+module dexmart_msgs {
+  module srv {
+    struct SetMotorEnable_Request {
+      string joint_name;
+
+      boolean enable;
+    };
+    struct SetMotorEnable_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

@@ -1,0 +1,2 @@
+python-can[gs-usb]>=4.6,<5
+PySide6>=6.9,<7

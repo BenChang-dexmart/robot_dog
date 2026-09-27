@@ -1,0 +1,15 @@
+// Explicitly start or stop the low-rate FD-only disabled feedback poll.
+
+
+module dexmart_msgs {
+  module srv {
+    struct SetSafePoll_Request {
+      boolean enable;
+    };
+    struct SetSafePoll_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

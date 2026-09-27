@@ -1,0 +1,146 @@
+"""Read-only Linux SocketCAN interface inspection used by Raw MIT tools."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import subprocess
+
+from .socketcan_transport import SocketCANTransport
+
+
+class CLIError(RuntimeError):
+    """Raised for unavailable interfaces or incomplete hardware confirmations."""
+
+
+@dataclass(frozen=True)
+class InterfaceStatus:
+    channel: str
+    operstate: str
+    bitrate: int | None
+    listen_only: bool | None = None
+    can_state: str | None = None
+    rx_packets: int | None = None
+    tx_packets: int | None = None
+    rx_errors: int | None = None
+    tx_errors: int | None = None
+    rx_dropped: int | None = None
+    tx_dropped: int | None = None
+    bus_error_count: int | None = None
+
+
+def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
+    """Parse one ``ip -json -details link`` result without changing the link."""
+
+    try:
+        links = json.loads(output)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise CLIError("Could not parse CAN interface status from ip") from exc
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        raise CLIError(f"Could not find exactly one interface named {channel}")
+
+    link = links[0]
+    link_info = link.get("linkinfo") or {}
+    if link.get("ifname") != channel or link.get("link_type") != "can" or link_info.get("info_kind") != "can":
+        raise CLIError(f"{channel} is not a Linux SocketCAN interface")
+
+    info_data = link_info.get("info_data") or {}
+    bittiming = info_data.get("bittiming") or {}
+    bitrate = bittiming.get("bitrate")
+    if isinstance(bitrate, bool) or not isinstance(bitrate, int) or bitrate <= 0:
+        bitrate = None
+    ctrlmode = info_data.get("ctrlmode")
+    listen_only = None
+    if isinstance(ctrlmode, list):
+        listen_only = any(isinstance(mode, str) and mode.upper() == "LISTEN-ONLY" for mode in ctrlmode)
+    elif isinstance(ctrlmode, str):
+        listen_only = ctrlmode.upper() == "LISTEN-ONLY"
+    elif isinstance(ctrlmode, dict):
+        mode = ctrlmode.get("listen-only", ctrlmode.get("listen_only"))
+        if isinstance(mode, bool):
+            listen_only = mode
+        elif isinstance(mode, str) and mode.lower() in {"on", "off", "true", "false", "1", "0"}:
+            listen_only = mode.lower() in {"on", "true", "1"}
+    elif isinstance(info_data.get("ctrlmode_supported"), list) and "LISTEN-ONLY" in info_data["ctrlmode_supported"]:
+        # iproute2 omits ctrlmode entirely when no controller mode is enabled.
+        listen_only = False
+    operstate = link.get("operstate")
+    if not isinstance(operstate, str):
+        raise CLIError(f"Could not determine operational state for {channel}")
+    state = info_data.get("state")
+    can_state = state.upper() if isinstance(state, str) else None
+
+    stats = link.get("stats64") or link.get("stats") or {}
+    rx_stats = stats.get("rx") or {}
+    tx_stats = stats.get("tx") or {}
+    can_stats = info_data.get("can_stats") or link.get("can_stats") or {}
+
+    def counter(*values: object) -> int | None:
+        for value in values:
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+        return None
+
+    bus_error_count = counter(
+        can_stats.get("bus_error"),
+        can_stats.get("bus_errors"),
+        info_data.get("bus_error_count"),
+        info_data.get("bus_errors"),
+    )
+    if bus_error_count is None:
+        berr = info_data.get("berr_counter")
+        if isinstance(berr, dict):
+            bus_error_count = counter(berr.get("bus_error"), berr.get("bus_errors"))
+
+    return InterfaceStatus(
+        channel=channel,
+        operstate=operstate,
+        bitrate=bitrate,
+        listen_only=listen_only,
+        can_state=can_state,
+        rx_packets=counter(rx_stats.get("packets"), stats.get("rx_packets")),
+        tx_packets=counter(tx_stats.get("packets"), stats.get("tx_packets")),
+        rx_errors=counter(rx_stats.get("errors"), stats.get("rx_errors")),
+        tx_errors=counter(tx_stats.get("errors"), stats.get("tx_errors")),
+        rx_dropped=counter(rx_stats.get("dropped"), stats.get("rx_dropped")),
+        tx_dropped=counter(tx_stats.get("dropped"), stats.get("tx_dropped")),
+        bus_error_count=bus_error_count,
+    )
+
+
+def inspect_interface(channel: str) -> InterfaceStatus:
+    """Read the current SocketCAN interface state with ``ip``."""
+
+    SocketCANTransport(channel)
+    try:
+        result = subprocess.run(
+            ["ip", "-json", "-details", "-statistics", "link", "show", "dev", channel],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        raise CLIError("Could not run ip to inspect the CAN interface") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"ip exited with status {result.returncode}"
+        raise CLIError(f"Could not inspect {channel}: {detail}")
+    return parse_interface_status(channel, result.stdout)
+
+
+def require_ready_interface(status: InterfaceStatus, confirmed_bitrate: int) -> None:
+    if status.operstate != "UP":
+        raise CLIError(f"{status.channel} is {status.operstate}; configure it only after bitrate is verified")
+    if status.bitrate is None:
+        raise CLIError(f"{status.channel} has no active bitrate")
+    if status.bitrate != confirmed_bitrate:
+        raise CLIError(
+            f"{status.channel} bitrate is {status.bitrate}, not the confirmed {confirmed_bitrate} bit/s"
+        )
+
+
+def require_transmit_ready_interface(status: InterfaceStatus, confirmed_bitrate: int) -> None:
+    require_ready_interface(status, confirmed_bitrate)
+    if status.listen_only is True:
+        raise CLIError(f"{status.channel} is in hardware listen-only mode; CAN transmission is disabled")
+    if status.listen_only is not False:
+        raise CLIError(f"{status.channel} hardware listen-only state is unknown; refusing CAN transmission")

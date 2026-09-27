@@ -1,0 +1,60 @@
+// Motor bus health and all configured/detected motor state.
+
+#include "dexmart_msgs/msg/MotorStatus.idl"
+#include "std_msgs/msg/Header.idl"
+
+module dexmart_msgs {
+  module msg {
+    struct MotorStatusArray {
+      std_msgs::msg::Header header;
+
+      string backend;
+
+      string bus_interface;
+
+      string tx_policy;
+
+      string interface_operstate;
+
+      string bus_state;
+
+      uint32 bitrate;
+
+      uint64 interface_rx_packets;
+
+      uint64 interface_tx_packets;
+
+      uint64 bus_error_count;
+
+      boolean tx_authorized;
+
+      boolean estop_latched;
+
+      boolean scheduler_running;
+
+      uint8 configured_count;
+
+      uint8 online_count;
+
+      uint8 fault_count;
+
+      double rx_rate_hz;
+
+      double tx_rate_hz;
+
+      uint64 rx_total;
+
+      uint64 tx_total;
+
+      uint64 rx_errors;
+
+      uint64 tx_errors;
+
+      uint64 rx_dropped;
+
+      uint64 tx_dropped;
+
+      sequence<dexmart_msgs::msg::MotorStatus> motors;
+    };
+  };
+};

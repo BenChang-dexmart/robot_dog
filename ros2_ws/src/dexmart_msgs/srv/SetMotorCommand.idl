@@ -1,0 +1,16 @@
+// Stage one desired motor command through the driver safety boundary.
+
+#include "dexmart_msgs/msg/MotorCommand.idl"
+
+module dexmart_msgs {
+  module srv {
+    struct SetMotorCommand_Request {
+      dexmart_msgs::msg::MotorCommand command;
+    };
+    struct SetMotorCommand_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

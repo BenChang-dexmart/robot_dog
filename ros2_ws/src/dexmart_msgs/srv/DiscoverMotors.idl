@@ -1,0 +1,15 @@
+// Explicit motor discovery service. Real backend probes only after operator request.
+
+
+module dexmart_msgs {
+  module srv {
+    struct DiscoverMotors_Request {
+      uint8 structure_needs_at_least_one_member;
+    };
+    struct DiscoverMotors_Response {
+      boolean success;
+
+      string message;
+    };
+  };
+};

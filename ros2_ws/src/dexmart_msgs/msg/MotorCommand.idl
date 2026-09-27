@@ -1,0 +1,28 @@
+// DEXMART motor command interface. Mode constants are part of this wire API.
+
+
+module dexmart_msgs {
+  module msg {
+    module MotorCommand_Constants {
+      const uint8 DISABLED = 0;
+      const uint8 POSITION = 1;
+      const uint8 VELOCITY = 2;
+      const uint8 RAW_MIT = 3;
+    };
+    struct MotorCommand {
+      string joint_name;
+
+      uint8 mode;
+
+      double position;
+
+      double velocity;
+
+      double kp;
+
+      double kd;
+
+      double torque_ff;
+    };
+  };
+};
