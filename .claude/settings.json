@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(cansend *)",
+      "Bash(ip link set *)",
+      "Bash(sudo ip link *)"
+    ],
+    "allow": [
+      "Bash(colcon build *)",
+      "Bash(candump *)",
+      "Bash(ip -br link *)",
+      "Bash(pytest *)",
+      "Bash(python3 -m pytest *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/can_guard.py\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_context.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
