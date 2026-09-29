@@ -51,6 +51,7 @@
 | P-7 | 舊 `can0`／`gs_usb`／`1 Mbps` 是 bench 專用，不是量產介面分配 | progress §8、`docs/PROJECT_PLAN.md` | 不寫死；介面名稱須由操作員在目標主機確認 |
 | P-8 | 把 `sandbox.failIfUnavailable: true` 寫進設定前沒確認沙箱能起來：設定**即時**套用，沙箱起不來時該 session 的 Bash 全數失敗，新 session 也會拒絕啟動 | 2026-09-29 實際發生：錯誤 `apply-seccomp: write /proc/self/setgroups`，根因是 Ubuntu 內建 AppArmor `bwrap-userns-restrict` 擋下巢狀 user namespace；單層 `bwrap --unshare-user` 能跑不代表沙箱能起來 | 先裝 `bubblewrap`／`socat`、換 AppArmor `bwrap` profile，並確認沙箱起得來，再寫入設定；細節在 `~/claude-harness/README.md`（機器本地） |
 | P-9 | 在沙箱內跑 `git status` 會多出 `.bashrc`、`.gitconfig`、`.mcp.json`、`.idea` 等未追蹤項目 | 這些是沙箱遮蔽用的 `/dev/null` 掛載點，只存在於沙箱視圖（從沙箱外 Read 確認磁碟上不存在） | 不要 stage 它們；判斷真實 git 狀態時忽略這些名稱 |
+| P-10 | `JOINT_LIMIT_SOURCE_UNRESOLVED` 過轉的後果不是理論風險，且各顆外殼材質不同、後果差很大：ID 9（RL_calf）**塑膠外殼**過轉裂開、**連接的金屬腳機構件也彎曲變形**（馬達本身仍可正常動作，但機構完整性未確認）；ID 6（FR_calf）**金屬外殼**同樣卡住只會咖咖聲、不裂不彎。其餘馬達外殼材質未知 | 2026-09-29 深夜操作員在另一台機器用 UART＋A_HMI 對 ID 9 動作測試時實際發生（人工觀察，硬體損壞）；`docs/HANDOFF.md` §2 | 阻塞條件不因換機器／換工具（ROS2、node6_cli、A_HMI 皆同）而失效；個別 commissioning 前不假設外殼材質或機構強度，逐顆確認；彎曲的機構件用於後續組裝前需先確認是否要更換/校正 |
 
 ## 5. 被取代的結論（保留追溯）
 

@@ -38,6 +38,24 @@
 - **手動 FD-ping 掃描**（Claude 直接用 python-can 發送 8-byte Exit Motor Mode frame `FF FF FF FF FF FF FF FD` 給各 ID，監聽 `motor_id+0x10` 回覆並用 `mit_codec.decode_feedback` 解碼；**這不是經過 ROS 2 driver，也不是 `node6_cli` 或 `/motor/discover` service**，純屬本 session 的人工 bench 觀察）：確認在線 ID 與當時位置見下表。第一次嘗試對 1/2/3/4/7/8/9 掃描時，FD frame 誤寫成 9 bytes，導致 `can0` bus-off（DOWN），由操作員 `sudo ip link set can0 down/up` 復原；修正為正確的 8-byte frame 後未再發生。
 - **操作員口頭補充（未經進一步硬體驗證）**：所有 calf 馬達（3、6、9 對應）疑似原廠/A_HMI 出貨時都設定成 ID 6；RL_calf 已由操作員在 A_HMI 改回 9 並重新上電生效。RR_calf（應為 ID 3）與 FR_calf（應為 ID 6）目前個別實際設定值未經逐一確認——如果還有兩顆同時是 6，之後再次同時上電會有 ID 衝突風險，未來個別 commissioning 時需先確認每顆的 A_HMI 設定值。
 
+### ⚠️ 2026-09-29 深夜安全事件：ID 9（RL_calf）過轉，塑膠外殼裂開
+
+操作員在**另一台機器**用 UART + A_HMI 直接對 ID 9 下指令做動作測試（不經過本 repo 的 ROS 2 / CAN guard / `node6_cli`，Claude 沒有執行或協助規劃這次動作命令，僅先前提供過 A_HMI 介面與 UART 接線的文件查詢）。操作員回報：**轉動超過馬達應有角度，機器狗的塑膠外殼被撐裂**；過程中只有咖咖聲，沒有立即斷裂到讓馬達自由轉動。
+
+**重要新事實——外殼材質因馬達而異，過轉後果差異很大：**
+- **ID 9（RL_calf）：塑膠外殼** → 過轉直接**裂開**（本次實際發生，硬體損壞，人工觀察）。
+- **ID 6（FR_calf）：金屬外殼** → 同樣卡住情形只會有咖咖聲，沒有裂開（先前 bench 觀察，progress §5–6）。
+- 其餘馬達（1–5、7、8、10–12）外殼材質**未知**，不可假設是金屬或塑膠。
+
+**這件事直接印證 `JOINT_LIMIT_SOURCE_UNRESOLVED` 的風險是真實的、會造成實體損壞**，不是理論上的謹慎。即使動作是在另一台機器、透過 A_HMI／UART 執行、不經過本專案的軟體圍籬，阻塞條件本身（原因不明前不做進一步動作測試）沒有因為「換一台機器/換一個工具」而失效——因為受影響的是同一批實體馬達與外殼。
+
+**損壞範圍（操作員回報，2026-09-29 深夜）：** 馬達本身**仍可正常動作**（伺服、回授正常）；但**塑膠外殼與金屬腳的機構件有彎曲變形**。也就是說這不只是外殼美觀受損，連接的金屬結構件也被過轉的力矩帶動變形——實際機構完整性（是否影響後續組裝、關節行程、對位精度）**未確認**。
+
+**待確認：**
+- 彎曲的金屬腳機構件是否需要更換或校正，才能繼續用於後續 commissioning／組裝
+- 過轉時的角度、方向、速度（如果操作員有印象或 A_HMI 監視資料/數據紀錄器有存檔）
+- 其餘 calf（3、6）及其他關節的外殼材質與機構強度，供風險評估
+
 ## 3. 已驗證事項
 
 **硬體（2026-09-24，非本 session，主要位置 progress §9）：** HI14 獨立 RX-only Gate A `VERIFIED`（`can0`、500 kbps、馬達拔除）；Motor 6 Raw MIT 通訊、FC、FD、50 Hz 週期命令 `VERIFIED`（人工 bench，**不是** ROS 2 driver）；60 RPM 位置相依運動為 `OBSERVED`。範圍限制與其餘項目（含 `UNVERIFIED`／`UNKNOWN`／`BLOCKED`）以 progress §9 為準，本檔不複製。
