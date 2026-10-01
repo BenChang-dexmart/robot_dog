@@ -1,0 +1,14 @@
+[start] tx_policy=FD_ONLY bus_state=ERROR-ACTIVE tx_authorized=True feedback_valid(id: age_s)={} rx_total=0 tx_total=0 interface_tx_packets=0
+discover: success=True 'FD-only discovery started for IDs 0x01-0x0F; no Enable, Zero or MIT motion is sent.'
+safe poll on: success=True 'Safe disabled polling active at 5 Hz per known motor; FD only.'
+[after discovery] tx_policy=FD_ONLY bus_state=ERROR-ACTIVE tx_authorized=True feedback_valid(id: age_s)={6: 1.15} rx_total=1 tx_total=15 interface_tx_packets=15
+[after discovery] diagnostics level=b'\x00' message='SocketCAN motor RX active; motion remains explicitly gated' can_state=ERROR-ACTIVE error_passive_count=0 bus_off_count=0
+[after 10 s polling] tx_policy=FD_ONLY bus_state=ERROR-ACTIVE tx_authorized=True feedback_valid(id: age_s)={6: 0.01} rx_total=48 tx_total=434 interface_tx_packets=432
+[after 10 s polling] diagnostics level=b'\x00' message='SocketCAN motor RX active; motion remains explicitly gated' can_state=ERROR-ACTIVE error_passive_count=0 bus_off_count=0
+joint_states: 496 messages in 10 s; joints: ['FR_calf']
+safe poll off: success=True 'Safe disabled polling stopped.'
+[3 s after polling stopped] tx_policy=FD_ONLY bus_state=ERROR-ACTIVE tx_authorized=True feedback_valid(id: age_s)={6: 3.06} rx_total=48 tx_total=435 interface_tx_packets=435
+[3 s after polling stopped] diagnostics level=b'\x00' message='SocketCAN motor RX active; motion remains explicitly gated' can_state=ERROR-ACTIVE error_passive_count=0 bus_off_count=0
+e_stop stop=true: success=True 'Software E-stop latched, targets cleared, best-effort FD disable requested.'
+estop_latched after stop: True
+e_stop stop=false: success=True 'Software E-stop reset; motors remain disabled.'

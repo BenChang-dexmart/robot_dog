@@ -1,0 +1,1 @@
+docs/checklists/ros_gate_b.sh noload | 2026-10-01T09:27:54+08:00 | iface=can0 tx_policy=FD_ONLY domain=78 | logs

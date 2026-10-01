@@ -1,0 +1,6 @@
+trial,p0_rad,stop_reason,first_move_tff_Nm,first_move_t_s,through_tff_Nm,max_fb_tau_Nm,max_travel_deg
+1,-0.99040,moved through,0.55,1.11,0.90,0.95,4.00
+2,-0.90231,moved through,0.77,1.55,0.83,0.81,4.03
+3,-0.82526,moved through,0.87,1.74,2.00,2.10,4.00
+4,-0.75807,moved through,1.73,3.46,2.71,2.86,4.02
+5,-0.69381,moved through,2.30,4.59,2.66,2.80,4.01

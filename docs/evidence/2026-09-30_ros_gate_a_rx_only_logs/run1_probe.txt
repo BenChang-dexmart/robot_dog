@@ -1,0 +1,165 @@
+== nodes
+WARNING: Be aware that there are nodes in the graph that share an exact name, which can have unintended side effects.
+/dexmart_hi14_imu_driver
+/dexmart_hi14_imu_driver
+/dexmart_motor_driver
+/dexmart_motor_driver
+== params
+String value is: RX_ONLY
+String value is: mock
+String value is: 
+== diagnostics
+header:
+  stamp:
+    sec: 1790761039
+    nanosec: 435987978
+  frame_id: ''
+status:
+- level: "\x01"
+  name: dexmart/motor_can
+  message: CAN state ERROR-PASSIVE; motor TX interlocked
+  hardware_id: can0
+  values:
+  - key: backend
+    value: socketcan
+  - key: tx_policy
+    value: RX_ONLY
+  - key: tx_authorized
+    value: 'false'
+  - key: interface
+    value: can0
+  - key: interface_operstate
+    value: UP
+  - key: can_state
+    value: ERROR-PASSIVE
+  - key: bitrate
+    value: '1000000'
+  - key: expected_bitrate
+    value: '1000000'
+  - key: control_rate_hz
+    value: '50'
+  - key: rx_rate_hz
+    value: '0.000'
+  - key: tx_rate_hz
+    value: '0.000'
+  - key: rx_total
+    value: '0'
+  - key: tx_total
+    value: '0'
+  - key: malformed_rx
+    value: '0'
+  - key: unknown_rx
+    value: '0'
+  - key: transport_errors
+    value: '0'
+  - key: configured_motors
+    value: '9'
+  - key: online_motors
+    value: '0'
+  - key: faulted_motors
+    value: '0'
+  - key: estop_latched
+    value: 'false'
+  - key: scheduler_running
+    value: 'true'
+  - key: scheduler_faults
+    value: '0'
+  - key: enable_keepalive_hz
+    value: '5'
+  - key: rejected_commands
+    value: '0'
+  - key: interface_rx_packets
+    value: '509'
+  - key: interface_tx_packets
+    value: '252'
+  - key: interface_rx_errors
+    value: '0'
+  - key: interface_tx_errors
+    value: '0'
+  - key: interface_rx_dropped
+    value: '0'
+  - key: interface_tx_dropped
+    value: '0'
+  - key: bus_error_count
+    value: unknown
+---
+== motor_status
+failed to create timer: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at ./src/rcl/guard_condition.c:60
+== joint_states (5s)
+joint rc=124
+== lock
+drwx------ 19 ben.chang@dexmart.local domain users@dexmart.local 700 Sep 30 10:55 .
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local 152 Sep 30 08:59 .mutter-Xwaylandauth.FZDKW3
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 08:59 at-spi
+srw-rw-rw-  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 bus
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 17:26 cc-socks
+drwx------  3 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 08:59 dbus-1
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 17:33 dconf
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 10:55 dexmart_socketcan_can0.lock
+dr-x------  2 ben.chang@dexmart.local domain users@dexmart.local   0 Jan  1  1970 doc
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 08:59 gcr
+prw-r--r--  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 gnome-session-leader-fifo
+drwx------  3 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 08:59 gnome-shell
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local 160 Sep 30 08:59 gnupg
+dr-x------  2 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 gvfs
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 11:55 gvfsd
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 08:59 keyring
+srw-------  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 openssh_agent
+srw-rw-rw-  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 pipewire-0
+srw-rw-rw-  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 pipewire-0-manager
+-rw-r-----  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 pipewire-0-manager.lock
+-rw-r-----  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 pipewire-0.lock
+srw-rw-rw-  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 pk-debconf-socket
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 08:59 pulse
+drwx------  3 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 09:00 snap.firmware-updater
+drwx------  3 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 08:59 snap.prompting-client
+drwx------  3 ben.chang@dexmart.local domain users@dexmart.local  80 Sep 30 08:59 snap.snapd-desktop-integration
+srw-rw-rw-  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 snapd-session-agent.socket
+drwxr-xr-x  2 ben.chang@dexmart.local domain users@dexmart.local  60 Sep 30 08:59 speech-dispatcher
+drwxr-xr-x  7 ben.chang@dexmart.local domain users@dexmart.local 220 Sep 30 08:59 systemd
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 update-notifier.pid
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 09:01 vscode-0335d479-1.13-main.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 09:02 vscode-git-beb9f1babd.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 wayland-0
+-rw-r-----  1 ben.chang@dexmart.local domain users@dexmart.local   0 Sep 30 08:59 wayland-0.lock
+-r--r--r--  1 ben.chang@dexmart.local domain users@dexmart.local      11 Sep 30 08:59 .X0-lock
+-r--r--r--  1 ben.chang@dexmart.local domain users@dexmart.local      11 Sep 30 08:59 .X1-lock
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local 1072864 Sep 30 09:05 .bun-1294801159-a1212b5d50aa759b.node
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local   43973 Sep 30 12:38 .com.google.Chrome.HZrEwa
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      40 Sep 30 16:07 cc-daemon-1294801159
+drwx------ 12 ben.chang@dexmart.local domain users@dexmart.local     460 Sep 30 17:27 claude-1294801159
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      80 Sep 30 16:09 com.google.Chrome.6Hdg4r
+-rw-r--r--  1 ben.chang@dexmart.local domain users@dexmart.local    4966 Sep 30 09:02 exthost-0a84cb.cpuprofile
+-rw-r--r--  1 ben.chang@dexmart.local domain users@dexmart.local   19792 Sep 30 10:03 exthost-40d7f2.cpuprofile
+-rw-r--r--  1 ben.chang@dexmart.local domain users@dexmart.local  124663 Sep 30 10:20 exthost-ab5c42.cpuprofile
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local    1430 Sep 30 15:01 krb5cc_1294801159_TekIw3
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     366 Sep 30 17:31 launch_params_05apeni_
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     366 Sep 30 17:36 launch_params_1j3t34va
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 17:17 launch_params_5is_92ol
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 17:31 launch_params_62dblm9_
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 13:55 launch_params_76lyd9mz
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 17:36 launch_params_8ff3sm5z
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 17:18 launch_params_8fghfqt2
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     366 Sep 30 17:17 launch_params_9a58xj4c
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     366 Sep 30 17:18 launch_params_gmxymcmd
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     375 Sep 30 13:55 launch_params_hpkxjn6s
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local      78 Sep 30 17:36 launch_params_pwag22ll
+-rw-------  1 ben.chang@dexmart.local domain users@dexmart.local     375 Sep 30 17:36 launch_params_rr_2nbvg
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      60 Sep 30 09:02 mcp-dYpmST
+drwxr-xr-x  3 ben.chang@dexmart.local domain users@dexmart.local      60 Sep 30 09:02 node-compile-cache
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      40 Sep 30 15:59 pyright-187649-NwAVCTt5dhOB
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      40 Sep 30 10:02 pyright-20054-peIjyXiGYdDK
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      40 Sep 30 10:04 pyright-21082-N4btbAaPfAJE
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      40 Sep 30 17:06 pyright-251366-n8yZpkZuhuRD
+drwx------  5 ben.chang@dexmart.local domain users@dexmart.local     120 Sep 30 17:29 pytest-of-ben.chang@dexmart.local
+drwxr-xr-x  3 ben.chang@dexmart.local domain users@dexmart.local      60 Sep 30 10:03 python-languageserver-cancellation
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 15:06 srt-mux-104391-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 14:00 srt-mux-104392-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 14:00 srt-mux-104395-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 14:42 srt-mux-142752-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 15:20 srt-mux-167634-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 09:05 srt-mux-6280-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 12:53 srt-mux-75639-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 13:35 srt-mux-95642-0.sock
+srwxr-xr-x  1 ben.chang@dexmart.local domain users@dexmart.local       0 Sep 30 09:19 srt-mux-9934-0.sock
+drwx------  2 ben.chang@dexmart.local domain users@dexmart.local      60 Sep 30 09:01 vscode-ah-00509b7afd92

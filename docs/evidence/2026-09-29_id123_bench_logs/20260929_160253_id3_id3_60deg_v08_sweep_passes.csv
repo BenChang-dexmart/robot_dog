@@ -1,0 +1,5 @@
+pass,dir,end_reason,p_start,p_end,dur_s,peak_load_Nm,peak_load_at_p,moving_mean_load_Nm
+1,-1,reached limit,1.2577,0.2153,2.00,0.01,1.0319,-0.17
+2,1,reached limit,0.2153,1.2460,2.00,0.40,1.2077,0.21
+3,-1,reached limit,1.2460,0.2085,2.00,0.01,1.2462,-0.17
+4,1,reached limit,0.2085,1.2418,2.00,0.45,0.2230,0.21

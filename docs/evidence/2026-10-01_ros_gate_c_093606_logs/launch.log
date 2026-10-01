@@ -1,0 +1,10 @@
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-10-01-09-36-35-712931-dexmart-006-TravelMate-P259-G2-M-16978
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [17015]
+[INFO] [dexmart_imu_driver-2]: process started with pid [17016]
+[INFO] [dexmart_ros_gui-3]: process started with pid [17017]
+[dexmart_imu_driver-2] [INFO] [1790818599.170934408] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only
+[dexmart_motor_driver-1] [INFO] [1790818599.940993904] [dexmart_motor_driver]: Motor CAN bus can0 healthy: can0 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (MOTION)
+[dexmart_motor_driver-1] [INFO] [1790818600.305587345] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can0, slots=12, control_rate=50 Hz
+[dexmart_ros_gui-3] /usr/bin/python3: symbol lookup error: /snap/core20/current/lib/x86_64-linux-gnu/libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE
+[ERROR] [dexmart_ros_gui-3]: process has died [pid 17017, exit code 127, cmd '/home/ben.chang@dexmart.local/桌面/Dexmart/中研院機器狗/ros2_ws/install/can_control/lib/can_control/dexmart_ros_gui --ros-args -r __node:=dexmart_ros_gui'].

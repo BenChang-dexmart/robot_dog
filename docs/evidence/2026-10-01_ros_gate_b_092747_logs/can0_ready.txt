@@ -1,0 +1,1 @@
+can0 after reset: UP ERROR-ACTIVE 1000000 False

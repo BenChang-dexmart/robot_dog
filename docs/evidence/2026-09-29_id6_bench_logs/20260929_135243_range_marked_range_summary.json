@@ -1,0 +1,12 @@
+{
+  "category": "manual bench, motor not energized (FD only), not ROS 2",
+  "note": "raw MIT feedback position; zero offset UNKNOWN; not calibrated joint angles",
+  "samples": 421,
+  "hz": 20.0,
+  "min_p_rad": -1.0737956816968035,
+  "max_p_rad": 0.320366216525521,
+  "min_p_deg_raw": -61.52396062059998,
+  "max_p_deg_raw": 18.35563210548664,
+  "span_deg": 79.87959272608663,
+  "marks": []
+}

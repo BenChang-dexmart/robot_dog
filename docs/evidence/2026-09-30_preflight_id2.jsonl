@@ -1,0 +1,94 @@
+{"event": "PREFLIGHT_START", "channel": "can0", "bitrate": 1000000, "node_id": 2}
+{"can_id": "0x602", "data": "40 08 10 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 8333156434466}
+{"can_id": "0x582", "data": "41 08 10 00 1C 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 8333157354937, "timestamp": 1790738219.277814}
+{"can_id": "0x602", "data": "60 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 8333158129358}
+{"can_id": "0x582", "data": "00 30 31 2D 4F 4D 53 32", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 8333160303722, "timestamp": 1790738219.2796724}
+{"can_id": "0x602", "data": "70 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 8333160996997}
+{"can_id": "0x582", "data": "10 43 2D 4E 30 31 35 52", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 8333161853746, "timestamp": 1790738219.2825499}
+{"can_id": "0x602", "data": "60 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 8333162478866}
+{"can_id": "0x582", "data": "00 45 20 20 20 20 20 20", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 8333164530000, "timestamp": 1790738219.2840533}
+{"can_id": "0x602", "data": "70 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 8333165187660}
+{"can_id": "0x582", "data": "11 20 20 20 20 20 20 20", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 8333166099499, "timestamp": 1790738219.286715}
+{"event": "IDENTITY", "name": "device", "value": "01-OMS2C-N015RE"}
+{"can_id": "0x602", "data": "40 09 10 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1009:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1009:00", "submitted_monotonic_ns": 8333166764981}
+{"can_id": "0x582", "data": "4B 09 10 00 30 32 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1009:00", "received_monotonic_ns": 8333167604669, "timestamp": 1790738219.288304}
+{"event": "IDENTITY", "name": "hardware", "value": "02"}
+{"can_id": "0x602", "data": "40 0A 10 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "100A:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "100A:00", "submitted_monotonic_ns": 8333168313002}
+{"can_id": "0x582", "data": "41 0A 10 00 1C 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "100A:00", "received_monotonic_ns": 8333169212441, "timestamp": 1790738219.2898276}
+{"can_id": "0x602", "data": "60 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "100A:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "100A:00", "submitted_monotonic_ns": 8333169724279}
+{"can_id": "0x582", "data": "00 4F 4D 53 32 4D 44 31", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "100A:00", "received_monotonic_ns": 8333172231281, "timestamp": 1790738219.291473}
+{"can_id": "0x602", "data": "70 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "100A:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "100A:00", "submitted_monotonic_ns": 8333172775809}
+{"can_id": "0x582", "data": "10 56 31 30 30 62 20 32", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "100A:00", "received_monotonic_ns": 8333173576317, "timestamp": 1790738219.2942994}
+{"can_id": "0x602", "data": "60 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "100A:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "100A:00", "submitted_monotonic_ns": 8333174085591}
+{"can_id": "0x582", "data": "00 30 32 36 30 37 30 32", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "100A:00", "received_monotonic_ns": 8333177232588, "timestamp": 1790738219.2955668}
+{"can_id": "0x602", "data": "70 00 00 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "100A:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "100A:00", "submitted_monotonic_ns": 8333177778414}
+{"can_id": "0x582", "data": "11 31 30 54 31 31 20 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "100A:00", "received_monotonic_ns": 8333178526072, "timestamp": 1790738219.2992513}
+{"event": "IDENTITY", "name": "firmware", "value": "OMS2MD1V100b 2026070210T11"}
+{"can_id": "0x602", "data": "40 09 30 13 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3009:13"}
+{"event": "SDO_TX_SUBMITTED", "label": "3009:13", "submitted_monotonic_ns": 8333179138949}
+{"can_id": "0x582", "data": "4B 09 30 13 02 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3009:13", "received_monotonic_ns": 8333179825460, "timestamp": 1790738219.300547}
+{"event": "PARAMETER", "name": "09-19", "raw": "02 00", "value": 2}
+{"can_id": "0x602", "data": "40 01 30 0B 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:0B"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:0B", "submitted_monotonic_ns": 8333180458828}
+{"can_id": "0x582", "data": "4B 01 30 0B 06 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:0B", "received_monotonic_ns": 8333183224799, "timestamp": 1790738219.302048}
+{"event": "PARAMETER", "name": "01-11", "raw": "06 00", "value": 6}
+{"can_id": "0x602", "data": "40 01 30 1D 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:1D"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:1D", "submitted_monotonic_ns": 8333183855166}
+{"can_id": "0x582", "data": "4B 01 30 1D 09 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:1D", "received_monotonic_ns": 8333184523828, "timestamp": 1790738219.3052568}
+{"event": "PARAMETER", "name": "01-29", "raw": "09 00", "value": 9}
+{"can_id": "0x602", "data": "40 01 30 1E 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:1E"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:1E", "submitted_monotonic_ns": 8333185065431}
+{"can_id": "0x582", "data": "4B 01 30 1E 01 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:1E", "received_monotonic_ns": 8333188234458, "timestamp": 1790738219.3065457}
+{"event": "PARAMETER", "name": "01-30", "raw": "01 00", "value": 1}
+{"can_id": "0x602", "data": "40 01 30 1F 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:1F"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:1F", "submitted_monotonic_ns": 8333188954353}
+{"can_id": "0x582", "data": "4B 01 30 1F 8E 03 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:1F", "received_monotonic_ns": 8333189782865, "timestamp": 1790738219.3104806}
+{"event": "PARAMETER", "name": "01-31", "raw": "8E 03", "value": 910}
+{"can_id": "0x602", "data": "40 07 30 17 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3007:17"}
+{"event": "SDO_TX_SUBMITTED", "label": "3007:17", "submitted_monotonic_ns": 8333190426869}
+{"can_id": "0x582", "data": "4B 07 30 17 00 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3007:17", "received_monotonic_ns": 8333191209889, "timestamp": 1790738219.311925}
+{"event": "PARAMETER", "name": "07-23", "raw": "00 00", "value": 0}
+{"can_id": "0x602", "data": "40 07 30 18 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3007:18"}
+{"event": "SDO_TX_SUBMITTED", "label": "3007:18", "submitted_monotonic_ns": 8333191749733}
+{"can_id": "0x582", "data": "4B 07 30 18 00 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3007:18", "received_monotonic_ns": 8333195254414, "timestamp": 1790738219.3133776}
+{"event": "PARAMETER", "name": "07-24", "raw": "00 00", "value": 0}
+{"can_id": "0x602", "data": "40 07 30 19 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3007:19"}
+{"event": "SDO_TX_SUBMITTED", "label": "3007:19", "submitted_monotonic_ns": 8333195979971}
+{"can_id": "0x582", "data": "4B 07 30 19 00 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3007:19", "received_monotonic_ns": 8333196755071, "timestamp": 1790738219.3174725}
+{"event": "PARAMETER", "name": "07-25", "raw": "00 00", "value": 0}
+{"can_id": "0x602", "data": "40 09 30 16 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3009:16"}
+{"event": "SDO_TX_SUBMITTED", "label": "3009:16", "submitted_monotonic_ns": 8333197403247}
+{"can_id": "0x582", "data": "4B 09 30 16 04 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3009:16", "received_monotonic_ns": 8333198076814, "timestamp": 1790738219.3187683}
+{"event": "PARAMETER", "name": "09-22", "raw": "04 00", "value": 4}
+{"can_id": "0x602", "data": "40 09 30 20 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3009:20"}
+{"event": "SDO_TX_SUBMITTED", "label": "3009:20", "submitted_monotonic_ns": 8333198684237}
+{"can_id": "0x582", "data": "4B 09 30 20 01 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3009:20", "received_monotonic_ns": 8333201247903, "timestamp": 1790738219.3203807}
+{"event": "PARAMETER", "name": "09-32", "raw": "01 00", "value": 1}
+{"can_id": "0x602", "data": "40 01 30 04 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:04"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:04", "submitted_monotonic_ns": 8333201967781}
+{"can_id": "0x582", "data": "4B 01 30 04 5C 10 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:04", "received_monotonic_ns": 8333202790247, "timestamp": 1790738219.3234744}
+{"event": "EXTRA_PARAMETER", "name": "01-04", "raw": "5C 10", "value": 4188}
+{"can_id": "0x602", "data": "40 01 30 0C 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3001:0C"}
+{"event": "SDO_TX_SUBMITTED", "label": "3001:0C", "submitted_monotonic_ns": 8333203490442}
+{"can_id": "0x582", "data": "4B 01 30 0C 01 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3001:0C", "received_monotonic_ns": 8333206236166, "timestamp": 1790738219.3249772}
+{"event": "EXTRA_PARAMETER", "name": "01-12", "raw": "01 00", "value": 1}
+{"can_id": "0x602", "data": "40 03 30 05 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3003:05"}
+{"event": "SDO_TX_SUBMITTED", "label": "3003:05", "submitted_monotonic_ns": 8333206945706}
+{"can_id": "0x582", "data": "4B 03 30 05 64 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3003:05", "received_monotonic_ns": 8333207809829, "timestamp": 1790738219.328477}
+{"event": "EXTRA_PARAMETER", "name": "03-05", "raw": "64 00", "value": 100}
+{"can_id": "0x602", "data": "40 05 30 1E 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "3005:1E"}
+{"event": "SDO_TX_SUBMITTED", "label": "3005:1E", "submitted_monotonic_ns": 8333208514945}
+{"can_id": "0x582", "data": "4B 05 30 1E 01 00 00 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": false, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "3005:1E", "received_monotonic_ns": 8333211242110, "timestamp": 1790738219.3299623}
+{"event": "EXTRA_PARAMETER", "name": "05-30", "raw": "01 00", "value": 1}
+{"event": "PREFLIGHT_PASS", "extra_parameters": {"01-04": 4188, "01-12": 1, "03-05": 100, "05-30": 1}, "identity": {"device": "01-OMS2C-N015RE", "firmware": "OMS2MD1V100b 2026070210T11", "hardware": "02"}, "mode": "MIT", "node_id": 2, "parameters": {"01-11": 6, "01-29": 9, "01-30": 1, "01-31": 910, "07-23": 0, "07-24": 0, "07-25": 0, "09-19": 2, "09-22": 4, "09-32": 1}}

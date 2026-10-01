@@ -1,0 +1,27 @@
+{
+  "motor_id": 3,
+  "ranges": {
+    "p": 12.5,
+    "v": 65.0,
+    "tff": 18.0,
+    "params_07_23_24_25": [
+      0,
+      0,
+      0
+    ],
+    "source": "operator supplied"
+  },
+  "scale_assumed": true,
+  "min_raw_code": 33283,
+  "max_raw_code": 46400,
+  "category": "manual bench, motor not energized (FD only), not ROS 2",
+  "note": "raw MIT feedback position; zero offset UNKNOWN; not calibrated joint angles",
+  "samples": 1523,
+  "hz": 20.0,
+  "min_p_rad": 0.19665064469367444,
+  "max_p_rad": 5.20046540016785,
+  "min_p_deg_raw": 11.267251979474263,
+  "max_p_deg_raw": 297.96471893343056,
+  "span_deg": 286.69746695395634,
+  "marks": []
+}

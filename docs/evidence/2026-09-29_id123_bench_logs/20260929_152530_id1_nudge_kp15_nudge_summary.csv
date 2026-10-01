@@ -1,0 +1,4 @@
+amp_deg,max_pos_deg,min_neg_deg,ratio_pos,ratio_neg,peak_abs_tau_Nm,peak_abs_v_rad_s,stop_reason
+2.0,2.754,0.000,1.38,-0.00,0.96,0.46,ok
+4.0,3.388,-1.399,0.85,0.35,1.01,0.59,ok
+6.0,4.524,-4.809,0.75,0.80,0.86,0.62,ok

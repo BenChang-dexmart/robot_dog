@@ -1,0 +1,6 @@
+== can0 before 17:38:44
+    can state ERROR-PASSIVE restart-ms 0 
+    RX:  bytes packets errors dropped  missed   mcast           
+          4030     509      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+          2016     252      0       0       0       0 

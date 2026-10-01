@@ -1,0 +1,46 @@
+{
+  "args": {
+    "motor_id": 3,
+    "par_07_23": 32,
+    "par_07_24": 0,
+    "par_07_25": 600,
+    "cycles": 1,
+    "first": "down",
+    "oneway": false,
+    "p_lo": 0.1,
+    "p_hi": 1.28,
+    "speed": 0.2,
+    "ramp_rate": 0.3,
+    "no_slow_ramp": false,
+    "lead_free": 0.06,
+    "span_deg": 60.0,
+    "fric_ff": 0.0,
+    "kp": 20.0,
+    "kd": 2.0,
+    "max_torque": 2.0,
+    "max_v": 1.5,
+    "stall_s": 3.0,
+    "dwell": 1.0,
+    "iface": "can0",
+    "tag": "id3_60deg",
+    "log_dir": "/tmp/claude-1294801159/-home-ben-chang-dexmart-local----Dexmart/1df7f214-87c9-4ae3-b51a-60df84d59d50/scratchpad/logs",
+    "send": true,
+    "simulate": false,
+    "sim_p0": -1.05
+  },
+  "motor_id": 3,
+  "ranges": {
+    "p": 3.2,
+    "v": 65.0,
+    "tff": 60.0,
+    "params_07_23_24_25": [
+      32,
+      0,
+      600
+    ],
+    "source": "operator supplied"
+  },
+  "started": "2026-09-29 15:58:58",
+  "category": "manual bench (not ROS 2), motor energized in MIT mode",
+  "note": "raw MIT feedback position; zero offset UNKNOWN; load = dir*tau (torque needed in the direction of motion)"
+}

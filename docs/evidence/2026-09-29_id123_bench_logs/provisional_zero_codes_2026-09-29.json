@@ -1,0 +1,91 @@
+{
+  "recorded": "2026-09-29",
+  "category": "manual bench, FD only (motors not energized), not ROS 2",
+  "note": "Raw MIT 16-bit position codes at the pose the operator declared as visual zero. Codes are scale-independent; radians need the drive's 07-23 (unread). Zero stability across power cycles: unverified (IDs 7/8 differed by 52/36 codes between two scans 4 min apart; ID 9 encoder reading differs by ~32683 codes from the pre-incident night scan). NOT written to config/motors.json.",
+  "motors": [
+    {
+      "motor_id": 1,
+      "joint_name": "RR_hip",
+      "provisional_zero_code": 32714,
+      "n_samples": 30,
+      "code_min": 32714,
+      "code_max": 32714,
+      "source_scan": "20260929_161312_visual_zero_scan",
+      "position_rad_if_scale_assumed": -0.0204,
+      "assumed_pmax_rad": 12.5,
+      "scale_basis": "speed-feedback estimate ~12.5 (07-23 unread)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    },
+    {
+      "motor_id": 2,
+      "joint_name": "RR_thigh",
+      "provisional_zero_code": 34397,
+      "n_samples": 30,
+      "code_min": 34397,
+      "code_max": 34397,
+      "source_scan": "20260929_161312_visual_zero_scan",
+      "position_rad_if_scale_assumed": 0.6216,
+      "assumed_pmax_rad": 12.5,
+      "scale_basis": "speed-feedback estimate ~12.5 (07-23 unread)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    },
+    {
+      "motor_id": 3,
+      "joint_name": "RR_calf",
+      "provisional_zero_code": 45798,
+      "n_samples": 30,
+      "code_min": 45798,
+      "code_max": 45798,
+      "source_scan": "20260929_161312_visual_zero_scan",
+      "position_rad_if_scale_assumed": 1.2725,
+      "assumed_pmax_rad": 3.2,
+      "scale_basis": "speed-feedback estimate ~3.2 (07-23 unread)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    },
+    {
+      "motor_id": 7,
+      "joint_name": "RL_hip",
+      "provisional_zero_code": 32577,
+      "n_samples": 30,
+      "code_min": 32577,
+      "code_max": 32577,
+      "source_scan": "20260929_162515_visual_zero_RL_scan",
+      "position_rad_if_scale_assumed": -0.0727,
+      "assumed_pmax_rad": 12.5,
+      "scale_basis": "ASSUMED default 12.5 (no data)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    },
+    {
+      "motor_id": 8,
+      "joint_name": "RL_thigh",
+      "provisional_zero_code": 31185,
+      "n_samples": 30,
+      "code_min": 31185,
+      "code_max": 31185,
+      "source_scan": "20260929_162515_visual_zero_RL_scan",
+      "position_rad_if_scale_assumed": -0.6037,
+      "assumed_pmax_rad": 12.5,
+      "scale_basis": "ASSUMED default 12.5 (no data)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    },
+    {
+      "motor_id": 9,
+      "joint_name": "RL_calf",
+      "provisional_zero_code": 62921,
+      "n_samples": 30,
+      "code_min": 62921,
+      "code_max": 62921,
+      "source_scan": "20260929_162515_visual_zero_RL_scan",
+      "position_rad_if_scale_assumed": null,
+      "assumed_pmax_rad": null,
+      "scale_basis": "UNKNOWN (07-23 unread; encoder reference may have changed after the incident)",
+      "status": "PROVISIONAL (operator-declared visual zero; not calibrated)",
+      "direction_sign": null
+    }
+  ]
+}

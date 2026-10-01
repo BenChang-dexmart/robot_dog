@@ -1,0 +1,117 @@
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-09-30-17-40-53-053312-dexmart-006-TravelMate-P259-G2-M-279977
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [280016]
+[INFO] [dexmart_imu_driver-2]: process started with pid [280017]
+[dexmart_motor_driver-1] [WARN] [1790761257.253557428] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [INFO] [1790761257.645718732] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can0, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1790761257.848687987] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only
+[dexmart_motor_driver-1] [WARN] [1790761258.154634322] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761258.655558128] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761259.159595705] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761259.657386568] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761260.156770540] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761260.661205714] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761261.155731500] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761261.652617739] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761262.153509193] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761262.670775779] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761263.153762190] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761263.661154853] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761264.168028634] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761264.660775995] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761265.157546351] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761265.666428768] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761266.157392206] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761266.687026538] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761267.227881815] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761267.692891195] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761268.190618688] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761268.675036094] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761269.197744321] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761269.663131327] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761270.172911508] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761270.672283277] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761271.167438256] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761271.665811103] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761272.157987724] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761272.667312637] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761273.168229867] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761273.666098672] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761274.200212748] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761274.674565806] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761275.168353846] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761275.694526323] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761276.199570579] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761276.679731289] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761277.157349017] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761277.672289312] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761278.168027351] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761278.665893575] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761279.172243465] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761279.659535831] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761280.185765657] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761280.704164411] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761281.166996180] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761281.677360029] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761282.186248506] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761282.668047667] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761283.150748669] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761283.660397634] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761284.197324800] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761284.679276492] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761285.197438024] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761285.703078815] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761286.188791343] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761286.692403119] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761287.159319333] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761287.661436086] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761288.156506127] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761288.676854485] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761289.167042607] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761289.665174640] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761290.161018573] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761290.690643499] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761291.167061384] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761291.719022547] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761292.188140959] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761292.689966633] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761293.182582702] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761293.680899835] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761294.186074578] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761294.688209800] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761295.187378869] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761295.685152532] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761296.197286620] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761296.664303018] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761297.161399081] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761297.697601739] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761298.160862879] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761298.672888447] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761299.198387787] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761299.676557884] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761300.161367463] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761300.659275463] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761301.157628015] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761301.656904121] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761302.181833662] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761302.687905091] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761303.181093368] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761303.690064730] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761304.206062752] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761304.669331926] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761305.172072804] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761305.665210495] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761306.166123731] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761306.678558926] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761307.154662669] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761307.666251933] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761308.160227637] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761308.663633940] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761309.182560887] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761309.675157464] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[dexmart_motor_driver-1] [WARN] [1790761310.161889995] [dexmart_motor_driver]: Motor CAN TX locked: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [dexmart_imu_driver-2]: sending signal 'SIGINT' to process[dexmart_imu_driver-2]
+[INFO] [dexmart_motor_driver-1]: sending signal 'SIGINT' to process[dexmart_motor_driver-1]
+[INFO] [dexmart_imu_driver-2]: process has finished cleanly [pid 280017]
+[INFO] [dexmart_motor_driver-1]: process has finished cleanly [pid 280016]

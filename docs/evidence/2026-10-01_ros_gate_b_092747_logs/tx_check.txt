@@ -1,0 +1,8 @@
+FD frames to motor IDs: 453 {1: 50, 2: 50, 3: 50, 4: 50, 5: 1, 6: 50, 7: 50, 8: 49, 9: 49, 10: 49, 11: 1, 12: 1, 13: 1, 14: 1, 15: 1}; kernel TX packets during run: 453
+non-FD frames to motor IDs 0x01-0x0F: 0
+MIT feedback frames by motor ID: {6: 50}
+boot-up frames by node ID: {}
+error frames: 0
+other frames: 0
+unparsed capture lines (RTR, FD, lowercase hex...): 0
+ALL HOST TX IS FD: PASS

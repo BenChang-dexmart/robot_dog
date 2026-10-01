@@ -1,0 +1,33 @@
+{
+  "args": {
+    "repeats": 1,
+    "dir": 1,
+    "rate": 0.3,
+    "max_torque": 6.0,
+    "kd": 0.5,
+    "move_deg": 25.0,
+    "max_deg": 25.0,
+    "max_v": 1.0,
+    "iface": "can0",
+    "tag": "resistance_zone",
+    "start_p": null,
+    "start_tol": 0.01,
+    "log_dir": "/tmp/claude-1294801159/-home-ben-chang-dexmart-local----Dexmart/1df7f214-87c9-4ae3-b51a-60df84d59d50/scratchpad/logs",
+    "verbose": false,
+    "send": true,
+    "simulate": false
+  },
+  "motor_id": 6,
+  "ranges": {
+    "p": [
+      -3.2,
+      3.2
+    ],
+    "tff": [
+      -60,
+      60
+    ]
+  },
+  "started": "2026-09-29 13:46:19",
+  "category": "manual bench (not ROS 2)"
+}

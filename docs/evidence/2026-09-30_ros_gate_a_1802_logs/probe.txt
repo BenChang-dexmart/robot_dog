@@ -1,0 +1,6 @@
+backend=SOCKETCAN tx_policy=RX_ONLY bus_state=ERROR-PASSIVE tx_authorized=False scheduler_running=True configured=9 online=[] rx_total=0 tx_total=0 interface_tx_packets=252
+joint_states messages in 6 s: 0; names: []
+e_stop stop=true: (True, 'Software E-stop latched and targets cleared; RX_ONLY policy blocked all CAN TX, so no FD disable was sent. Use the physical E-stop if hardware must stop.')
+E-STOP UNDER RX_ONLY: PASS (latched, nothing sent)
+estop_latched after stop: True
+e_stop stop=false: (True, 'Software E-stop reset; motors remain disabled.')

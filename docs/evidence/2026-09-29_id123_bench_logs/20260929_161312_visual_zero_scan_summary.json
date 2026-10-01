@@ -1,0 +1,31 @@
+{
+  "category": "manual bench, FD only (motors not energized), not ROS 2",
+  "note": "raw 16-bit position codes; scale (07-23) per motor unknown -> not radians",
+  "ids": [
+    1,
+    2,
+    3
+  ],
+  "hz_per_id": 5.0,
+  "move_counts": 150,
+  "responded": {
+    "1": "30/30",
+    "2": "30/30",
+    "3": "30/30"
+  },
+  "moved_samples": {
+    "1": 0,
+    "2": 0,
+    "3": 0
+  },
+  "first_raw": {
+    "1": 32714,
+    "2": 34397,
+    "3": 45798
+  },
+  "last_raw": {
+    "1": 32714,
+    "2": 34397,
+    "3": 45798
+  }
+}

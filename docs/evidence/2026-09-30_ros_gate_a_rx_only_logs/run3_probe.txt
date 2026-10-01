@@ -1,0 +1,115 @@
+== can0 before 17:40:50
+    can state ERROR-PASSIVE restart-ms 0 
+    RX:  bytes packets errors dropped  missed   mcast           
+          4030     509      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+          2016     252      0       0       0       0 
+== nodes
+== params
+backend: String value is: socketcan
+motor_tx_policy: String value is: RX_ONLY
+motor_can_interface: String value is: can0
+motor_can_bitrate: Integer value is: 1000000
+== topics
+/diagnostics
+/imu/data
+/imu/euler
+/joint_states
+/motor_commands
+/motor_status
+/parameter_events
+/rosout
+== motor_status hz (6s)
+failed to initialize wait set: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at ./src/rcl/wait.c:110
+== motor_status once
+header:
+  stamp:
+    sec: 1790761308
+    nanosec: 599096398
+  frame_id: ''
+backend: SOCKETCAN
+bus_interface: can0
+tx_policy: RX_ONLY
+interface_operstate: UP
+bus_state: ERROR-PASSIVE
+bitrate: 1000000
+interface_rx_packets: 509
+interface_tx_packets: 252
+bus_error_count: 0
+tx_authorized: false
+estop_latched: false
+scheduler_running: true
+configured_count: 9
+online_count: 0
+fault_count: 0
+rx_rate_hz: 0.0
+tx_rate_hz: 0.0
+rx_total: 0
+tx_total: 0
+rx_errors: 0
+tx_errors: 0
+rx_dropped: 0
+tx_dropped: 0
+motors:
+- slot_index: 1
+  joint_name: RR_hip
+  motor_id: 1
+  assigned: true
+  enabled_in_config: false
+  safety_limits_configured: false
+  min_position: 0.0
+  max_position: 0.0
+  max_velocity: 0.0
+  max_torque: 0.0
+  max_kp: 0.0
+  max_kd: 0.0
+  state: OFFLINE
+  online: false
+  feedback_valid: false
+  feedback_stale: false
+  feedback_age_sec: 0.0
+  position_delta_rad: 0.0
+  position_rad: 0.0
+  velocity_rad_s: 0.0
+  torque_nm: 0.0
+  mos_temp_raw: 0
+  motor_temp_raw: 0
+  error_code: 0
+  error_text: Normal
+  fault_latched: false
+  requested_enable: false
+  actual_enable_known: false
+  actual_enabled: false
+  mode: 0
+  target_position: 0.0
+  target_velocity: 0.0
+  target_kp: 0.0
+  target_kd: 0.0
+  target_torque_ff: 0.0
+- slot_index: 2
+  joint_name: RR_thigh
+  motor_id: 2
+  assigned: true
+  enabled_in_config: false
+  safety_limits_configured: false
+== joint_states once (5s)
+WARNING: topic [/joint_states] does not appear to be published yet
+Could not determine the type for the passed topic
+joint_states rc=0
+== diagnostics once
+== e_stop service under RX_ONLY
+type=
+== can0 during 17:42:08
+    can state ERROR-PASSIVE restart-ms 0 
+    RX:  bytes packets errors dropped  missed   mcast           
+          4030     509      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+          2016     252      0       0       0       0 
+launch rc=124
+== can0 after 17:42:08
+    can state ERROR-PASSIVE restart-ms 0 
+    RX:  bytes packets errors dropped  missed   mcast           
+          4030     509      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+          2016     252      0       0       0       0 
+== candump lines: 0

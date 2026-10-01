@@ -1,0 +1,36 @@
+{
+  "args": {
+    "motor_id": 3,
+    "par_07_23": 0,
+    "par_07_24": 0,
+    "par_07_25": 0,
+    "amps": "2,4,6",
+    "period": 1.0,
+    "hold": 0.3,
+    "kp": 12.0,
+    "kd": 0.6,
+    "max_torque": 2.0,
+    "max_v": 1.5,
+    "iface": "can0",
+    "tag": "nudge_free",
+    "log_dir": "/tmp/claude-1294801159/-home-ben-chang-dexmart-local----Dexmart/1df7f214-87c9-4ae3-b51a-60df84d59d50/scratchpad/logs",
+    "send": true,
+    "simulate": false
+  },
+  "motor_id": 3,
+  "ranges": {
+    "p": 12.5,
+    "v": 65.0,
+    "tff": 18.0,
+    "params_07_23_24_25": [
+      0,
+      0,
+      0
+    ],
+    "source": "operator supplied"
+  },
+  "scale_assumed": true,
+  "started": "2026-09-29 15:52:51",
+  "category": "manual bench (not ROS 2), motor energized in MIT mode",
+  "note": "deg values are in the ASSUMED position scale; + direction UNKNOWN; zero offset UNKNOWN"
+}
