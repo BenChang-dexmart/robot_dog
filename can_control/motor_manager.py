@@ -222,6 +222,8 @@ class MotorManager:
         self._require_online_supported(record)
         if not record.config.enabled_in_config:
             raise MotorManagerError("motor slot is disabled in config")
+        if record.config.mit_limits is None:
+            raise MotorManagerError("MIT ranges (07-23/24/25) have not been configured")
         if record.state.fault_latched or record.state.error_code != 0:
             raise MotorManagerError("motor fault is latched")
         if self.estop_latched:

@@ -1264,6 +1264,7 @@ class MITControlPanel(QMainWindow):
         self._connect_pending = True
         self.real_health = None
         self.real_worker = self._worker_factory(interface)
+        self.real_worker.set_feedback_limits(record.config for record in self.manager.records.values())
         self.real_worker.connection_changed.connect(self._on_real_connection_changed)
         self.real_worker.health_updated.connect(self._on_real_health)
         self.real_worker.frame_received.connect(self._on_real_frame_received)
@@ -1693,6 +1694,9 @@ class MITControlPanel(QMainWindow):
         except MotorManagerError as exc:
             QMessageBox.warning(self, "Mapping not assigned", str(exc))
             return
+        if self.real_worker is not None:
+            # The assigned ID now decodes with this slot's MIT ranges.
+            self.real_worker.set_feedback_limits(record.config for record in self.manager.records.values())
         self.select_slot(int(slot_index))
         self._show_event(f"Assigned detected motor ID {motor_id:02X} to {joint_name}; no ID write was sent.")
         self.refresh_view()

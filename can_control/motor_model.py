@@ -13,8 +13,12 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
-from .mit_codec import DEFAULT_LIMITS
+from .mit_codec import DEFAULT_LIMITS, MITLimits
 
+
+# Drive-parameter defaults when 07-23/07-24/07-25 read 0 (MIT v7 p.11).
+MIT_PARAM_DEFAULTS = (12.5, 65.0, 18.0)
+MIT_RANGE_FIELDS = ("mit_p_max", "mit_v_max", "mit_t_max")
 
 SPEC_UNRESOLVED_HIGH_MOTOR_ID_FEEDBACK = (
     "SPEC_UNRESOLVED_HIGH_MOTOR_ID_FEEDBACK"
@@ -83,6 +87,17 @@ def _finite_optional(value: object, label: str) -> float | None:
     return result
 
 
+def ranges_from_params(p_07_23: int, p_07_24: int, p_07_25: int) -> tuple[float, float, float]:
+    """Convert raw drive parameters 07-23/07-24/07-25 (0.1 units, 0 = default) to MIT spans."""
+
+    result = []
+    for label, raw, default in zip(("07-23", "07-24", "07-25"), (p_07_23, p_07_24, p_07_25), MIT_PARAM_DEFAULTS):
+        if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= 65535:
+            raise MotorModelError(f"{label} must be an integer in [0, 65535]")
+        result.append(default if raw == 0 else raw * 0.1)
+    return tuple(result)  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class MotorConfig:
     slot_index: int
@@ -98,8 +113,16 @@ class MotorConfig:
     max_kd: float | None = None
     enabled_in_config: bool = False
     mapping_confirmed: bool = False
+    # Per-drive MIT quantization spans (+-value) from 07-23/07-24/07-25; null = not read yet.
+    mit_p_max: float | None = None
+    mit_v_max: float | None = None
+    mit_t_max: float | None = None
+    # Logical CAN bus name (for example "front"/"rear"); null = single-bus config.
+    bus: str | None = None
 
     def __post_init__(self) -> None:
+        if self.bus is not None and (not isinstance(self.bus, str) or not self.bus.strip()):
+            raise MotorModelError("bus must be a non-empty string or null")
         if isinstance(self.slot_index, bool) or not isinstance(self.slot_index, int):
             raise MotorModelError("slot_index must be an integer")
         if not 1 <= self.slot_index <= MOTOR_SLOT_COUNT:
@@ -121,21 +144,31 @@ class MotorConfig:
 
         for field_name in (
             "zero_offset", "min_position", "max_position", "max_velocity",
-            "max_torque", "max_kp", "max_kd",
+            "max_torque", "max_kp", "max_kd", *MIT_RANGE_FIELDS,
         ):
             object.__setattr__(self, field_name, _finite_optional(getattr(self, field_name), field_name))
+        if (self.direction is None) != (self.zero_offset is None):
+            # A half-defined joint frame would silently drive the wrong way; refuse it.
+            raise MotorModelError("direction and zero_offset must both be set or both be null")
+
+        spans = [getattr(self, name) for name in MIT_RANGE_FIELDS]
+        if any(value is None for value in spans) and any(value is not None for value in spans):
+            raise MotorModelError("mit_p_max, mit_v_max and mit_t_max must all be set or all be null")
+        if any(value is not None and value <= 0 for value in spans):
+            raise MotorModelError("MIT ranges must be positive")
+        limits = self.mit_limits or DEFAULT_LIMITS
 
         if (self.min_position is None) != (self.max_position is None):
             raise MotorModelError("min_position and max_position must both be set or both be null")
         if self.min_position is not None:
             if self.min_position >= self.max_position:
                 raise MotorModelError("min_position must be less than max_position")
-            if self.min_position < DEFAULT_LIMITS.p[0] or self.max_position > DEFAULT_LIMITS.p[1]:
-                raise MotorModelError("position limits must fit the MIT protocol range")
+            if self.min_position < limits.p[0] or self.max_position > limits.p[1]:
+                raise MotorModelError("position limits must fit this drive's MIT position range")
 
         for field_name, protocol_max in (
-            ("max_velocity", max(abs(value) for value in DEFAULT_LIMITS.v)),
-            ("max_torque", max(abs(value) for value in DEFAULT_LIMITS.tff)),
+            ("max_velocity", max(abs(value) for value in limits.v)),
+            ("max_torque", max(abs(value) for value in limits.tff)),
             ("max_kp", DEFAULT_LIMITS.kp[1]),
             ("max_kd", DEFAULT_LIMITS.kd[1]),
         ):
@@ -148,6 +181,33 @@ class MotorConfig:
         if not isinstance(self.mapping_confirmed, bool):
             raise MotorModelError("mapping_confirmed must be a boolean")
 
+    # Joint frame: q = direction * (p - zero_offset), so p = zero_offset + direction * q.
+    # p is the raw MIT position in rad (decoded with this drive's own range); q is the joint
+    # angle the operator sees and commands. Limits (min/max_position) stay in raw p. With
+    # direction and zero_offset both null the frame is inactive and q == p (identity).
+    @property
+    def frame_active(self) -> bool:
+        return self.direction is not None and self.zero_offset is not None
+
+    def raw_position(self, q: float) -> float:
+        return q if not self.frame_active else self.zero_offset + self.direction * q  # type: ignore[operator]
+
+    def joint_position(self, p: float) -> float:
+        return p if not self.frame_active else self.direction * (p - self.zero_offset)  # type: ignore[operator]
+
+    def signed(self, value: float) -> float:
+        """Velocity and torque flip with direction; the same call maps either way (direction is +-1)."""
+
+        return value if not self.frame_active else self.direction * value  # type: ignore[operator]
+
+    def joint_position_limits(self) -> tuple[float, float] | None:
+        """The raw position limits expressed in joint coordinates (ordered low, high)."""
+
+        if self.min_position is None or self.max_position is None:
+            return None
+        a, b = self.joint_position(self.min_position), self.joint_position(self.max_position)
+        return (min(a, b), max(a, b))
+
     @property
     def runtime_id_policy(self) -> str:
         return motor_id_policy(self.motor_id)
@@ -155,6 +215,19 @@ class MotorConfig:
     @property
     def runtime_supported(self) -> bool:
         return self.runtime_id_policy == "SUPPORTED"
+
+    @property
+    def mit_limits(self) -> MITLimits | None:
+        """This drive's MIT quantization ranges, or None until 07-23/24/25 are configured."""
+        if self.mit_p_max is None or self.mit_v_max is None or self.mit_t_max is None:
+            return None
+        return MITLimits(
+            p=(-self.mit_p_max, self.mit_p_max),
+            v=(-self.mit_v_max, self.mit_v_max),
+            kp=DEFAULT_LIMITS.kp,
+            kd=DEFAULT_LIMITS.kd,
+            tff=(-self.mit_t_max, self.mit_t_max),
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "MotorConfig":
@@ -182,6 +255,10 @@ class MotorConfig:
             max_kd=data["max_kd"],
             enabled_in_config=data["enabled_in_config"],
             mapping_confirmed=data.get("mapping_confirmed", False),
+            mit_p_max=data.get("mit_p_max"),
+            mit_v_max=data.get("mit_v_max"),
+            mit_t_max=data.get("mit_t_max"),
+            bus=data.get("bus"),
         )
 
 

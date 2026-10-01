@@ -12,6 +12,7 @@ import time
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from dexmart_msgs.msg import MotorCommand as MotorCommandMsg
@@ -36,6 +37,7 @@ from ..motor_model import (
     save_motor_configs,
 )
 from .motor_runtime import MitMotorRuntime, MotorRuntimeError
+from .multibus_runtime import BUS_FAULT_POLICIES, MultiBusMotorRuntime, parse_bus_spec
 
 
 MODE_TO_WIRE = {
@@ -64,6 +66,9 @@ class MotorDriverNode(Node):
         super().__init__("dexmart_motor_driver")
         self.declare_parameter("backend", "mock")
         self.declare_parameter("motor_can_interface", "")
+        # Several motor buses: "front=can0,rear=can1" (bus names match "bus" in the joint config).
+        self.declare_parameter("motor_can_interfaces", "")
+        self.declare_parameter("bus_fault_policy", "isolate")
         self.declare_parameter("motor_can_bitrate", 1_000_000)
         self.declare_parameter("motor_tx_policy", "RX_ONLY")
         self.declare_parameter("control_rate_hz", 50.0)
@@ -72,6 +77,9 @@ class MotorDriverNode(Node):
         self.declare_parameter("joint_config_path", str(default_motor_config_path()))
         self.declare_parameter("publish_rate_hz", 50.0)
         self.declare_parameter("diagnostic_rate_hz", 1.0)
+        # FC re-send rate for an enabled motor with no staged command (0 disables); see
+        # MitMotorRuntime._keepalive_locked. Only the MOTION policy can send it.
+        self.declare_parameter("enable_keepalive_hz", 5.0)
 
         backend = str(self.get_parameter("backend").value).strip().lower()
         interface = str(self.get_parameter("motor_can_interface").value).strip()
@@ -83,36 +91,73 @@ class MotorDriverNode(Node):
         config_path = Path(str(self.get_parameter("joint_config_path").value)).expanduser()
         publish_rate = float(self.get_parameter("publish_rate_hz").value)
         diagnostic_rate = float(self.get_parameter("diagnostic_rate_hz").value)
+        keepalive_hz = float(self.get_parameter("enable_keepalive_hz").value)
         if bitrate <= 0:
             raise ValueError("motor_can_bitrate must be positive")
         if not math.isfinite(publish_rate) or publish_rate <= 0:
             raise ValueError("publish_rate_hz must be finite and positive")
         if not math.isfinite(diagnostic_rate) or diagnostic_rate <= 0:
             raise ValueError("diagnostic_rate_hz must be finite and positive")
+        if not math.isfinite(keepalive_hz) or not 0 <= keepalive_hz <= 10:
+            raise ValueError("enable_keepalive_hz must be in [0, 10]")
+
+        buses = parse_bus_spec(str(self.get_parameter("motor_can_interfaces").value))
+        bus_fault_policy = str(self.get_parameter("bus_fault_policy").value).strip().lower()
+        if buses and interface:
+            raise ValueError("set either motor_can_interface or motor_can_interfaces, not both")
+        if bus_fault_policy not in BUS_FAULT_POLICIES:
+            raise ValueError(f"bus_fault_policy must be one of {BUS_FAULT_POLICIES}")
+        # Every parameter is read exactly once, here. A later `ros2 param set` would be silently ignored,
+        # and a runtime change of motor_tx_policy must never look as if it took effect, so freeze them.
+        for name in (
+            "backend", "motor_can_interface", "motor_can_interfaces", "bus_fault_policy", "motor_can_bitrate",
+            "motor_tx_policy", "control_rate_hz", "feedback_timeout_sec", "command_timeout_sec",
+            "joint_config_path", "publish_rate_hz", "diagnostic_rate_hz", "enable_keepalive_hz",
+        ):
+            current = self.get_parameter(name)
+            self.set_descriptor(name, ParameterDescriptor(type=current.type_.value, read_only=True))
 
         self.configs = load_motor_configs(config_path)
         self.configs_path = config_path
         self.backend = backend
-        self.interface = interface
+        self.buses = buses
+        self.interface = ",".join(f"{n}={i}" for n, i in buses.items()) if buses else interface
         self.bitrate = bitrate
         self._io_lock = threading.RLock()
         self._last_interface_status: InterfaceStatus | None = None
+        self._bus_status: dict[str, InterfaceStatus] = {}
         self._interface_error = ""
+        self._bus_health_notes: dict[str, str] = {}
         self._command_rejections = 0
         self._mock_phase = 0
         self._shutdown_called = False
 
-        self.runtime = MitMotorRuntime(
-            self.configs,
-            backend=backend,
-            interface=interface,
-            control_rate_hz=rate,
-            feedback_timeout_s=feedback_timeout,
-            command_timeout_s=command_timeout,
-            tx_policy=tx_policy,
-        )
+        self.runtime: MitMotorRuntime | MultiBusMotorRuntime
+        if buses:
+            self.runtime = MultiBusMotorRuntime(
+                self.configs,
+                buses=buses,
+                backend=backend,
+                control_rate_hz=rate,
+                feedback_timeout_s=feedback_timeout,
+                command_timeout_s=command_timeout,
+                tx_policy=tx_policy,
+                bus_fault_policy=bus_fault_policy,
+                keepalive_hz=keepalive_hz,
+            )
+        else:
+            self.runtime = MitMotorRuntime(
+                self.configs,
+                backend=backend,
+                interface=interface,
+                control_rate_hz=rate,
+                feedback_timeout_s=feedback_timeout,
+                command_timeout_s=command_timeout,
+                tx_policy=tx_policy,
+                keepalive_hz=keepalive_hz,
+            )
         if backend == "socketcan":
-            if not interface:
+            if not interface and not buses:
                 raise ValueError("motor_can_interface must be explicitly configured for socketcan backend")
             self._refresh_interface_status()
             self.runtime.start()
@@ -146,11 +191,106 @@ class MotorDriverNode(Node):
         elif backend == "socketcan":
             self._health_timer = self.create_timer(0.5, self._refresh_interface_status)
         self.get_logger().info(
-            f"Motor driver ready: backend={backend}, interface={interface or 'none'}, "
+            f"Motor driver ready: backend={backend}, interface={self.interface or 'none'}, "
             f"slots={len(self.configs)}, control_rate={rate:g} Hz"
         )
 
+    def _note_bus_health(self, key: str, message: str, *, level: str = "warning") -> bool:
+        """Log a bus-health message only when it changes for ``key``; returns True when it was logged.
+
+        The interface poll runs every 0.5 s and mostly finds the same thing; one line per change gives
+        the operator the ERROR-ACTIVE/ERROR-PASSIVE timeline without 100+ identical warnings a minute.
+        """
+
+        if self._bus_health_notes.get(key) == message:
+            return False
+        self._bus_health_notes[key] = message
+        # Two call sites on purpose: rclpy refuses a severity change at one call site.
+        if level == "info":
+            self.get_logger().info(message)
+        else:
+            self.get_logger().warning(message)
+        return True
+
+    def _report_bus_health(self, key: str, status: InterfaceStatus, *, healthy: bool, ready: bool) -> None:
+        link = (f"{status.channel} state={status.can_state}, link={status.operstate}, "
+                f"bitrate={status.bitrate}, listen_only={status.listen_only}")
+        if not healthy:
+            self._note_bus_health(key, f"Motor CAN bus {key} unhealthy: {link}; motor TX interlocked")
+        else:
+            tx = f"TX authorized ({self.runtime.tx_policy})" if ready else f"TX locked by {self.runtime.tx_policy} policy"
+            self._note_bus_health(key, f"Motor CAN bus {key} healthy: {link}; {tx}", level="info")
+
+    def _refresh_multibus_status(self) -> None:
+        """Read-only check of every motor bus; each bus is health-gated on its own."""
+
+        runtime = self.runtime
+        assert isinstance(runtime, MultiBusMotorRuntime)
+        statuses: dict[str, InterfaceStatus] = {}
+        errors: list[str] = []
+        for bus, interface in self.buses.items():
+            try:
+                status = inspect_interface(interface)
+            except (CLIError, OSError) as exc:
+                errors.append(f"{bus}({interface}): {exc}")
+                runtime.set_bus_health(
+                    bus=bus, operstate="DOWN", bitrate=None, expected_bitrate=self.bitrate,
+                    can_state="UNKNOWN", listen_only=None,
+                )
+                continue
+            statuses[bus] = status
+            ready = runtime.set_bus_health(
+                bus=bus,
+                operstate=status.operstate,
+                bitrate=status.bitrate,
+                expected_bitrate=self.bitrate,
+                can_state=status.can_state,
+                listen_only=status.listen_only,
+            )
+            self._report_bus_health(bus, status, healthy=runtime.buses[bus].bus_healthy, ready=ready)
+        with self._io_lock:
+            self._bus_status = statuses
+            self._last_interface_status = None if errors else self._aggregate_status(statuses)
+            self._interface_error = "; ".join(errors)
+        if errors:
+            self.get_logger().warning("Read-only CAN interface diagnostic failed: " + "; ".join(errors))
+
+    def _aggregate_status(self, statuses: dict[str, InterfaceStatus]) -> InterfaceStatus:
+        """One summary for the single-bus fields of /motor_status (per-bus detail is in /diagnostics)."""
+
+        items = list(statuses.values())
+
+        def common(values: list):
+            unique = set(values)
+            return next(iter(unique)) if len(unique) == 1 else None
+
+        def total(name: str) -> int | None:
+            values = [getattr(s, name) for s in items]
+            return None if any(v is None for v in values) else sum(values)
+
+        operstates = [s.operstate for s in items]
+        bitrate: int | None = common([s.bitrate for s in items])
+        listen_only: bool | None = common([s.listen_only for s in items])
+        can_state: str | None = common([s.can_state for s in items])
+        return InterfaceStatus(
+            channel=self.interface,
+            operstate="UP" if all(o.upper() == "UP" for o in operstates)
+            else next(o for o in operstates if o.upper() != "UP"),
+            bitrate=bitrate,
+            listen_only=listen_only,
+            can_state=can_state or "MIXED",
+            rx_packets=total("rx_packets"), tx_packets=total("tx_packets"),
+            rx_errors=total("rx_errors"), tx_errors=total("tx_errors"),
+            rx_dropped=total("rx_dropped"), tx_dropped=total("tx_dropped"),
+            bus_error_count=total("bus_error_count"),
+            error_passive_count=total("error_passive_count"), bus_off_count=total("bus_off_count"),
+            restarts=total("restarts"),
+        )
+
     def _refresh_interface_status(self) -> None:
+        if self.buses:
+            self._refresh_multibus_status()
+            return
         try:
             status = inspect_interface(self.interface)
         except (CLIError, OSError) as exc:
@@ -173,12 +313,7 @@ class MotorDriverNode(Node):
             can_state=status.can_state,
             listen_only=status.listen_only,
         )
-        if not ready:
-            self.get_logger().warning(
-                f"Motor CAN TX locked: {status.channel} state={status.can_state}, "
-                f"link={status.operstate}, bitrate={status.bitrate}, "
-                f"listen_only={status.listen_only}"
-            )
+        self._report_bus_health(self.interface, status, healthy=self.runtime.bus_healthy, ready=ready)
 
     def _mock_tick(self) -> None:
         self._mock_phase += 1
@@ -332,12 +467,13 @@ class MotorDriverNode(Node):
     def _publish_state(self) -> None:
         now = self.get_clock().now().to_msg()
         snapshots = self.runtime.snapshots()
+        metrics = self.runtime.metrics()
         status_array = MotorStatusArray()
         status_array.header.stamp = now
         status_array.backend = "MOCK" if self.backend == "mock" else "SOCKETCAN"
         status_array.bus_interface = self.interface
         status_array.tx_policy = self.runtime.tx_policy
-        status_array.bus_state = self.runtime.metrics().bus_state
+        status_array.bus_state = metrics.bus_state
         status_array.interface_operstate = "MOCK" if self.backend == "mock" else "UNKNOWN"
         # Report the observed Linux link bitrate in REAL CAN mode. Keep the
         # configured value only for the clearly labelled mock backend.
@@ -345,11 +481,10 @@ class MotorDriverNode(Node):
         status_array.interface_rx_packets = 0
         status_array.interface_tx_packets = 0
         status_array.bus_error_count = 0
-        status_array.tx_authorized = self.runtime.metrics().transmit_ready
+        status_array.tx_authorized = metrics.transmit_ready
         status_array.estop_latched = self.runtime.manager.estop_latched
-        status_array.scheduler_running = self.runtime.metrics().scheduler_running
+        status_array.scheduler_running = metrics.scheduler_running
         status_array.configured_count = sum(1 for r in snapshots if r.config.motor_id is not None)
-        metrics = self.runtime.metrics()
         status_array.rx_rate_hz = metrics.rx_rate_hz
         status_array.tx_rate_hz = metrics.tx_rate_hz
         status_array.rx_total = metrics.rx_total
@@ -385,15 +520,17 @@ class MotorDriverNode(Node):
         joint_state = JointState()
         joint_state.header.stamp = now
         # Publish only feedback that actually exists in the selected backend.
-        # In MOCK, the configured Node 6 golden fixture flows through the same
-        # MIT decoder; unassigned/offline slots remain visible in MotorStatus,
-        # but are never represented by fabricated zero-position feedback.
+        # In MOCK, the golden fixture, re-addressed to each assigned slot, flows through
+        # the same MIT decoder; unassigned/offline slots remain visible in MotorStatus,
+        # but are never represented by fabricated zero-position feedback. A cycle
+        # with no fresh joint publishes nothing rather than an empty message.
         for name, position, velocity, effort in self.runtime.joint_feedback():
             joint_state.name.append(name)
             joint_state.position.append(position)
             joint_state.velocity.append(velocity)
             joint_state.effort.append(effort)
-        self.joint_state_pub.publish(joint_state)
+        if joint_state.name:
+            self.joint_state_pub.publish(joint_state)
         self.motor_status_pub.publish(status_array)
 
     def _motor_status(self, record) -> MotorStatus:
@@ -408,6 +545,11 @@ class MotorDriverNode(Node):
         result.safety_limits_configured = all(getattr(config, name) is not None for name in limit_fields)
         for name in limit_fields:
             setattr(result, name, 0.0 if getattr(config, name) is None else getattr(config, name))
+        # Everything the operator sees is in joint coordinates (identity until the
+        # frame is configured); the limits are stored raw and shown converted.
+        joint_limits = config.joint_position_limits()
+        if joint_limits is not None:
+            result.min_position, result.max_position = joint_limits
         result.feedback_valid = bool(
             state.position_rad is not None
             and state.velocity_rad_s is not None
@@ -416,7 +558,7 @@ class MotorDriverNode(Node):
         )
         age = 0.0 if state.last_feedback_time is None else max(0.0, time.monotonic() - state.last_feedback_time)
         result.feedback_age_sec = age
-        result.position_delta_rad = 0.0 if state.position_delta_rad is None else state.position_delta_rad
+        result.position_delta_rad = 0.0 if state.position_delta_rad is None else config.signed(state.position_delta_rad)
         result.feedback_stale = result.feedback_valid and age > self.runtime.feedback_timeout_s
         result.online = bool(state.online and not result.feedback_stale)
         if self.backend == "mock" and not result.assigned:
@@ -431,9 +573,9 @@ class MotorDriverNode(Node):
             result.state = "ONLINE / MAPPING UNCONFIRMED"
         else:
             result.state = "ONLINE"
-        result.position_rad = 0.0 if state.position_rad is None else state.position_rad
-        result.velocity_rad_s = 0.0 if state.velocity_rad_s is None else state.velocity_rad_s
-        result.torque_nm = 0.0 if state.torque_nm is None else state.torque_nm
+        result.position_rad = 0.0 if state.position_rad is None else config.joint_position(state.position_rad)
+        result.velocity_rad_s = 0.0 if state.velocity_rad_s is None else config.signed(state.velocity_rad_s)
+        result.torque_nm = 0.0 if state.torque_nm is None else config.signed(state.torque_nm)
         result.mos_temp_raw = 0 if state.mos_temp_raw is None else state.mos_temp_raw
         result.motor_temp_raw = 0 if state.motor_temp_raw is None else state.motor_temp_raw
         result.error_code = state.error_code
@@ -443,11 +585,11 @@ class MotorDriverNode(Node):
         result.actual_enable_known = False
         result.actual_enabled = False
         result.mode = MODE_TO_WIRE[command.mode]
-        result.target_position = 0.0 if command.position is None else command.position
-        result.target_velocity = command.velocity
+        result.target_position = 0.0 if command.position is None else config.joint_position(command.position)
+        result.target_velocity = config.signed(command.velocity)
         result.target_kp = command.kp
         result.target_kd = command.kd
-        result.target_torque_ff = command.torque_ff
+        result.target_torque_ff = config.signed(command.torque_ff)
         return result
 
     def _detected_status(self, motor_id: int, state) -> MotorStatus:
@@ -495,6 +637,10 @@ class MotorDriverNode(Node):
         elif self.backend == "mock":
             status.level = DiagnosticStatus.OK
             status.message = "MOCK backend; no physical CAN access"
+        elif "RX ERROR" in metrics.bus_state:
+            # A receive thread died: its motors were disabled and TX is interlocked until restart.
+            status.level = DiagnosticStatus.ERROR
+            status.message = f"CAN receive failed ({metrics.bus_state}); motors disabled, restart the node"
         elif self._interface_error or metrics.bus_state not in {"ERROR-ACTIVE"}:
             status.level = DiagnosticStatus.WARN
             status.message = self._interface_error or f"CAN state {metrics.bus_state}; motor TX interlocked"
@@ -506,7 +652,10 @@ class MotorDriverNode(Node):
             KeyValue(key="tx_policy", value=metrics.tx_policy),
             KeyValue(key="tx_authorized", value=str(metrics.transmit_ready).lower()),
             KeyValue(key="interface", value=self.interface or "unconfigured"),
-            KeyValue(key="interface_operstate", value="MOCK" if self.backend == "mock" else "UNKNOWN"),
+            KeyValue(key="interface_operstate", value=(
+                "MOCK" if self.backend == "mock"
+                else "UNKNOWN" if interface_status is None else interface_status.operstate
+            )),
             KeyValue(key="can_state", value=metrics.bus_state),
             KeyValue(key="bitrate", value=str(
                 self.bitrate if self.backend == "mock" else
@@ -527,10 +676,12 @@ class MotorDriverNode(Node):
             KeyValue(key="faulted_motors", value=str(faults)),
             KeyValue(key="estop_latched", value=str(self.runtime.manager.estop_latched).lower()),
             KeyValue(key="scheduler_running", value=str(metrics.scheduler_running).lower()),
+            KeyValue(key="scheduler_faults", value=str(metrics.scheduler_faults)),
+            KeyValue(key="fd_pending_ids", value=",".join(f"{i:#04x}" for i in metrics.fd_pending_ids) or "none"),
+            KeyValue(key="enable_keepalive_hz", value=f"{self.runtime.keepalive_hz:g}"),
             KeyValue(key="rejected_commands", value=str(self._command_rejections)),
         ]
         if interface_status is not None:
-            status.values.append(KeyValue(key="interface_operstate", value=interface_status.operstate))
             for key, value in (
                 ("interface_rx_packets", interface_status.rx_packets),
                 ("interface_tx_packets", interface_status.tx_packets),
@@ -539,20 +690,44 @@ class MotorDriverNode(Node):
                 ("interface_rx_dropped", interface_status.rx_dropped),
                 ("interface_tx_dropped", interface_status.tx_dropped),
                 ("bus_error_count", interface_status.bus_error_count),
+                ("error_passive_count", interface_status.error_passive_count),
+                ("bus_off_count", interface_status.bus_off_count),
+                ("restarts", interface_status.restarts),
             ):
                 status.values.append(KeyValue(key=key, value="unknown" if value is None else str(value)))
         if interface_error:
             status.values.append(KeyValue(key="interface_diagnostic", value=interface_error))
+        multibus = self.runtime
+        if isinstance(multibus, MultiBusMotorRuntime):
+            with self._io_lock:
+                per_bus_status = dict(self._bus_status)
+            for bus, bus_metrics in multibus.bus_metrics().items():
+                bus_link = per_bus_status.get(bus)
+                for key, value in (
+                    ("interface", self.buses[bus] or "unconfigured"),
+                    ("can_state", bus_metrics.bus_state),
+                    ("operstate", "unknown" if bus_link is None else bus_link.operstate),
+                    ("bitrate", "unknown" if bus_link is None or bus_link.bitrate is None else bus_link.bitrate),
+                    ("error_passive_count", "unknown" if bus_link is None or bus_link.error_passive_count is None
+                     else bus_link.error_passive_count),
+                    ("tx_authorized", str(bus_metrics.transmit_ready).lower()),
+                    ("rx_rate_hz", f"{bus_metrics.rx_rate_hz:.3f}"),
+                    ("tx_rate_hz", f"{bus_metrics.tx_rate_hz:.3f}"),
+                    ("transport_errors", bus_metrics.transport_errors),
+                ):
+                    status.values.append(KeyValue(key=f"bus.{bus}.{key}", value=str(value)))
         array = DiagnosticArray()
         array.header.stamp = self.get_clock().now().to_msg()
         array.status = [status]
         self.diagnostics_pub.publish(array)
 
     def destroy_node(self):
-        if not self._shutdown_called:
+        if not getattr(self, "_shutdown_called", False):
             self._shutdown_called = True
             # REAL backend does best-effort FD disable at process shutdown.
-            self.runtime.shutdown(best_effort_disable=True)
+            # runtime is absent if __init__ failed before creating it.
+            if getattr(self, "runtime", None) is not None:
+                self.runtime.shutdown(best_effort_disable=True)
         return super().destroy_node()
 
 

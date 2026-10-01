@@ -1,0 +1,125 @@
+"""Offline: a released hold must end with FD within the command timeout, also on a second Enable cycle.
+
+Scope (mock/offline only): the first two tests show the normal release path works (it did before the retry
+change as well, so they do not reproduce the 19 s gap). The rest cover ONE hypothesis for the gap, a failed FD
+send that was never retried. The root cause of the 2026-10-01 gap is still UNKNOWN; do not read these as a fix
+verified on hardware.
+
+2026-10-01 Gate C re-run (docs/evidence/2026-10-01_ros_gate_c2_120256_logs/ADDENDUM_2026-10-01_hold_release_gap.md):
+the last MIT frame at 12:10:06.693 was followed by 19 s without any ID 6 TX until the shutdown FD. These tests
+replay that sequence with a fake transport and a simulated clock (mock/offline, not hardware).
+"""
+
+from __future__ import annotations
+
+from can_control.motor_model import ControlMode, MotorCommand
+
+from test_enable_keepalive import FD, World  # tests/ is on sys.path under pytest
+
+HOLD = MotorCommand(mode=ControlMode.RAW_MIT, position=0.1, velocity=0.0, kp=2.9, kd=1.0, torque_ff=0.0)
+
+
+def _hold_for(world: World, seconds: float) -> None:
+    """Re-stage the command at 20 Hz like the GUI hold, with the drive answering every frame."""
+
+    for _ in range(int(seconds / 0.02)):
+        world.rt.apply_command("FR_calf", HOLD)
+        world.step(0.02)
+        world.feedback()
+
+
+def _release_and_wait(world: World, seconds: float = 1.0) -> list[bytes]:
+    world.bus.sent.clear()
+    for _ in range(int(seconds / 0.02)):
+        world.step(0.02)
+        world.feedback()          # feedback keeps arriving, as the idle drive may still answer
+    return world.payloads()
+
+
+def test_released_hold_ends_with_fd_within_the_command_timeout():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    payloads = _release_and_wait(world)
+    assert FD in payloads
+    assert world.requested() is False
+
+
+def test_released_hold_ends_with_fd_on_the_second_enable_cycle():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    world.rt.disable_motor("FR_calf")                  # operator Disable: FD, like 12:08:46
+    world.bus.sent.clear()
+    world.feedback()
+    world.rt.enable_motor("FR_calf")                   # second Enable, like 12:09:18
+    world.bus.sent.clear()
+    _hold_for(world, 1.0)
+    payloads = _release_and_wait(world)
+    assert FD in payloads
+    assert world.requested() is False
+
+
+def _fail_fd(world: World, times: int) -> dict:
+    """Make the next ``times`` FD sends raise (for example ENOBUFS), then recover."""
+
+    state = {"left": times, "attempts": 0}
+    delivered = world.bus.send
+
+    def flaky(arbitration_id: int, payload: bytes) -> None:
+        if bytes(payload) == FD:
+            state["attempts"] += 1
+            if state["left"] > 0:
+                state["left"] -= 1
+                raise OSError(105, "No buffer space available")
+        delivered(arbitration_id, payload)
+
+    world.bus.send = flaky  # type: ignore[method-assign]
+    return state
+
+
+def test_a_failed_fd_is_retried_until_it_goes_out():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    state = _fail_fd(world, times=3)
+    payloads = _release_and_wait(world, seconds=2.0)
+    assert state["attempts"] >= 4
+    assert payloads.count(FD) == 1                      # delivered once, then no more FD
+    assert world.rt._fd_pending == set()
+
+
+def test_a_pending_fd_is_dropped_when_the_motor_is_enabled_again():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    _fail_fd(world, times=10_000)                       # the bus keeps refusing FD
+    _release_and_wait(world, seconds=0.5)
+    assert world.rt._fd_pending == {6}
+    world.rt.enable_motor("FR_calf")                    # operator enables again (FC goes out)
+    world.bus.sent.clear()
+    _release_and_wait(world, seconds=0.5)
+    assert FD not in world.payloads()                   # never send FD to a motor that was enabled again
+    assert world.rt._fd_pending == set()
+
+
+def test_fd_retry_is_capped_at_ten_hertz():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    state = _fail_fd(world, times=10_000)
+    state["attempts"] = 0
+    _release_and_wait(world, seconds=2.0)
+    assert state["attempts"] <= 2 * 10 + 4              # 2 s at <= 10 Hz plus the first attempts around the timeout
+
+
+def test_a_pending_fd_is_visible_in_the_metrics_until_it_goes_out():
+    world = World()
+    world.enable()
+    _hold_for(world, 1.0)
+    state = _fail_fd(world, times=5)
+    _release_and_wait(world, seconds=0.5)
+    assert world.rt.metrics().fd_pending_ids == (6,)
+    _release_and_wait(world, seconds=2.0)
+    assert world.rt.metrics().fd_pending_ids == ()
+    assert state["left"] == 0

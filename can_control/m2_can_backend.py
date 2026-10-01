@@ -19,7 +19,8 @@ from typing import Callable, Iterable
 from PySide6.QtCore import QThread, Signal
 
 from .interface_status import InterfaceStatus, inspect_interface
-from .mit_codec import MITCodecError, MITFeedback, decode_feedback
+from .mit_codec import DEFAULT_LIMITS, MITCodecError, MITFeedback, MITLimits, decode_feedback
+from .motor_model import MotorConfig
 from .socketcan_transport import SocketCANTransport, TransportError
 
 
@@ -197,6 +198,7 @@ class SocketCANWorker(QThread):
         self._rate_baseline_tx = 0
         self._next_health_read = 0.0
         self._last_counter_status: InterfaceStatus | None = None
+        self._feedback_limits: dict[int, MITLimits] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -216,6 +218,16 @@ class SocketCANWorker(QThread):
 
     def request_estop(self, motor_ids: Iterable[int]) -> None:
         self._commands.put(("estop", tuple(motor_ids)))
+
+    def set_feedback_limits(self, configs: Iterable[MotorConfig]) -> None:
+        """Mirror MitMotorRuntime._decode_limits: a slot's own MIT ranges, else protocol defaults (display only)."""
+
+        # Rebind a new dict, never mutate the published one: the RX loop reads it from the worker thread.
+        self._feedback_limits = {
+            config.motor_id: config.mit_limits
+            for config in configs
+            if config.motor_id is not None and config.mit_limits is not None
+        }
 
     def stop_and_wait(self, timeout_ms: int = 2000) -> bool:
         self.requestInterruption()
@@ -482,6 +494,7 @@ class SocketCANWorker(QThread):
             feedback = decode_feedback(
                 frame.arbitration_id,
                 frame.data,
+                self._feedback_limits.get(frame.arbitration_id - 0x10, DEFAULT_LIMITS),
                 is_extended_id=frame.is_extended_id,
                 is_remote_frame=frame.is_remote_frame,
                 is_error_frame=frame.is_error_frame,

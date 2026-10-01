@@ -12,7 +12,10 @@
     "max_kp": 0,
     "max_kd": 1,
     "enabled_in_config": true,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 2,
@@ -27,7 +30,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 3,
@@ -42,7 +48,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 4,
@@ -57,7 +66,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 5,
@@ -72,7 +84,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 6,
@@ -87,7 +102,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 7,
@@ -102,7 +120,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 8,
@@ -117,7 +138,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 9,
@@ -132,7 +156,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 10,
@@ -147,7 +174,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 11,
@@ -162,7 +192,10 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   },
   {
     "slot_index": 12,
@@ -177,6 +210,9 @@
     "max_kp": null,
     "max_kd": null,
     "enabled_in_config": false,
-    "mapping_confirmed": false
+    "mapping_confirmed": false,
+    "mit_p_max": null,
+    "mit_v_max": null,
+    "mit_t_max": null
   }
 ]

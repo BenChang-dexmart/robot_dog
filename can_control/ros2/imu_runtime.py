@@ -11,6 +11,12 @@ import time
 from ..imu_canopen import CanopenImuDecodeError, CanopenImuTpdo, decode_imu_canopen_tpdo
 
 
+def tpdo_cob_ids(node_id: int) -> tuple[int, int, int, int]:
+    """COB-IDs of TPDO1-4 for one HI14 node (0x180/0x280/0x380/0x480 + node id)."""
+
+    return tuple(base + node_id for base in (0x180, 0x280, 0x380, 0x480))  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class TpdoSnapshot:
     sample: CanopenImuTpdo

@@ -7,15 +7,17 @@ directly. Real hardware is never selected implicitly by this module.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import threading
 import time
 from typing import Callable, Iterable
 
 from ..mit_codec import (
+    DEFAULT_LIMITS,
     MITCommand,
     MITCodecError,
+    MITLimits,
     SpecialCommand,
     decode_feedback,
     pack_control,
@@ -44,10 +46,16 @@ class RuntimeMetrics:
     unknown_rx: int
     transport_errors: int
     scheduler_running: bool
+    scheduler_faults: int
+    fd_pending_ids: tuple[int, ...] = ()   # FD that failed to go out and is still being retried
 
 
 class MitMotorRuntime:
     """Twelve-slot state manager plus optional single-bus SocketCAN workers."""
+
+    _RATE_WINDOW_MIN_S = 0.5
+    # An enabled motor with no staged command gets a keep-alive FC once its feedback is older than this.
+    _KEEPALIVE_AFTER_S = 0.1
 
     def __init__(
         self,
@@ -59,6 +67,7 @@ class MitMotorRuntime:
         feedback_timeout_s: float = 0.35,
         command_timeout_s: float = 0.35,
         tx_policy: str | None = None,
+        keepalive_hz: float = 5.0,
         transport_factory: Callable[[str], object] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -71,6 +80,9 @@ class MitMotorRuntime:
                 raise MotorRuntimeError(f"{label} must be a finite positive number")
             if not math.isfinite(float(value)) or value <= 0:
                 raise MotorRuntimeError(f"{label} must be a finite positive number")
+        if (isinstance(keepalive_hz, bool) or not isinstance(keepalive_hz, (int, float))
+                or not math.isfinite(float(keepalive_hz)) or not 0 <= keepalive_hz <= 10):
+            raise MotorRuntimeError("keepalive_hz must be in [0, 10] Hz (0 disables the keep-alive)")
         if backend == "socketcan" and not interface.strip():
             raise MotorRuntimeError("motor CAN interface is required for SocketCAN")
 
@@ -86,6 +98,7 @@ class MitMotorRuntime:
         self.control_rate_hz = float(control_rate_hz)
         self.feedback_timeout_s = float(feedback_timeout_s)
         self.command_timeout_s = float(command_timeout_s)
+        self.keepalive_hz = float(keepalive_hz)
         self._clock = clock
         self.manager = MotorManager(
             configs,
@@ -98,6 +111,7 @@ class MitMotorRuntime:
         self._running = threading.Event()
         self._transmit_ready = backend == "mock"
         self._bus_healthy = backend == "mock"
+        self._rx_failed = False
         self._rx_thread: threading.Thread | None = None
         self._tx_thread: threading.Thread | None = None
         self._discovery_thread: threading.Thread | None = None
@@ -106,7 +120,11 @@ class MitMotorRuntime:
         self._safe_poll_stop = threading.Event()
         self._safe_poll_active = False
         self._command_updated: dict[int, float] = {}
+        self._last_keepalive: dict[int, float] = {}
+        self._scheduler_faults = 0
         self._last_disabled: set[int] = set()
+        self._fd_pending: set[int] = set()   # FD that failed to go out; retried by the scheduler
+        self._fd_retry_at = 0.0
         self._rx_total = 0
         self._tx_total = 0
         self._malformed_rx = 0
@@ -119,6 +137,9 @@ class MitMotorRuntime:
         self._tx_rate_hz = 0.0
         self._bus_state = "MOCK" if backend == "mock" else "NOT CONNECTED"
         self._shutdown = False
+        # Called (outside the lock) after the receive thread died; a composite runtime uses it
+        # to apply its bus fault policy.
+        self.on_bus_fault: Callable[[], None] | None = None
 
     @property
     def transport(self) -> object | None:
@@ -127,6 +148,13 @@ class MitMotorRuntime:
     @property
     def running(self) -> bool:
         return self._running.is_set()
+
+    @property
+    def bus_healthy(self) -> bool:
+        """True while the last read-only interface check found the bus UP, active and bitrate-matched."""
+
+        with self._lock:
+            return self._bus_healthy
 
     def start(self) -> None:
         """Start mock state generation or open one explicitly selected CAN bus.
@@ -183,13 +211,24 @@ class MitMotorRuntime:
             and listen_only is False
         )
         with self._lock:
+            # A dead receive thread is not revived by a good-looking interface: nothing
+            # would supervise feedback any more. Restart the node to recover.
+            healthy = healthy and not self._rx_failed
             self._bus_healthy = healthy
             self._transmit_ready = healthy and self.tx_policy in {"FD_ONLY", "MOTION"}
-            self._bus_state = (can_state or "UNKNOWN").upper()
+            self._bus_state = "RX ERROR" if self._rx_failed else (can_state or "UNKNOWN").upper()
             if not healthy:
                 self._clear_active_commands_locked()
         with self._lock:
             return self._transmit_ready
+
+    def _decode_limits(self, can_id: int) -> MITLimits:
+        """Configured drives decode with their own 07-23/24/25 ranges; others use protocol defaults (display only)."""
+
+        with self._lock:
+            record = self.manager.get_motor_by_id(can_id - 0x10) if 0x11 <= can_id <= 0x1F else None
+            limits = None if record is None else record.config.mit_limits
+        return DEFAULT_LIMITS if limits is None else limits
 
     def receive_frame(self, frame: object, *, received_at: float | None = None) -> bool:
         """Decode and route one frame. Unknown/non-feedback CAN IDs are ignored."""
@@ -201,6 +240,7 @@ class MitMotorRuntime:
             decoded = decode_feedback(
                 can_id,
                 bytes(frame.data),
+                self._decode_limits(can_id),
                 is_extended_id=bool(frame.is_extended_id),
                 is_remote_frame=bool(frame.is_remote_frame),
                 is_error_frame=bool(frame.is_error_frame),
@@ -238,8 +278,11 @@ class MitMotorRuntime:
 
         with self._lock:
             record = self._record_by_joint(joint_name)
-            if self._safe_poll_active or self._discovery_thread is not None and self._discovery_thread.is_alive():
-                raise MotorRuntimeError("stop safe discovery/polling before Enable")
+            if self._discovery_thread is not None and self._discovery_thread.is_alive():
+                raise MotorRuntimeError("stop discovery before Enable")
+            # The FD-only safe poll is what keeps the feedback fresh, so the freshness check runs while it
+            # is still active; the poll is then stopped under this same lock, so no FD can interleave
+            # with the FC below (operator decision A1, 2026-09-30).
             self._check_fresh_feedback(record)
             if record.command.mode is not ControlMode.DISABLED:
                 raise MotorRuntimeError("clear the active target before enabling")
@@ -249,6 +292,8 @@ class MitMotorRuntime:
                 raise MotorRuntimeError(f"motor Enable is blocked by {self.tx_policy} TX policy")
             if not self._transmit_ready:
                 raise MotorRuntimeError("motor CAN bus is not transmit-ready")
+            if self._safe_poll_active:
+                self.stop_safe_feedback_poll()
             try:
                 self.manager.request_enable(record.config.slot_index)
             except MotorManagerError as exc:
@@ -259,6 +304,7 @@ class MitMotorRuntime:
                 except Exception as exc:
                     self.manager.request_disable(record.config.slot_index)
                     raise MotorRuntimeError(f"Enable request failed: {exc}") from exc
+                self._last_keepalive[record.config.slot_index] = self._clock()
             record.command = MotorCommand()
             self._command_updated.pop(record.config.slot_index, None)
             self._last_disabled.discard(record.config.motor_id)
@@ -288,12 +334,26 @@ class MitMotorRuntime:
                 raise MotorRuntimeError(f"movement is blocked by {self.tx_policy} TX policy")
             if not self._transmit_ready:
                 raise MotorRuntimeError("motor CAN bus is not transmit-ready")
+            # Operator/ROS commands are in joint coordinates; limits, the drive range and the
+            # scheduler work in raw motor coordinates (identity while the frame is inactive).
+            command = self._to_raw_command(record.config, command)
             try:
                 self.manager.apply_command(record.config.slot_index, command)
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc
             self._command_updated[record.config.slot_index] = self._clock()
             self._last_disabled.discard(record.config.motor_id)
+
+    @staticmethod
+    def _to_raw_command(config: MotorConfig, command: MotorCommand) -> MotorCommand:
+        if not config.frame_active:
+            return command
+        return replace(
+            command,
+            position=None if command.position is None else config.raw_position(command.position),
+            velocity=config.signed(command.velocity),
+            torque_ff=config.signed(command.torque_ff),
+        )
 
     def emergency_stop(self) -> None:
         """Latch E-stop, erase all desired motion and best-effort FD-disable known IDs."""
@@ -328,7 +388,7 @@ class MitMotorRuntime:
             raise MotorRuntimeError("discovery response window must be positive")
         with self._lock:
             if self.backend != "socketcan":
-                # The mock path only creates the already-known virtual Node 6.
+                # MOCK: nothing is scanned or sent; this only refreshes the mock feedback of the assigned slots.
                 self.mock_feedback_tick()
                 return
             if not self._running.is_set() or not self._transmit_ready:
@@ -350,6 +410,12 @@ class MitMotorRuntime:
                 daemon=True,
             )
             self._discovery_thread.start()
+
+    def stop_motor_discovery(self) -> None:
+        """Ask a running FD-only discovery scan to stop after its current ID."""
+
+        with self._lock:
+            self._discovery_stop.set()
 
     def start_safe_feedback_poll(self, *, rate_hz: float = 5.0) -> None:
         """Start explicit low-rate Exit Motor Mode polling (FD payload only)."""
@@ -410,21 +476,23 @@ class MitMotorRuntime:
                 raise MotorRuntimeError(str(exc)) from exc
 
     def mock_feedback_tick(self, *, now: float | None = None) -> None:
-        """Feed a deterministic Node 6 simulation through the existing decoder."""
+        """Feed one deterministic MOCK reply per assigned slot through the existing decoder."""
 
         if self.backend != "mock":
             return
         timestamp = self._clock() if now is None else float(now)
-        # This is a literal offline fixture corresponding to a legal MIT reply;
-        # it intentionally does not derive bytes from the production encoder.
+        # This is a literal offline fixture corresponding to a legal MIT reply (Node 6);
+        # it intentionally does not derive bytes from the production encoder. Only its
+        # ID nibble is re-addressed to each assigned slot; the error nibble stays as is.
         fixture = bytes.fromhex("06 68 27 7F F8 00 27 21")
         with self._lock:
             for record in self.manager.records.values():
                 motor_id = record.config.motor_id
                 if motor_id is None or not record.config.runtime_supported:
                     continue
+                payload = bytes([(fixture[0] & 0xF0) | motor_id]) + fixture[1:]
                 try:
-                    feedback = decode_feedback(0x10 + motor_id, fixture)
+                    feedback = decode_feedback(0x10 + motor_id, payload, record.config.mit_limits or DEFAULT_LIMITS)
                 except MITCodecError:
                     continue
                 self.manager.receive_feedback(feedback, received_at=timestamp)
@@ -454,10 +522,11 @@ class MitMotorRuntime:
                     or state.torque_nm is None
                 ):
                     continue
-                # No sign or zero transform is guessed. Values are the raw
-                # decoded motor position until commissioning supplies mapping.
-                values.append((record.config.joint_name, state.position_rad,
-                               state.velocity_rad_s, state.torque_nm))
+                # Joint coordinates once direction and zero_offset are both configured;
+                # until then the raw decoded motor values (identity, nothing is guessed).
+                config = record.config
+                values.append((config.joint_name, config.joint_position(state.position_rad),
+                               config.signed(state.velocity_rad_s), config.signed(state.torque_nm)))
             return tuple(values)
 
     def metrics(self) -> RuntimeMetrics:
@@ -476,6 +545,8 @@ class MitMotorRuntime:
                 unknown_rx=self._unknown_rx,
                 transport_errors=self._transport_errors,
                 scheduler_running=self.backend == "socketcan" and self._running.is_set(),
+                scheduler_faults=self._scheduler_faults,
+                fd_pending_ids=tuple(sorted(self._fd_pending)),
             )
 
     def step_scheduler_once(self, *, now: float | None = None) -> int:
@@ -486,12 +557,16 @@ class MitMotorRuntime:
         with self._lock:
             if self.backend != "socketcan" or not self._transmit_ready:
                 return 0
+            self._retry_pending_fd_locked(timestamp)
             for record in self.manager.records.values():
                 config, state, command = record.config, record.state, record.command
                 motor_id = config.motor_id
                 if motor_id is None or not config.runtime_supported:
                     continue
-                if not state.requested_enable or command.mode is ControlMode.DISABLED:
+                if not state.requested_enable:
+                    continue
+                if command.mode is ControlMode.DISABLED:
+                    self._keepalive_locked(record, timestamp)
                     continue
                 updated = self._command_updated.get(config.slot_index)
                 if updated is None or timestamp - updated > self.command_timeout_s:
@@ -508,21 +583,63 @@ class MitMotorRuntime:
                     continue
                 try:
                     self.manager.apply_command(config.slot_index, command)
+                    limits = config.mit_limits
+                    if limits is None:
+                        raise MotorRuntimeError("MIT ranges (07-23/24/25) have not been configured")
                     payload = pack_control(MITCommand(
                         p=float(command.position),
                         v=command.velocity,
                         kp=command.kp,
                         kd=command.kd,
                         tff=command.torque_ff,
-                    ), motor_id=motor_id)
+                    ), motor_id=motor_id, limits=limits)
                     self._send_locked(motor_id, payload)
-                except Exception as exc:
+                except Exception:
+                    # Contained per slot: this motor is disabled (best-effort FD) and counted in
+                    # scheduler_faults; the remaining slots still get their frame this cycle.
                     self._transport_errors += 1
+                    self._scheduler_faults += 1
                     self._disable_record_locked(record)
-                    raise MotorRuntimeError(f"scheduler blocked motor {motor_id}: {exc}") from exc
+                    continue
                 sent += 1
             self._update_rates_locked()
         return sent
+
+    def _keepalive_locked(self, record: MotorRecord, now: float) -> None:
+        """Enabled with no staged command: keep the feedback fresh (operator decision A1, 2026-09-30).
+
+        Nothing is sent while the feedback is fresh. Once it is older than ``_KEEPALIVE_AFTER_S`` the
+        documented Enter Motor Mode frame (FC) is re-sent at no more than ``keepalive_hz``; this path can
+        build no other payload and only runs under the MOTION policy. Feedback older than
+        ``feedback_timeout_s`` fails closed like a commanded motor: disable and best-effort FD. The drive's
+        response to a repeated FC is UNVERIFIED on hardware (the vendor documents do not specify feedback
+        timing); a Gate C check must confirm it before this is relied on.
+        """
+
+        state, config = record.state, record.config
+        if (
+            not state.online
+            or state.last_feedback_time is None
+            or now - state.last_feedback_time > self.feedback_timeout_s
+            or state.fault_latched
+            or self.manager.estop_latched
+        ):
+            self._disable_record_locked(record)
+            return
+        if self.tx_policy != "MOTION" or self.keepalive_hz <= 0:
+            return
+        if now - state.last_feedback_time <= self._KEEPALIVE_AFTER_S:
+            return
+        last = self._last_keepalive.get(config.slot_index)
+        if last is not None and now - last < 1.0 / self.keepalive_hz:
+            return
+        try:
+            self._send_special_locked(config.motor_id, SpecialCommand.ENTER_MOTOR_MODE)
+            self._last_keepalive[config.slot_index] = now
+        except Exception:
+            self._transport_errors += 1
+            self._scheduler_faults += 1
+            self._disable_record_locked(record)
 
     def shutdown(self, *, best_effort_disable: bool = True, join_timeout_s: float = 1.0) -> None:
         """Stop workers and close the socket; real shutdown optionally FD-disables."""
@@ -569,10 +686,31 @@ class MitMotorRuntime:
                 with self._lock:
                     self._transport_errors += 1
                     self._bus_state = "RX ERROR"
+                    self._fail_bus_locked()
                 self._running.clear()
+                callback = self.on_bus_fault
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        with self._lock:
+                            self._transport_errors += 1
                 return
             if frame is not None:
                 self.receive_frame(frame, received_at=self._clock())
+
+    def _fail_bus_locked(self) -> None:
+        """Receive is gone, so the scheduler can no longer supervise feedback: stop every active
+        motor (best-effort FD, still subject to the TX policy) and mark the bus unhealthy so a
+        multi-bus fault policy sees it."""
+
+        for record in self.manager.records.values():
+            if record.state.requested_enable or record.command.mode is not ControlMode.DISABLED:
+                self._disable_record_locked(record)
+        self._command_updated.clear()
+        self._rx_failed = True
+        self._bus_healthy = False
+        self._transmit_ready = False
 
     def _scheduler_loop(self) -> None:
         period = 1.0 / self.control_rate_hz
@@ -581,10 +719,11 @@ class MitMotorRuntime:
             deadline += period
             try:
                 self.step_scheduler_once(now=self._clock())
-            except MotorRuntimeError:
-                # A single slot fault is contained; the error counter and
-                # per-slot requested state expose it without killing RX/UI.
-                pass
+            except Exception:
+                # Per-slot faults are already contained inside step_scheduler_once; anything else must
+                # not kill the cyclic worker silently, so it is counted and the loop continues.
+                with self._lock:
+                    self._scheduler_faults += 1
             remaining = deadline - self._clock()
             if remaining < -period:
                 deadline = self._clock()
@@ -661,8 +800,26 @@ class MitMotorRuntime:
         try:
             self._send_special_locked(motor_id, SpecialCommand.EXIT_MOTOR_MODE)
             self._last_disabled.add(motor_id)
+            self._fd_pending.discard(motor_id)
         except Exception:
             self._transport_errors += 1
+            self._fd_pending.add(motor_id)
+
+    def _retry_pending_fd_locked(self, now: float) -> None:
+        """Re-send an FD that failed to go out: the motor may still be in motor mode.
+
+        2026-10-01 Gate C: 19 s without any FD after the last MIT frame; the failure path used to count the
+        error and give up, because ``requested_enable`` was already cleared. At most 10 Hz, only for motors
+        that are not enabled again, and only the FD payload (the same ``_send_exit_locked`` path).
+        """
+
+        if not self._fd_pending or now - self._fd_retry_at < 0.1:
+            return
+        self._fd_retry_at = now
+        enabled = {r.config.motor_id for r in self.manager.records.values() if r.state.requested_enable}
+        self._fd_pending -= enabled
+        for motor_id in sorted(self._fd_pending):
+            self._send_exit_locked(motor_id)
 
     def _send_locked(self, arbitration_id: int, payload: bytes) -> None:
         if not self._transmit_ready or self._transport is None:
@@ -703,7 +860,9 @@ class MitMotorRuntime:
     def _update_rates_locked(self) -> None:
         now = self._clock()
         elapsed = now - self._rate_window_time
-        if elapsed <= 0:
+        # Several callers (scheduler, node publish tick) reach here within microseconds of each
+        # other; only roll the window once it is long enough to give a meaningful rate.
+        if elapsed < self._RATE_WINDOW_MIN_S:
             return
         rx_delta = self._rx_total - self._rate_window_rx
         tx_delta = self._tx_total - self._rate_window_tx

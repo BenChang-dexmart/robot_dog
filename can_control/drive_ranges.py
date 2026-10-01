@@ -12,8 +12,13 @@ class DriveRangeError(ValueError):
     """The inventory does not establish usable ranges for this drive."""
 
 
-def load_preflight(path: str | Path) -> tuple[MITLimits, int]:
-    """Load a successful, exact-drive inventory; return ranges and 01-11."""
+def load_preflight(path: str | Path, expected_node: int = 6) -> tuple[MITLimits, int]:
+    """Load a successful, exact-drive inventory; return ranges and 01-11.
+
+    ``expected_node`` defaults to the Node 6 bench drive. A drive other than the
+    known bench device is accepted only if the evidence itself records the
+    operator's ``identity_override``.
+    """
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         records = [json.loads(line) for line in lines]
@@ -26,12 +31,15 @@ def load_preflight(path: str | Path) -> tuple[MITLimits, int]:
     values = result.get("parameters")
     if not isinstance(identity, dict) or not isinstance(values, dict):
         raise DriveRangeError("preflight identity or parameters are missing")
-    if (identity.get("device") != "01-OMS2C-N015RE" or identity.get("hardware") != "02"
-            or not isinstance(identity.get("firmware"), str)
-            or not identity["firmware"].startswith("OMS2MD1")):
-        raise DriveRangeError("preflight identity does not match the Node 6 bench drive")
-    if values.get("09-19") != 6 or values.get("09-22") != 4 or values.get("09-32") != 1:
+    known_identity = (identity.get("device") == "01-OMS2C-N015RE" and identity.get("hardware") == "02"
+                      and isinstance(identity.get("firmware"), str)
+                      and identity["firmware"].startswith("OMS2MD1"))
+    if not known_identity and result.get("identity_override") is not True:
+        raise DriveRangeError("preflight identity does not match the known bench drive")
+    if values.get("09-19") != expected_node or values.get("09-22") != 4 or values.get("09-32") != 1:
         raise DriveRangeError("preflight node, bitrate or CAN route does not match")
+    if result.get("node_id", expected_node) != expected_node:
+        raise DriveRangeError("preflight node_id does not match the expected node")
     mode = values.get("01-11")
     if type(mode) is not int:
         raise DriveRangeError("preflight mode is missing")

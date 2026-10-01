@@ -13,13 +13,14 @@ import time
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Vector3Stamped
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 
 from ..interface_status import CLIError, InterfaceStatus, inspect_interface
 from ..imu_canopen import acceleration_mg_to_m_s2, angular_rate_dps_to_rad_s
 from ..socketcan_transport import SocketCANTransport, TransportError
-from .imu_runtime import HI14Telemetry
+from .imu_runtime import HI14Telemetry, tpdo_cob_ids
 
 
 MOCK_TPDO_FIXTURES = (
@@ -62,6 +63,11 @@ class HI14ImuNode(Node):
             raise ValueError("mock_rate_hz must be finite and positive")
         if not math.isfinite(diagnostic_rate) or diagnostic_rate <= 0:
             raise ValueError("diagnostic_rate_hz must be finite and positive")
+        # Parameters are read once; a later `ros2 param set` would be silently ignored, so freeze them.
+        for name in ("backend", "imu_can_interface", "imu_can_bitrate", "imu_node_id", "frame_id",
+                     "feedback_timeout_sec", "mock_rate_hz", "diagnostic_rate_hz"):
+            current = self.get_parameter(name)
+            self.set_descriptor(name, ParameterDescriptor(type=current.type_.value, read_only=True))
 
         self.telemetry = HI14Telemetry(node_id=self.node_id, stale_timeout_sec=self.timeout_sec)
         self.imu_pub = self.create_publisher(Imu, "/imu/data", 20)
@@ -74,6 +80,10 @@ class HI14ImuNode(Node):
         self._mock_sequence = 0
         self._interface_status: InterfaceStatus | None = None
         self._interface_error = ""
+        # Sticky: a dead receive thread is never revived, and the read-only interface poll must not
+        # hide it. Only a node restart clears it.
+        self._rx_failed = False
+        self._rx_error = ""
         self._last_frame_ros_stamp = None
 
         if self.backend == "socketcan":
@@ -85,13 +95,16 @@ class HI14ImuNode(Node):
                 target=self._receive_loop, name="hi14-socketcan-rx", daemon=True
             )
             self._rx_thread.start()
-        self._poll_timer = self.create_timer(0.002, self._drain_rx_queue)
         self._diagnostic_timer = self.create_timer(1.0 / diagnostic_rate, self._publish_diagnostics)
+        self._poll_timer = None
         self._interface_timer = None
         self._mock_timer = None
         if self.backend == "mock":
             self._mock_timer = self.create_timer(1.0 / mock_rate, self._mock_tick)
         else:
+            # The RX thread only queues frames. Drain every 10 ms (one HI14 TPDO cycle): at most 10 ms extra latency,
+            # far below feedback_timeout_sec (0.25 s); a 2 ms poll cost 500 executor wake-ups/s. The mock drains itself.
+            self._poll_timer = self.create_timer(0.01, self._drain_rx_queue)
             self._interface_timer = self.create_timer(0.5, self._read_interface_status)
         self.get_logger().info(
             f"HI14 driver ready: backend={self.backend}, interface={self.interface or 'none'}, "
@@ -103,8 +116,9 @@ class HI14ImuNode(Node):
             try:
                 frame = self._transport.receive(timeout=0.05)
             except Exception as exc:
-                self._interface_error = f"SocketCAN RX failed: {exc}"
-                self.get_logger().error(self._interface_error)
+                self._rx_error = f"SocketCAN RX failed: {exc}"
+                self._rx_failed = True
+                self.get_logger().error(self._rx_error)
                 self._running.clear()
                 return
             if frame is None:
@@ -122,6 +136,7 @@ class HI14ImuNode(Node):
         ros_stamp = self.get_clock().now().to_msg()
         for can_id, payload in MOCK_TPDO_FIXTURES:
             self._rx_queue.put((can_id, payload, False, False, False, False, timestamp, ros_stamp))
+        self._drain_rx_queue()
 
     def _drain_rx_queue(self) -> None:
         while True:
@@ -197,12 +212,16 @@ class HI14ImuNode(Node):
         status.hardware_id = self.interface or "mock-node-8"
         all_tpdos = len(self.telemetry.snapshots()) == 4
         stale = bool(values["stale"])
-        status.level = DiagnosticStatus.WARN if stale or self._interface_error else DiagnosticStatus.OK
-        status.message = (
-            "waiting for all TPDO1-4 / stale feedback" if stale
-            else "MOCK TPDO reception" if self.backend == "mock"
-            else "HI14 TPDO1-4 RX active"
-        )
+        if self._rx_failed:
+            status.level = DiagnosticStatus.ERROR
+            status.message = f"{self._rx_error}; receive thread stopped, restart the node"
+        else:
+            status.level = DiagnosticStatus.WARN if stale or self._interface_error else DiagnosticStatus.OK
+            status.message = (
+                "waiting for all TPDO1-4 / stale feedback" if stale
+                else "MOCK TPDO reception" if self.backend == "mock"
+                else "HI14 TPDO1-4 RX active"
+            )
         if self._interface_error:
             status.message += f"; {self._interface_error}"
         status.values = [
@@ -210,8 +229,9 @@ class HI14ImuNode(Node):
             KeyValue(key="interface", value=self.interface or "unconfigured"),
             KeyValue(key="node_id", value=str(self.node_id)),
             KeyValue(key="frame_id", value=self.frame_id),
-            KeyValue(key="tpdo_ids", value="0x188,0x288,0x388,0x488"),
+            KeyValue(key="tpdo_ids", value=",".join(f"0x{cob_id:03X}" for cob_id in tpdo_cob_ids(self.node_id))),
             KeyValue(key="all_tpdos_seen", value=str(all_tpdos).lower()),
+            KeyValue(key="rx_thread_failed", value=str(self._rx_failed).lower()),
             KeyValue(key="malformed_frames", value=str(values["malformed_frames"])),
             KeyValue(key="foreign_node_frames", value=str(values["foreign_node_frames"])),
             KeyValue(key="quaternion_norm", value="unknown" if values["quaternion_norm"] is None else f"{values['quaternion_norm']:.6f}"),

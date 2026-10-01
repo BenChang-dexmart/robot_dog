@@ -41,10 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     listen.add_argument("--poll-ms", type=_positive_int, default=100)
     listen.add_argument("--preflight", help="Node 6 SDO preflight JSONL; without it frames remain raw")
 
-    preflight = commands.add_parser("preflight", help="read-only Node 6 SDO identity and MIT parameter inventory")
+    preflight = commands.add_parser("preflight", help="read-only SDO identity and MIT parameter inventory of one confirmed node (1-15)")
     preflight.add_argument("--channel", required=True)
     preflight.add_argument("--confirm-bitrate", required=True, type=_positive_int)
     preflight.add_argument("--confirm-node-id", required=True, type=_parse_int)
+    preflight.add_argument("--allow-unknown-identity", action="store_true",
+                           help="continue if the device string is not the known bench drive; recorded in the evidence")
     preflight.add_argument("--output", required=True, help="new JSONL evidence file; existing files are preserved")
     preflight.add_argument("--timeout-seconds", type=_positive_float, default=1.0)
 
@@ -177,9 +179,13 @@ def _send_special(args: argparse.Namespace) -> int:
     return 0
 
 
+def _require_preflight_node(node_id: int) -> None:
+    if not 1 <= node_id <= 15:
+        raise CLIError("preflight needs an explicitly confirmed Node ID in 1..15")
+
+
 def _preflight(args: argparse.Namespace) -> int:
-    if args.confirm_node_id != 6:
-        raise CLIError("preflight only supports an explicitly confirmed Node 6")
+    _require_preflight_node(args.confirm_node_id)
     status = inspect_interface(args.channel)
     _require_transmit_ready_interface(status, args.confirm_bitrate)
     if status.bitrate != 1_000_000:
@@ -187,11 +193,13 @@ def _preflight(args: argparse.Namespace) -> int:
     try:
         with open(args.output, "x", encoding="utf-8") as log:
             log.write(json.dumps({"event": "PREFLIGHT_START", "channel": status.channel,
-                                  "bitrate": status.bitrate, "node_id": 6}) + "\n")
+                                  "bitrate": status.bitrate, "node_id": args.confirm_node_id}) + "\n")
             log.flush()
             try:
                 with SocketCANTransport(status.channel) as transport:
-                    result = run_preflight(transport, log, timeout=args.timeout_seconds)
+                    result = run_preflight(transport, log, timeout=args.timeout_seconds,
+                                           node_id=args.confirm_node_id,
+                                           allow_unknown_identity=args.allow_unknown_identity)
             except (SDOPreflightError, TransportError) as exc:
                 log.write(json.dumps({"event": "PREFLIGHT_FAIL", "error": str(exc)}) + "\n")
                 log.flush()

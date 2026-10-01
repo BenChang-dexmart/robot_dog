@@ -27,6 +27,10 @@ class InterfaceStatus:
     rx_dropped: int | None = None
     tx_dropped: int | None = None
     bus_error_count: int | None = None
+    # CAN controller state-change counters (iproute2 `info_xstats`); None when the driver reports none.
+    error_passive_count: int | None = None
+    bus_off_count: int | None = None
+    restarts: int | None = None
 
 
 def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
@@ -74,6 +78,9 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
     rx_stats = stats.get("rx") or {}
     tx_stats = stats.get("tx") or {}
     can_stats = info_data.get("can_stats") or link.get("can_stats") or {}
+    # iproute2 puts the CAN controller counters (bus-errors, error-warn, error-pass, bus-off, restarts)
+    # under linkinfo.info_xstats (observed on the gs_usb bench adapter, 2026-09-30).
+    xstats = link_info.get("info_xstats") or {}
 
     def counter(*values: object) -> int | None:
         for value in values:
@@ -82,6 +89,7 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
         return None
 
     bus_error_count = counter(
+        xstats.get("bus_error"),
         can_stats.get("bus_error"),
         can_stats.get("bus_errors"),
         info_data.get("bus_error_count"),
@@ -105,6 +113,9 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
         rx_dropped=counter(rx_stats.get("dropped"), stats.get("rx_dropped")),
         tx_dropped=counter(tx_stats.get("dropped"), stats.get("tx_dropped")),
         bus_error_count=bus_error_count,
+        error_passive_count=counter(xstats.get("error_passive")),
+        bus_off_count=counter(xstats.get("bus_off")),
+        restarts=counter(xstats.get("restarts")),
     )
 
 

@@ -3,17 +3,21 @@
     backend: mock
 /dexmart_motor_driver:
   ros__parameters:
-    motor_can_interface: ""
+    # motor_can_interface ("") and motor_tx_policy (RX_ONLY) are set by launch arguments
+    # and default in motor_node.py. Do not repeat them here: node-scoped YAML values
+    # override launch arguments, which silently ignored motor_can_interface:=can0.
     motor_can_bitrate: 1000000
-    motor_tx_policy: RX_ONLY
     control_rate_hz: 50.0
     feedback_timeout_sec: 0.35
     command_timeout_sec: 0.35
+    # FC re-sent to an enabled motor with no staged command once its feedback is older than 0.1 s
+    # (MOTION policy only; 0 disables). Drive response to a repeated FC: UNVERIFIED on hardware.
+    enable_keepalive_hz: 5.0
     publish_rate_hz: 50.0
     diagnostic_rate_hz: 1.0
 /dexmart_hi14_imu_driver:
   ros__parameters:
-    imu_can_interface: ""
+    # imu_can_interface ("") is set by the launch argument; see the note above.
     imu_can_bitrate: 500000
     imu_node_id: 8
     frame_id: imu_link

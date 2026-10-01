@@ -148,12 +148,16 @@ def validate_motor_command(
         if not math.isfinite(float(value)):
             raise PanelSafetyError(f"{label} must be finite")
 
+    # Commands are quantized with this drive's own 07-23/24/25 ranges; unknown ranges fail closed.
+    limits = config.mit_limits
+    if limits is None:
+        raise PanelSafetyError("MIT ranges (07-23/24/25) have not been configured")
     protocol_checks = (
-        (DEFAULT_LIMITS.p[0] <= command.position <= DEFAULT_LIMITS.p[1], "position exceeds MIT protocol range"),
-        (DEFAULT_LIMITS.v[0] <= command.velocity <= DEFAULT_LIMITS.v[1], "velocity exceeds MIT protocol range"),
-        (DEFAULT_LIMITS.kp[0] <= command.kp <= DEFAULT_LIMITS.kp[1], "Kp exceeds MIT protocol range"),
-        (DEFAULT_LIMITS.kd[0] <= command.kd <= DEFAULT_LIMITS.kd[1], "Kd exceeds MIT protocol range"),
-        (DEFAULT_LIMITS.tff[0] <= command.torque_ff <= DEFAULT_LIMITS.tff[1], "torque exceeds MIT protocol range"),
+        (limits.p[0] <= command.position <= limits.p[1], "position exceeds this drive's MIT range"),
+        (limits.v[0] <= command.velocity <= limits.v[1], "velocity exceeds this drive's MIT range"),
+        (limits.kp[0] <= command.kp <= limits.kp[1], "Kp exceeds MIT protocol range"),
+        (limits.kd[0] <= command.kd <= limits.kd[1], "Kd exceeds MIT protocol range"),
+        (limits.tff[0] <= command.torque_ff <= limits.tff[1], "torque exceeds this drive's MIT range"),
     )
     for accepted, message in protocol_checks:
         if not accepted:
@@ -176,6 +180,22 @@ def validate_motor_command(
             raise PanelSafetyError("position safety range has not been configured")
         if not config.min_position <= command.position <= config.max_position:
             raise PanelSafetyError("position safety limit exceeded")
+
+    if command.mode is ControlMode.VELOCITY:
+        # A velocity target has no position bound of its own (Kp is typically 0), so the raw
+        # safety range is enforced against the latest feedback instead. The runtime scheduler
+        # re-validates every cycle, so a held velocity command stops at the boundary.
+        if config.min_position is None or config.max_position is None:
+            raise PanelSafetyError("position safety range has not been configured")
+        current = state.position_rad
+        if current is None or not math.isfinite(current):
+            raise PanelSafetyError("current position feedback is required for velocity mode")
+        if not config.min_position <= current <= config.max_position:
+            raise PanelSafetyError("position safety limit exceeded: current position is outside the range")
+        if (current <= config.min_position and command.velocity < 0) or (
+            current >= config.max_position and command.velocity > 0
+        ):
+            raise PanelSafetyError("position safety limit reached: velocity would push outward")
 
 
 def validate_panel_action(

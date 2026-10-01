@@ -1,0 +1,297 @@
+{
+  "generated_by": "can_control.joint_frame_derivation (offline; no CAN, no ROS)",
+  "category": "DERIVED from manual bench evidence; NOT hardware verified",
+  "not_written_to": "config/motors.json (enabled_in_config is the real enable gate)",
+  "zero_source": "/home/ben.chang@dexmart.local/桌面/Dexmart/中研院機器狗/docs/evidence/2026-09-29_id123_bench_logs/provisional_zero_codes_2026-09-29.json",
+  "convention": "q = direction*(p - zero_offset_rad); calf q>0 = extend; hip/thigh convention undefined",
+  "how_to_promote": "For each joint: FD-only hand scan (motors not energised) to confirm sign and zero, then the operator copies direction/zero_offset_rad into config/motors.json by hand; mapping_confirmed and enabled_in_config stay separate decisions.",
+  "standing_blockers": [
+    "RR_hip: direction unknown",
+    "RR_thigh: direction unknown",
+    "FR_hip: direction unknown",
+    "FR_hip: zero_offset_rad unknown",
+    "FR_hip: UNKNOWN_NEEDS_BENCH",
+    "FR_thigh (ID 5): motor not present",
+    "RL_hip: direction unknown",
+    "RL_thigh: direction unknown",
+    "RL_calf: direction unknown",
+    "RL_calf: zero_offset_rad unknown",
+    "RL_calf: UNKNOWN_NEEDS_BENCH",
+    "FL_hip: direction unknown",
+    "FL_hip: zero_offset_rad unknown",
+    "FL_hip: UNKNOWN_NEEDS_BENCH",
+    "FL_thigh (ID 11): motor not present",
+    "FL_calf (ID 12): motor not present"
+  ],
+  "joints": [
+    {
+      "slot": 1,
+      "joint_name": "RR_hip",
+      "motor_id": 1,
+      "motor_present": true,
+      "status": "MEASURED_PROVISIONAL",
+      "confidence": "LOW",
+      "direction": null,
+      "zero_code": 32714,
+      "zero_offset_rad": -0.0204,
+      "p_max_rad": 12.5,
+      "p_max_basis": "ESTIMATE",
+      "basis": [
+        "zero = operator visual-zero scan (not calibrated, eyeballed to a few degrees)",
+        "p_max 12.5 rad is ESTIMATE; 07-23 not read, so zero_offset_rad is not final"
+      ],
+      "needs_bench": [
+        "direction: hand-move ID 1 in the chosen joint convention (define q>0), record which way p moves"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 2,
+      "joint_name": "RR_thigh",
+      "motor_id": 2,
+      "motor_present": true,
+      "status": "MEASURED_PROVISIONAL",
+      "confidence": "LOW",
+      "direction": null,
+      "zero_code": 34397,
+      "zero_offset_rad": 0.6216,
+      "p_max_rad": 12.5,
+      "p_max_basis": "A_HMI_2026-09-30",
+      "basis": [
+        "zero = operator visual-zero scan (not calibrated, eyeballed to a few degrees)"
+      ],
+      "needs_bench": [
+        "direction: hand-move ID 2 in the chosen joint convention (define q>0), record which way p moves"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 3,
+      "joint_name": "RR_calf",
+      "motor_id": 3,
+      "motor_present": true,
+      "status": "MEASURED_PROVISIONAL",
+      "confidence": "LOW",
+      "direction": 1,
+      "zero_code": 45798,
+      "zero_offset_rad": 1.2725,
+      "p_max_rad": 3.2,
+      "p_max_basis": "A_HMI_2026-09-30",
+      "basis": [
+        "zero = operator visual-zero scan (not calibrated, eyeballed to a few degrees)",
+        "direction +1: p increases = extend (oral, operator) with q>0 = extend"
+      ],
+      "needs_bench": [],
+      "candidates": []
+    },
+    {
+      "slot": 4,
+      "joint_name": "FR_hip",
+      "motor_id": 4,
+      "motor_present": true,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": null,
+      "p_max_basis": null,
+      "basis": [],
+      "needs_bench": [
+        "visual-zero FD-only scan of ID 4 (no zero code recorded yet)",
+        "hand-move ID 4 in the same convention as ID 1; record which way p moves"
+      ],
+      "candidates": [
+        {
+          "zero_code": 32714,
+          "basis": "same code as RR_hip (front and rear mounted alike)"
+        },
+        {
+          "zero_code": 32821,
+          "basis": "mirrored vs RR_hip (front mounted reversed, as the calf pair suggests)"
+        }
+      ]
+    },
+    {
+      "slot": 5,
+      "joint_name": "FR_thigh",
+      "motor_id": 5,
+      "motor_present": false,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": null,
+      "p_max_basis": null,
+      "basis": [],
+      "needs_bench": [
+        "motor not present (no reply on 2026-09-29; operator has fewer than 12 motors)",
+        "visual-zero FD-only scan of ID 5 (no zero code recorded yet)",
+        "hand-move ID 5 in the same convention as ID 2; record which way p moves"
+      ],
+      "candidates": [
+        {
+          "zero_code": 34397,
+          "basis": "same code as RR_thigh (front and rear mounted alike)"
+        },
+        {
+          "zero_code": 31138,
+          "basis": "mirrored vs RR_thigh (front mounted reversed, as the calf pair suggests)"
+        }
+      ]
+    },
+    {
+      "slot": 6,
+      "joint_name": "FR_calf",
+      "motor_id": 6,
+      "motor_present": true,
+      "status": "DERIVED_UNVERIFIED",
+      "confidence": "LOW",
+      "direction": -1,
+      "zero_code": 22488,
+      "zero_offset_rad": -1.0039,
+      "p_max_rad": 3.2,
+      "p_max_basis": "PREFLIGHT",
+      "basis": [
+        "direction -1: p increases = flex (manual scan, ID 6) with q>0 = extend",
+        "R1: rear calf zero sits 602 codes (0.0588 rad at ID 6 scale) from its extended end; assume the front calf has the same mechanics and put its zero the same distance from its extended end p=-1.0627",
+        "caveat: ID 6 travel (79.1 deg) is ~5.7 deg larger than ID 3 (73.4 deg); mechanics may differ"
+      ],
+      "needs_bench": [
+        "Set the leg to the visual zero pose, FD-only scan: compare the code with zero_code"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 7,
+      "joint_name": "RL_hip",
+      "motor_id": 7,
+      "motor_present": true,
+      "status": "MEASURED_PROVISIONAL",
+      "confidence": "LOW",
+      "direction": null,
+      "zero_code": 32577,
+      "zero_offset_rad": -0.0727,
+      "p_max_rad": 12.5,
+      "p_max_basis": "ASSUMED_DEFAULT",
+      "basis": [
+        "zero = operator visual-zero scan (not calibrated, eyeballed to a few degrees)",
+        "p_max 12.5 rad is ASSUMED_DEFAULT; 07-23 not read, so zero_offset_rad is not final",
+        "R2 mirror check hip: predicted code 32821, observed 32577 (diff -244 codes) -> INCONCLUSIVE_NEAR_CENTER"
+      ],
+      "needs_bench": [
+        "direction: hand-move ID 7 in the chosen joint convention (define q>0), record which way p moves"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 8,
+      "joint_name": "RL_thigh",
+      "motor_id": 8,
+      "motor_present": true,
+      "status": "MEASURED_PROVISIONAL",
+      "confidence": "LOW",
+      "direction": null,
+      "zero_code": 31185,
+      "zero_offset_rad": -0.6037,
+      "p_max_rad": 12.5,
+      "p_max_basis": "A_HMI_2026-09-30",
+      "basis": [
+        "zero = operator visual-zero scan (not calibrated, eyeballed to a few degrees)",
+        "R2 mirror check thigh: predicted code 31138, observed 31185 (diff +47 codes) -> SUPPORTED"
+      ],
+      "needs_bench": [
+        "direction: opposite of ID 2 by R2; supply ID 2's direction to fix it",
+        "direction: hand-move ID 8 in the chosen joint convention (define q>0), record which way p moves"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 9,
+      "joint_name": "RL_calf",
+      "motor_id": 9,
+      "motor_present": true,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": 3.2,
+      "p_max_basis": "A_HMI_2026-09-30",
+      "basis": [
+        "R2 mirror check calf: predicted code 19737, observed 62921 (diff +43184 codes) -> REJECTED_INCIDENT"
+      ],
+      "needs_bench": [
+        "after the leg is repaired: hand-scan the range and confirm direction and zero (observed code 62921 is unusable)"
+      ],
+      "candidates": [
+        {
+          "zero_code": 19737,
+          "basis": "mirror of ID 3 (R2), UNVERIFIED; the calf mirror check was rejected by the incident-affected observation"
+        }
+      ]
+    },
+    {
+      "slot": 10,
+      "joint_name": "FL_hip",
+      "motor_id": 10,
+      "motor_present": true,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": null,
+      "p_max_basis": null,
+      "basis": [],
+      "needs_bench": [
+        "needs FR_hip (ID 4) first; then apply the left/right relation of the rear legs"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 11,
+      "joint_name": "FL_thigh",
+      "motor_id": 11,
+      "motor_present": false,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": null,
+      "p_max_basis": null,
+      "basis": [],
+      "needs_bench": [
+        "motor not present (no reply on 2026-09-29; operator has fewer than 12 motors)",
+        "needs FR_thigh (ID 5) first; then apply the left/right relation of the rear legs"
+      ],
+      "candidates": []
+    },
+    {
+      "slot": 12,
+      "joint_name": "FL_calf",
+      "motor_id": 12,
+      "motor_present": false,
+      "status": "UNKNOWN_NEEDS_BENCH",
+      "confidence": "NONE",
+      "direction": null,
+      "zero_code": null,
+      "zero_offset_rad": null,
+      "p_max_rad": null,
+      "p_max_basis": null,
+      "basis": [],
+      "needs_bench": [
+        "motor not present (no reply on 2026-09-29; operator has fewer than 12 motors)",
+        "needs FR_calf (ID 6) first; then apply the left/right relation of the rear legs"
+      ],
+      "candidates": [
+        {
+          "zero_code": 43047,
+          "basis": "mirror of derived ID 6 (R1 then R2), two unverified steps"
+        }
+      ]
+    }
+  ]
+}
