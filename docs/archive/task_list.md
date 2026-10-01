@@ -203,7 +203,7 @@
 - ROS 2 R1–R5 offline/mock implementation 已建立；repo 有 `can_control`、`dexmart_msgs`、`dexmart_bringup` 三個 workspace packages。2026-09-24 最新 build log 記錄三者成功；144 個 offline test methods 的先前 pass 狀態見 [`2026-09-24 progress log`](../progress/2026-09-24_hardware_ros2_progress.md)。本次文件整理未重跑 tests。
 - M1 的 production Robot Linux host 身分仍待盤點；Linux development/bench host 存在不等於 T004 已完成。
 - 2026-09-24 已獨立完成 HI14 RX-only Gate A，並以人工 Raw MIT 對 Motor ID 6 實測 FC/FD、50 Hz cyclic command 與 velocity-driven movement。這不是 ROS 2 real-CAN driver acceptance；詳見 progress log。
-- Motor ID 6 的 physical joint mapping、方向、zero、safe limits 未確認；position-dependent stop behavior 為 `JOINT_LIMIT_SOURCE_UNRESOLVED`。CAN expansion connector 未到，12-ID discovery、duplicate check 與同一 bus 運行受阻。
+- Motor ID 6 的 physical joint mapping、方向、zero、safe limits 未確認。CAN expansion connector 未到，12-ID discovery、duplicate check 與同一 bus 運行受阻。
 - M7/M8/M16 仍有硬體 acceptance、commissioning、安全與 handover 工作；表格中的 TODO 不代表 corresponding offline code 不存在。依原完成標準逐項驗收後才關閉任務。
 - M12 EtherCAT Radar 工作已退休；LiDAR 目前提供的資訊為 CANopen，M9 T046–T048 仍須確認型號和協定細節。
 - 若後續涉及 mode/drive parameter write，必須先完成適用韌體核准程序；不可把歷史 SDO bench tool 視為 runtime mode-switch authorization。
