@@ -1,0 +1,9 @@
+# Source of this skill (knowledge-only copy)
+
+- Upstream: https://github.com/timhok/hmi-design (ISA-101 based HMI design rules), path `hmi-design-full/`
+- Pinned commit: `28829666d5ce09c6bc73ea2b4da1406569cd7ed8` (2026-03-13); the repository has a single commit and few stars, so it is community material, not a vendor standard
+- License: MIT, copyright 2026 timhok (`LICENSE` kept next to `SKILL.md`)
+- Copied 2026-10-01 by Claude at the operator's request. Only `SKILL.md` and `references/*.md` (the upstream repo duplicates the reference files at the top level of `hmi-design-full/`; the duplicates, `hmi-design-light/` and the example images were not copied).
+- Review before install: `SKILL.md` (12216 bytes) read in full; markdown only, no scripts, no network or credential access, no instructions aimed at the agent's configuration. The seven `references/*.md` files (about 44 KB) were scanned with a pattern search (curl, wget, base64, eval/exec, ssh, keys, tokens, "ignore previous") and had no hits other than the words "password" in a data-entry security section; they were not read line by line. `SKILL.md` is byte-identical to upstream (SHA-256 `240374275bb8ce7b577e471e219717bbeb0aed12c3c095d996f75e955b731728`).
+- Scope here: operator-HMI rules (display hierarchy, alarm semantics, confirm-before-action, situation awareness, failure must be visible). It was written for process plants: two of its opinions are NOT applied blindly to this project, because the operator wants a polished modern look: "never a black background" and "grayscale-first, dark screen". Apply the safety rules (reserved alarm colours, colour never the only cue, multi-step critical commands, visible stale data) and keep the visual design a project decision.
+- Update: re-clone upstream, read the diff in full, copy, update this file. Never auto-update.

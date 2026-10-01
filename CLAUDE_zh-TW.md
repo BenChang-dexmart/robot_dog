@@ -57,6 +57,7 @@ Skills（`claude` 啟動時載入；guard 會在修改它們前先 ask）：
 - `can-trace-analysis`（`.claude/skills/`，在本 repo）——離線分析已錄好的擷取（`candump -L` log、`docs/evidence/` JSONL）。絕不擷取或發送。
 - `dexmart-can`（`~/.claude/skills/`，只在本機）——由原廠 PDF 整理的創盟驅動器 CAN 協定參考：OMX MIT frame、CANopen SDO/PDO/NMT、驅動參數與物件索引。
 - `ros2-engineering-skills`（第三方，https://github.com/dbwls99706/ros2-engineering-skills，Apache-2.0）——通用 ROS 2 工程指引：launch、QoS/DDS、colcon/ament、lifecycle、ros2_control、測試。僅供參考，絕不凌駕安全規則或 CAN guard。2026-09-30 以純知識版（v1.6.1）裝在 `~/.claude/skills/`，刻意不裝上游的 plugin hook；不要再另外啟用 `ros2-engineering` plugin。它的驗證器需要 PyYAML，系統 `python3` 沒有。
+- `qt-ui-design`（Qt Company，BSD-3-Clause 或商業授權）與 `hmi-design-full`（timhok，MIT）——GUI 工作與 `ui-designer` agent 用的 UI/UX 與操作員 HMI 設計規則。第三方、僅供參考，以純知識版放在 `.claude/skills/`，固定 commit，審查紀錄在各自的 `SOURCE.md`（2026-10-01 安裝），不自動更新。UI 輸入與現成 URDF 的事實：`docs/design/ui_inputs.md`。
 
 已知限制——harness 是防護層，不是安全系統本身：
 - 它看得到指令文字，以及指令直接指名的腳本與 `python -m` 模組；不追 import，也看不到產生的程式碼。
