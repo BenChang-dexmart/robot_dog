@@ -1,3 +1,8 @@
+"""Decisions of can_guard under the operator policy of 2026-09-30: only signals that can make a motor run are denied.
+
+Offline: guard decisions are computed from strings and temporary files; nothing touches a CAN interface.
+"""
+
 import importlib.util
 import json
 import subprocess
@@ -12,177 +17,393 @@ can_guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(can_guard)
 
 PROJECT = Path(__file__).resolve().parents[2]
+EXISTING_EVIDENCE = PROJECT / "docs/evidence/2026-09-24_node6_sdo_preflight.jsonl"
+NO_STAMP = can_guard.State()
+STAMPED = can_guard.State(stamp_ok=True, stamp_detail="ok")
+LOCKED = can_guard.State(locked=frozenset({"can0"}), stamp_ok=True, stamp_detail="ok")
+LAUNCH = "ros2 launch dexmart_bringup system.launch.py"
 
 
-def bash(command, can_live=False):
-    return can_guard.decide({"tool_name": "Bash", "tool_input": {"command": command}}, can_live)[0]
+def bash(command, state=NO_STAMP, cwd=PROJECT):
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    return can_guard.decide(payload, state)[0]
+
+
+def file_decision(tool_name, **tool_input):
+    return can_guard.decide({"tool_name": tool_name, "tool_input": tool_input, "cwd": str(PROJECT)})[0]
+
+
+# ---------------------------------------------------------------- frames Claude may send
+
+@pytest.mark.parametrize("command", [
+    "cansend can0 006#FFFFFFFFFFFFFFFD",
+    "cansend can0 006#FF.FF.FF.FF.FF.FF.FF.FD",
+    "cansend vcan0 00C#fffffffffffffffd",
+    "sudo cansend can0 001#FFFFFFFFFFFFFFFD",
+    "cansend can0 606#4000100000000000",           # SDO read 0x1000 (device type), node 6
+    "cansend can0 608#4018100100000000",           # SDO read 0x1018:01 (vendor id), HI14 node 8
+    "cansend can0 606#6000000000000000",           # SDO upload segment request
+    "cansend can0 006#FFFFFFFFFFFFFFFD && cansend can0 007#FFFFFFFFFFFFFFFD",
+    'bash -c "cansend can0 006#FFFFFFFFFFFFFFFD"',
+    "cansend -h",
+])
+def test_fd_and_sdo_reads_may_be_sent(command):
+    assert bash(command) is None
 
 
 @pytest.mark.parametrize("command", [
-    "cansend can0 006#FFFFFFFFFFFFFFFC",
+    "cansend can0 006#FFFFFFFFFFFFFFFC",           # enter motor mode
+    "cansend can0 006#FFFFFFFFFFFFFFFE",           # set zero
+    "cansend can0 006#7FFF81F0003337FF",           # MIT command frame
+    "cansend can0 006#00",
     "/usr/bin/cansend can0 006#00",
     "env cansend can0 006#00",
+    "cansend can0 606#2B10100001000000",           # SDO write
+    "cansend can0 606#4000100000000000FF",         # nine bytes
+    "cansend can0 000#0100",                       # NMT start all
+    "cansend can0 080#",                           # SYNC
+    "cansend can0 206#0F00",                       # RPDO
+    "cansend can0 1FFFFFFF#00",                    # extended ID
+    "cansend can0 006#R",                          # RTR
+    "cansend can0 006##1FFFFFFFFFFFFFFFD",         # CAN FD frame
+    "cansend eth0 006#FFFFFFFFFFFFFFFD",
+    "cansend can0",
     'bash -c "cansend can0 006#00"',
-    "echo hi; cansend can0 006#00",
+    "echo hi; cansend can0 006#FFFFFFFFFFFFFFFC",
     "candump can0 | xargs cansend can1",
-    "cangen can0 -g 10",
-    "canplayer -I dump.log",
-    "ip link set can0 up type can bitrate 1000000",
-    "sudo ip link set can0 down",
-    "ip -details link set can0 type can bitrate 500000",
-    "ip l s can0 up",
-    "ip link add dev vcan0 type vcan",
-    "ip link delete vcan0",
-    "sudo modprobe gs_usb",
-    "modprobe vcan",
-    "slcand -o -s8 /dev/ttyACM0 can0",
-    "ifconfig can0 up",
-    "ros2 launch dexmart_bringup system.launch.py backend:=socketcan motor_tx_policy:=MOTION",
-    "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=motion",
-    "ros2 run can_control dexmart_motor_driver --ros-args -p motor_tx_policy:=MOTION",
-    "ros2 param set /dexmart_motor_driver motor_tx_policy MOTION",
-    "printf 'motor_tx_policy: MOTION\\n' > /tmp/p.yaml && ros2 launch dexmart_bringup system.launch.py params_file:=/tmp/p.yaml",
-    "python3 -m can_control.node6_cli special enable --channel can0 --confirm-bitrate 1000000 "
-    "--confirm-node-id 6 --fixture-secured --preflight x.jsonl",
-    "rm docs/evidence/2026-09-24_node6_sdo_preflight.jsonl",
-    "mv docs/evidence/106.PELB /tmp/",
+    "for i in 1 2; do cansend can0 00$i#FFFFFFFFFFFFFFFD; done",
+    "grep x $(cansend can0 006#00)",
+    "cat `cansend can0 006#00`",
+    "rg --pre cansend pattern .",
+    "echo 'cansend can0 006#FFFFFFFFFFFFFFFD' | bash",
 ])
-def test_deny(command):
+def test_motion_capable_or_uncheckable_frames_are_denied(command):
     assert bash(command) == "deny"
 
 
 @pytest.mark.parametrize("command", [
-    "ros2 launch dexmart_bringup system.launch.py backend:=socketcan motor_can_interface:=can0 "
-    "imu_can_interface:=can1 motor_tx_policy:=RX_ONLY",
-    "ros2 launch dexmart_bringup system.launch.py backend:=socketcan motor_tx_policy:=FD_ONLY",
-    "ros2 param set /dexmart_motor_driver backend socketcan",
-    "ros2 launch dexmart_bringup system.launch.py params_file:=/tmp/custom.yaml",
-    "ros2 param load /dexmart_motor_driver p.yaml",
+    "cangen can0 -g 10",
+    "cangw -A -s can0 -d can1",
+    "canfdtest -v can0",
+    "cansequence can0",
+    "isotpsend -s 606 -d 586 can0",
+    "can_player -i socketcan -c can0 log.asc",
+    "can_bridge",
+    "python3 -m can.player -c can0 log.asc",
+    "python3 -m can.bridge",
+    "canplayer can0=can1",
+    "canplayer -I /nonexistent/dump.log",
+])
+def test_unverifiable_transmit_tools_are_denied(command):
+    assert bash(command) == "deny"
+
+
+def test_canplayer_checks_every_frame_of_the_log(tmp_path):
+    good = tmp_path / "fd.log"
+    good.write_text("(1790000000.000000) can0 006#FFFFFFFFFFFFFFFD\n(1790000000.100000) can0 606#4000100000000000\n")
+    bad = tmp_path / "mixed.log"
+    bad.write_text("(1790000000.000000) can0 006#FFFFFFFFFFFFFFFD\n(1790000000.100000) can0 016#067FFF7FF7FF0000\n")
+    assert bash(f"canplayer -I {good}") is None
+    assert bash(f"canplayer -I {bad}") == "deny"
+
+
+# ---------------------------------------------------------------- interfaces
+
+@pytest.mark.parametrize("command", [
+    "sudo ip link set can0 up type can bitrate 1000000",
+    "ip link set can0 down",
+    "ip -details link set can0 type can bitrate 500000 restart-ms 100",
+    "ip l s can0 up",
+    "ip link set dev can0 type can bitrate 1000000 berr-reporting on",
+    "ip link add dev vcan0 type vcan",
+    "sudo ip link add vcan1 type vcan",
+    "ip link delete vcan0",
+    "sudo modprobe gs_usb",
+    "modprobe vcan",
+    "sudo rmmod vcan",
+    "slcand -o -s8 /dev/ttyACM0 can0",
+    "ifconfig can0 up",
+    "ip -br link show type can",
+    "ip -details -statistics link show can0",
+    "ip link show",
+    "networkctl status",
+])
+def test_can_interfaces_may_be_configured(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "ip link set eth0 down",
+    "sudo ip link set wlan0 down",
+    "ip link set can0 name eth9",
+    "ip link set can0 netns 1",
+    "ip link add dev eth5 type dummy",
+    "ip link property add dev can0 altname x",
+    "ifconfig eth0 down",
+    "networkctl reload",
+    "nmcli networking off",
+])
+def test_non_can_networking_is_denied(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "ip link set can0 down",
+    "sudo ip link set can0 type can bitrate 500000",
+    "sudo rmmod gs_usb",
+    "modprobe -r can_raw",
+])
+def test_interface_changes_are_denied_while_a_driver_owns_the_bus(command):
+    assert bash(command, LOCKED) == "deny"
+
+
+# ---------------------------------------------------------------- driver, policy, gates
+
+@pytest.mark.parametrize("command", [
+    f"{LAUNCH} backend:=socketcan motor_tx_policy:=MOTION",
+    f"{LAUNCH} motor_tx_policy:=motion",
+    "ros2 run can_control dexmart_motor_driver --ros-args -p motor_tx_policy:=MOTION",
+    "ros2 param set /dexmart_motor_driver motor_tx_policy MOTION",
+    "python3 -m can_control.node6_cli special enable --channel can0 --confirm-bitrate 1000000 "
+    "--confirm-node-id 6 --fixture-secured --preflight x.jsonl",
+    "sed -i 's/RX_ONLY/MOTION/' ros2_ws/src/dexmart_bringup/config/system.yaml",
+])
+def test_motion_is_denied(command):
+    assert bash(command, STAMPED) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    f"{LAUNCH} backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=RX_ONLY",
+    f"{LAUNCH} motor_backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=FD_ONLY",
+    "ros2 run can_control dexmart_motor_driver --ros-args -p backend:=socketcan",
+])
+def test_socketcan_motor_launch_needs_a_current_fence_stamp(command):
+    assert bash(command, NO_STAMP) == "deny"
+    assert bash(command, STAMPED) is None
+
+
+def test_imu_only_socketcan_launch_needs_no_stamp():
+    assert bash(f"{LAUNCH} imu_backend:=socketcan imu_can_interface:=can0", NO_STAMP) is None
+
+
+def test_params_files_are_read(tmp_path):
+    motion = tmp_path / "motion.yaml"
+    motion.write_text("/dexmart_motor_driver:\n  ros__parameters:\n    motor_tx_policy: MOTION\n")
+    hardware = tmp_path / "hw.yaml"
+    hardware.write_text("/**:\n  ros__parameters:\n    backend: socketcan\n")
+    assert bash(f"{LAUNCH} params_file:={motion}", STAMPED) == "deny"
+    assert bash(f"ros2 param load /dexmart_motor_driver {motion}", STAMPED) == "deny"
+    assert bash(f"{LAUNCH} params_file:={hardware}", NO_STAMP) == "deny"
+    assert bash(f"{LAUNCH} params_file:={hardware}", STAMPED) is None
+    assert bash(f"{LAUNCH} params_file:=/nonexistent/p.yaml", STAMPED) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable '{}'",
+    "ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand '{}'",
+    "ros2 service call /motor/set_mapping dexmart_msgs/srv/SetMapping '{}'",
+    "ros2 topic pub --once /motor_commands dexmart_msgs/msg/MotorCommandArray '{}'",
+    "ros2 bag play recorded_session",
+])
+def test_motion_calls_are_denied_only_while_a_driver_owns_the_bus(command):
+    assert bash(command, LOCKED) == "deny"
+    assert bash(command, NO_STAMP) is None
+
+
+@pytest.mark.parametrize("command", [
+    "ros2 service call /motor/discover dexmart_msgs/srv/DiscoverMotors '{}'",
+    "ros2 service call /motor/safe_feedback_poll dexmart_msgs/srv/SafeFeedbackPoll '{}'",
+    "ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop '{}'",
     "python3 -m can_control.node6_cli listen --channel can0 --confirm-bitrate 1000000",
-    "python3 -m can_control.node6_cli preflight --channel can0 --confirm-bitrate 1000000 "
-    "--confirm-node-id 6 --output docs/evidence/new.jsonl",
+    "python3 -m can_control.node6_cli preflight --channel can0 --confirm-bitrate 1000000 --confirm-node-id 6 "
+    "--output docs/evidence/2099-01-01_preflight.jsonl",
     "python3 -m can_control.node6_cli special disable --channel can0 --confirm-bitrate 1000000 "
     "--confirm-node-id 6 --preflight x.jsonl",
     "ros2 run can_control dexmart_direct_gui",
-    "ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable '{}'",
-    "ros2 service call /motor/discover dexmart_msgs/srv/DiscoverMotors '{}'",
-    "sudo apt install can-utils",
+    "candump -L can0 > docs/evidence/2099-01-01_capture.log",
+])
+def test_reads_listening_and_fd_tools_pass_while_a_driver_owns_the_bus(command):
+    assert bash(command, LOCKED) is None
+
+
+# ---------------------------------------------------------------- code
+
+@pytest.mark.parametrize("command", [
+    'python3 -c "import can; b = can.Bus(channel=\'can0\', interface=\'socketcan\'); b.send(can.Message())"',
+    'python3 -c "import socket; s = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW); s.send(b\'x\')"',
+    "python3 <<'EOF'\nfrom can_control.socketcan_transport import SocketCANTransport\nt.send(6, b'')\nEOF",
+    "python3 -c \"import subprocess; subprocess.run(['cansend', 'can0', '006#FFFFFFFFFFFFFFFD'])\"",
+    "python3 -c \"MitMotorRuntime(c, backend='socketcan', interface='can0', tx_policy='MOTION')\"",
+    "echo 'import can; can.Bus(interface=\"socketcan\").send(m)' | python3",
+])
+def test_code_that_transmits_is_denied(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    'python3 -c "import can; b = can.Bus(channel=\'can0\', interface=\'socketcan\'); print(b.recv(1))"',
     'python3 -c "import socket; s = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)"',
-    'python3 -c "import can; can.Bus(channel=\'can0\', interface=\'socketcan\')"',
     "python3 <<'EOF'\nfrom can_control.socketcan_transport import SocketCANTransport\nEOF",
     "python3 -c \"from can_control.mit_codec import SpecialCommand; print(SpecialCommand.SET_ZERO)\"",
-    "sed -i 's/RX_ONLY/FD_ONLY/' ros2_ws/src/dexmart_bringup/config/system.yaml",
-    "echo '{}' > .claude/settings.json",
-    "cp /tmp/x.json config/motors.json",
-    "echo note >> docs/evidence/new_note.md",
 ])
-def test_ask(command):
+def test_code_that_only_listens_passes(command):
+    assert bash(command) is None
+
+
+def test_named_scripts_are_read(tmp_path):
+    sender = tmp_path / "send.py"
+    sender.write_text("import can\nbus = can.Bus(channel='can0', interface='socketcan')\nbus.send(can.Message())\n")
+    listener = tmp_path / "listen.py"
+    listener.write_text("import can\nbus = can.Bus(channel='can0', interface='socketcan')\nprint(bus.recv(1))\n")
+    motion = tmp_path / "go.py"
+    motion.write_text("runtime = MitMotorRuntime(configs, tx_policy='MOTION')\n")
+    bad_shell = tmp_path / "bringup.sh"
+    bad_shell.write_text("#!/bin/bash\n# enter motor mode\ncansend can0 006#FFFFFFFFFFFFFFFC\n")
+    good_shell = tmp_path / "setup.sh"
+    good_shell.write_text("#!/bin/bash\n# example: cansend can0 006#FFFFFFFFFFFFFFFC is operator-only\n"
+                          "sudo ip link set can0 up type can bitrate 1000000\n")
+    assert bash(f"python3 {sender}") == "deny"
+    assert bash(f"python3 {listener}") is None
+    assert bash(f"python3 {motion}") == "deny"
+    assert bash(f"bash {bad_shell}") == "deny"
+    assert bash(f"bash {good_shell}") is None
+    assert bash(f"cd {tmp_path} && python3 -m send", cwd=tmp_path) == "deny"
+
+
+# ---------------------------------------------------------------- evidence, stamp, harness
+
+@pytest.mark.parametrize("command", [
+    "rm docs/evidence/2026-09-24_node6_sdo_preflight.jsonl",
+    "mv docs/evidence/106.PELB /tmp/",
+    f"echo x >> {EXISTING_EVIDENCE}",
+    f"echo x > {EXISTING_EVIDENCE}",
+    f"sed -i s/a/b/ {EXISTING_EVIDENCE}",
+    "git checkout -- docs/evidence/2026-09-24_node6_sdo_preflight.jsonl",
+    "rm -rf docs",
+    "echo {} > ~/.local/state/dexmart/fence_stamp.json",
+])
+def test_evidence_and_stamp_are_protected(command):
+    assert EXISTING_EVIDENCE.exists()
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "echo note > docs/evidence/2099-01-01_new_note.md",
+    "echo note >> docs/evidence/2099-01-01_new_note.md",
+    "cp /tmp/x.json config/motors.json",
+    "sed -i 's/RX_ONLY/FD_ONLY/' ros2_ws/src/dexmart_bringup/config/system.yaml",
+])
+def test_new_evidence_and_safety_file_edits_pass(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "echo '{}' > .claude/settings.json",
+    "cp /tmp/x.py .claude/hooks/can_guard.py",
+    "echo '{}' > ~/.claude/settings.json",
+])
+def test_shell_writes_to_the_harness_ask(command):
     assert bash(command) == "ask"
 
 
 @pytest.mark.parametrize("command", [
     "candump can0",
-    "candump -L can0,016:7FF",
     "colcon build --symlink-install",
-    "ip -br link show type can",
-    "ip -details -statistics link show can0",
-    "ip link show",
-    "ros2 launch dexmart_bringup system.launch.py backend:=mock start_gui:=true",
-    "ros2 launch dexmart_bringup system.launch.py",
+    f"{LAUNCH} backend:=mock start_gui:=true",
+    LAUNCH,
     "python3 -m can_control.node6_cli decode --can-id 0x016 --data '06 7F FF 7F F7 FF 00 00'",
     "python3 -m pytest .claude/hooks",
-    "pytest -q",
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q",
     "git status",
     "grep -rn cansend docs/",
     "grep -rn 'motor_tx_policy.*MOTION' README.md",
-    "cat docs/archive/SINGLE_MOTOR_MIT_BRINGUP.md | grep -i eeprom",
     "rg -n set_zero can_control",
-    "cat .claude/settings.json",
+    "sudo apt install can-utils",
+    "which cansend",
+    "command -v cansend",
+    "git commit -m 'docs: explain set zero, eeprom and why cansend FC is operator-only'",
+    "git commit -m \"$(cat <<'EOF'\nguard: deny motor_tx_policy MOTION and cansend FC\n\nrm docs/evidence/ stays denied.\nEOF\n)\"",
+    "python3 scratch/probe_that_does_not_exist.py",
 ])
-def test_pass(command):
+def test_everyday_commands_pass(command):
     assert bash(command) is None
 
 
-def test_read_only_fast_path_does_not_cover_subshells():
-    assert bash("grep x $(cansend can0 006#00)") == "deny"
-    assert bash("cat `cansend can0 006#00`") == "deny"
-    assert bash("rg --pre cansend pattern .") == "deny"
-
-
-def test_script_execution_only_escalates_when_can_is_live():
-    assert bash("python3 scratch/probe.py") is None
-    assert bash("python3 scratch/probe.py", can_live=True) == "ask"
-    assert bash("bash tools/run.sh", can_live=True) == "ask"
-    assert bash("python3 -m pytest -q", can_live=True) is None
-    assert bash("colcon build --symlink-install", can_live=True) is None
-
-
-def file_decision(tool_name, **tool_input):
-    return can_guard.decide({"tool_name": tool_name, "tool_input": tool_input}, can_live=False)[0]
-
+# ---------------------------------------------------------------- file tools
 
 def test_existing_evidence_is_append_only():
-    existing = PROJECT / "docs/evidence/2026-09-24_node6_sdo_preflight.jsonl"
-    assert existing.exists()
-    assert file_decision("Write", file_path=str(existing), content="x") == "deny"
-    assert file_decision("Edit", file_path=str(existing), old_string="a", new_string="b") == "deny"
-    assert file_decision("Write", file_path=str(PROJECT / "docs/evidence/2099-01-01_new.jsonl"),
-                         content="{}") is None
+    assert file_decision("Write", file_path=str(EXISTING_EVIDENCE), content="x") == "deny"
+    assert file_decision("Edit", file_path=str(EXISTING_EVIDENCE), old_string="a", new_string="b") == "deny"
+    assert file_decision("Write", file_path=str(PROJECT / "docs/evidence/2099-01-01_new.jsonl"), content="{}") is None
 
 
 def test_motion_policy_cannot_be_written_into_config():
     yaml = PROJECT / "ros2_ws/src/dexmart_bringup/config/system.yaml"
     launch = PROJECT / "ros2_ws/src/dexmart_bringup/launch/system.launch.py"
-    assert file_decision("Edit", file_path=str(yaml), old_string="motor_tx_policy: RX_ONLY",
-                         new_string="motor_tx_policy: MOTION") == "deny"
+    assert file_decision("Write", file_path=str(yaml), content="x:\n  ros__parameters:\n    motor_tx_policy: MOTION\n") \
+        == "deny"
     assert file_decision("Edit", file_path=str(launch), old_string='default_value="RX_ONLY"',
                          new_string='default_value="MOTION"') == "deny"
-    assert file_decision("Write", file_path="/tmp/params.yaml",
-                         content="/x:\n  ros__parameters:\n    motor_tx_policy: MOTION\n") == "deny"
-
-
-def test_current_safe_defaults_do_not_trip_motion_rule():
-    for rel in ("ros2_ws/src/dexmart_bringup/config/system.yaml",
-                "ros2_ws/src/dexmart_bringup/launch/system.launch.py"):
-        path = PROJECT / rel
-        assert file_decision("Write", file_path=str(path), content=path.read_text()) == "ask"
+    assert file_decision("Write", file_path="/tmp/params.yaml", content="motor_tx_policy: MOTION\n") == "deny"
 
 
 @pytest.mark.parametrize("rel", [
     "can_control/ros2/motor_runtime.py",
     "can_control/socketcan_transport.py",
-    "can_control/node6_cli.py",
     "config/motors.json",
-    "ros2_ws/src/can_control/can_control/ros2/motor_runtime.py",
+    "ros2_ws/src/dexmart_bringup/config/system.yaml",
 ])
-def test_safety_critical_files_ask(rel):
-    assert file_decision("Edit", file_path=str(PROJECT / rel), old_string="zzz", new_string="yyy") == "ask"
+def test_safety_critical_files_may_be_edited_without_asking(rel):
+    path = PROJECT / rel
+    assert file_decision("Write", file_path=str(path), content=path.read_text()) is None
 
 
-def test_harness_files_ask():
-    hook_path = Path(__file__).resolve().parents[1] / "settings.json"
-    assert file_decision("Write", file_path=str(hook_path), content="{}") == "ask"
-    assert file_decision("Edit", file_path=str(HOOK), old_string="a", new_string="b") == "ask"
+def test_fence_stamp_cannot_be_written_by_hand():
+    assert file_decision("Write", file_path=str(Path.home() / ".local/state/dexmart/fence_stamp.json"),
+                         content="{}") == "deny"
 
 
-def test_ordinary_files_pass():
-    assert file_decision("Edit", file_path=str(PROJECT / "README.md"), old_string="a", new_string="b") is None
-    assert file_decision("Write", file_path=str(PROJECT / "can_control/ros2/gui.py"), content="") is None
-    assert file_decision("NotebookEdit", notebook_path="/tmp/n.ipynb", new_source="print(1)") is None
+@pytest.mark.parametrize("path", [
+    PROJECT / ".claude/settings.json",
+    PROJECT / ".claude/hooks/can_guard.py",
+    PROJECT.parent / ".claude/settings.local.json",
+    Path.home() / ".claude/settings.json",
+    Path.home() / ".claude/CLAUDE.md",
+    Path.home() / ".claude/plugins/installed_plugins.json",
+    Path.home() / "claude-harness-v2/hook.py",
+])
+def test_harness_files_ask(path):
+    assert file_decision("Write", file_path=str(path), content="{}") == "ask"
 
 
-def run_hook(stdin_text):
-    return subprocess.run([sys.executable, str(HOOK)], input=stdin_text, capture_output=True,
-                          text=True, timeout=10)
+@pytest.mark.parametrize("path", [
+    Path.home() / ".claude/projects/x/memory/a.md",
+    Path.home() / ".claude/plans/plan.md",
+    PROJECT / "README.md",
+    PROJECT / "can_control/ros2/gui.py",
+])
+def test_memory_plans_and_ordinary_files_pass(path):
+    assert file_decision("Write", file_path=str(path), content="") is None
 
 
-def test_cli_emits_pretooluse_json_for_deny():
-    result = run_hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "cansend can0 1#00"}}))
+# ---------------------------------------------------------------- hook runner and machine state
+
+def run_hook(stdin_text, env=None):
+    return subprocess.run([sys.executable, str(HOOK)], input=stdin_text, capture_output=True, text=True, timeout=10,
+                          env=env)
+
+
+def test_cli_emits_pretooluse_json_for_deny(tmp_path):
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "XDG_STATE_HOME": str(tmp_path)}
+    result = run_hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": "cansend can0 006#FFFFFFFFFFFFFFFC"},
+                                  "cwd": str(PROJECT)}), env)
     assert result.returncode == 0
     out = json.loads(result.stdout)["hookSpecificOutput"]
     assert out["hookEventName"] == "PreToolUse"
     assert out["permissionDecision"] == "deny"
     assert out["permissionDecisionReason"].startswith("[can_guard]")
+    record = json.loads((tmp_path / "dexmart" / "guard.jsonl").read_text().splitlines()[-1])
+    assert record["decision"] == "deny" and record["subject"] == "cansend"
 
 
 def test_cli_silent_when_no_rule_matches():
@@ -191,8 +412,9 @@ def test_cli_silent_when_no_rule_matches():
     assert result.stdout == ""
 
 
-def test_cli_fails_closed_on_malformed_input():
-    result = run_hook("{not json")
+def test_cli_fails_closed_on_malformed_input(tmp_path):
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "XDG_STATE_HOME": str(tmp_path)}
+    result = run_hook("{not json", env)
     assert result.returncode == 0
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
@@ -203,3 +425,18 @@ def test_can_interface_detection(tmp_path):
     (tmp_path / "eth0").mkdir()
     (tmp_path / "eth0" / "type").write_text("1\n")
     assert can_guard.can_interfaces(str(tmp_path)) == ["can0"]
+
+
+def test_held_bus_lock_is_detected(tmp_path):
+    import fcntl
+    import os
+    lock = tmp_path / "dexmart_socketcan_can0.lock"
+    (tmp_path / "dexmart_socketcan_can1.lock").write_text("")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        assert can_guard.locked_channels([tmp_path]) == set()
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert can_guard.locked_channels([tmp_path]) == {"can0"}
+        assert can_guard.locked_channels([tmp_path], proc_locks=str(tmp_path / "missing")) == {"can0", "can1"}
+    finally:
+        os.close(fd)

@@ -1,99 +1,165 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for CAN-bus hardware safety. Fails closed: any internal error -> "ask"."""
+"""PreToolUse guard for the Dexmart bench machine, where real CAN motors may be on the bus.
+
+Operator policy of 2026-09-30 (docs/PROJECT_MEMORY.md): Claude may read, listen, send non-motion frames, configure
+CAN interfaces and run the ROS driver with RX_ONLY / FD_ONLY without asking. Only signals that can make a motor run
+are denied: the MOTION policy, enter-motor-mode (FC), MIT command frames, set-zero (FE), SDO writes (parameters,
+EEPROM, CiA 402 controlword) and any frame outside the FD / SDO-read allowlist. A socketcan motor launch also needs
+a current fence stamp (can_control/fence_stamp.py). Changes to the Claude Code harness itself ask.
+
+The guard never returns "allow": whatever it does not deny or ask about goes through the normal permission flow.
+It sees command text and the scripts a command names directly, not imports or generated code. Fails closed: any
+internal error -> "ask".
+"""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import re
+import shlex
 import sys
+import tempfile
+import time
+from functools import cached_property
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+HOME = Path.home()
 ARPHRD_CAN = "280"
+OPERATOR_ONLY = "Only the operator does this, in their own terminal."
+FENCE_TEST_COMMAND = "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q"
 
-OPERATOR_TERMINAL = "The operator must run this in their own terminal; Claude may only prepare the command."
+# ---------------------------------------------------------------- CAN frames Claude may send
 
-BASH_DENY = [
-    (re.compile(r"\b(cansend|cangen|canplayer|cansequence|isotpsend|isotptun)\b"),
-     "Raw CAN transmit tool. " + OPERATOR_TERMINAL),
-    (re.compile(r"\bip\b(?:\s+-\S+)*\s+l(?:i(?:nk?)?)?\s+(?:s|se|set|a|ad|add|d|de|del|dele|delet|delete)\b"),
-     "Linux CAN/network interface configuration is out of scope for Claude. " + OPERATOR_TERMINAL),
-    (re.compile(r"\b(slcand|slcan_attach|canconfig)\b"),
-     "CAN interface setup tool. " + OPERATOR_TERMINAL),
-    (re.compile(r"\b(modprobe|insmod|rmmod)\b[^;&|\n]*\b(can\w*|gs_usb|vcan|slcan|peak_usb)\b"),
-     "CAN kernel module change. " + OPERATOR_TERMINAL),
-    (re.compile(r"\bifconfig\b[^;&|\n]*\b(v?can\d+|slcan\d+)\b"),
-     "CAN interface configuration. " + OPERATOR_TERMINAL),
-    (re.compile(r"\bnetworkctl\s+(up|down|reconfigure|reload)\b"),
-     "Network interface state change. " + OPERATOR_TERMINAL),
-    (re.compile(r"\bnode6[_-]cli\b.*\bspecial\b.*\benable\b", re.S),
-     "node6_cli 'special enable' enters motor mode (FC). Its confirmation flags are self-attested. "
-     + OPERATOR_TERMINAL),
-]
+FD_PAYLOAD = bytes.fromhex("FF FF FF FF FF FF FF FD")
+MOTOR_COMMAND_IDS = range(0x001, 0x010)   # MIT command IDs of motors 1-15
+SDO_REQUEST_IDS = range(0x601, 0x680)     # SDO client -> server, nodes 1-127
+SDO_UPLOAD_REQUESTS = {0x40, 0x60, 0x70}  # initiate upload; upload segment (toggle 0/1)
+FRAME = re.compile(r"^(?P<id>[0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#(?P<data>(?:[0-9A-Fa-f]{2}\.?){0,8})$")
+CAN_IFACE = re.compile(r"^(?:can|vcan|vxcan|slcan)\d+$")
 
-MOTION_POLICY = re.compile(r"\bmotion\b", re.I)
-TX_POLICY_WORD = re.compile(r"motor_tx_policy")
+# ---------------------------------------------------------------- command classes
 
-BASH_ASK = [
-    (re.compile(r"\bbackend\s*(?::=|=|\s)\s*['\"]?socketcan\b", re.I),
-     "Real-hardware backend (socketcan): hardware Gate A/B territory. Confirm the gate is approved."),
-    (re.compile(r"\bFD_ONLY\b", re.I),
-     "FD_ONLY transmit policy: Gate B (disable-only discovery). Confirm separate operator approval."),
-    (re.compile(r"\bparams_file\s*:?="),
-     "Custom params_file can override backend / motor_tx_policy. Review the file before approving."),
-    (re.compile(r"\bros2\s+param\s+(set|load)\b"),
-     "Runtime ROS parameter change on a driver node. Review before approving."),
-    (re.compile(r"\bnode6[_-]cli\b.*\b(listen|preflight|special)\b", re.S),
-     "node6_cli opens a real CAN interface (preflight sends SDO requests; special sends FD)."),
-    (re.compile(r"\b(dexmart_direct_gui|mit_panel)\b"),
-     "Direct-debug GUI owns a CAN socket and can transmit without the ROS TX policy."),
-    (re.compile(r"\bros2\s+service\s+call\s+['\"]?/motor/"),
-     "Motor service call: with a real backend this can enable, command, or discover motors."),
-    (re.compile(r"\bsudo\b"),
-     "Privilege escalation."),
-    (re.compile(r"(?i)\bset[_ -]?zero\b|\beeprom\b|\bFF\s*FF\s*FF\s*FF\s*FF\s*FF\s*FF\s*F[CE]\b"),
-     "Set-zero / EEPROM / enter-motor-mode payloads are intentionally not exposed."),
-]
+UNVERIFIABLE_TX_TOOLS = {  # transmit frames the guard cannot check
+    "cangen", "cangw", "canfdtest", "cansequence", "bcmserver", "isotpsend", "isotprecv", "isotpserver",
+    "isotptun", "slcanpty", "j1939acd", "j1939cat", "j1939sr", "testj1939", "can_player", "can_bridge",
+}
+CHECKED_TX_TOOLS = {"cansend", "canplayer"}
+TX_TOOLS = UNVERIFIABLE_TX_TOOLS | CHECKED_TX_TOOLS
+TX_TOOL_WORD = re.compile(r"(?<![\w.-])(?:" + "|".join(sorted(TX_TOOLS)) + r")(?![\w-])")
+TX_TOOL_LITERAL = re.compile(r"['\"](?:" + "|".join(sorted(TX_TOOLS)) + r")['\"]")
+MENTION_ONLY_TOOLS = {  # commands that name a tool without running it
+    "which", "type", "whereis", "command", "man", "info", "apropos", "whatis", "dpkg", "dpkg-query", "apt", "apt-get",
+    "apt-cache", "ls", "stat", "file", "readlink", "realpath", "git", "echo", "printf", "grep", "egrep", "fgrep",
+}
+PY_CAN_TX_MODULES = {"can.player", "can.bridge"}
+CAN_MODULES = {
+    "can", "can_raw", "can_bcm", "can_gw", "can_dev", "can_isotp", "can_j1939", "vcan", "vxcan", "slcan", "gs_usb",
+    "peak_usb", "peak_pci", "ems_usb", "esd_usb", "kvaser_usb", "mcp251x", "mcp251xfd", "usb_8dev", "ucan",
+}
+IP_OPTIONS_WITH_ARG = {"-n", "-netns", "-b", "-batch", "-rc", "-rcvbuf", "-f", "-family", "-l", "-loops"}
+IP_LINK = {"l", "li", "lin", "link"}
+IP_SET = {"s", "se", "set", "cha", "chan", "chang", "change"}
+IP_ADD = {"a", "ad", "add"}
+IP_DEL = {"d", "de", "del", "dele", "delet", "delete"}
+IP_READ = {"sh", "sho", "show", "ls", "lst", "list", "help", "xstats", "afstats"}
+IP_SET_WORDS = {
+    "up", "down", "type", "can", "bitrate", "sample-point", "tq", "prop-seg", "phase-seg1", "phase-seg2", "sjw",
+    "dbitrate", "dsample-point", "dtq", "dprop-seg", "dphase-seg1", "dphase-seg2", "dsjw", "tdcv", "tdco", "tdcf",
+    "tdc-mode", "auto", "manual", "loopback", "listen-only", "triple-sampling", "one-shot", "berr-reporting", "fd",
+    "fd-non-iso", "presume-ack", "cc-len8-dlc", "restart-ms", "restart", "termination", "on", "off", "txqueuelen",
+    "qlen", "mtu",
+}
+IFCONFIG_WORDS = {"up", "down", "txqueuelen", "mtu"}
+NUMBER = re.compile(r"^[0-9][0-9.xXa-fA-F]*$")
 
+MOTION_WORD = re.compile(r"(?i)\bmotion\b")
+MOTION_IN_CONFIG = re.compile(r"(?i)motor_tx_policy[^\n]{0,60}?\bmotion\b")
+MOTION_IN_CODE = re.compile(r"(?i)motor_tx_policy[^\n]{0,60}?\bmotion\b|tx_policy\s*=\s*['\"]motion['\"]")
+SPECIAL_ENABLE = re.compile(r"\bnode6[_-]cli\b.*\bspecial\b.*\benable\b", re.S)
+LAUNCHES_DRIVER = re.compile(r"\bros2\s+(?:launch|run)\b|\bdexmart_motor_driver\b|\bmotor_node\b")
+MOTOR_SOCKETCAN = re.compile(r"(?<![\w-])(?:motor_)?backend\s*(?::=|=|\s)\s*['\"]?socketcan\b", re.I)
+PARAMS_SOCKETCAN = re.compile(r"(?im)^\s*(?:motor_)?backend\s*:\s*['\"]?socketcan\b")
+MOTION_CALL = re.compile(r"\bros2\s+service\s+call\s+['\"]?/motor/(?:enable|set_command|set_mapping)\b"
+                         r"|\bros2\s+topic\s+pub\b[^;&|\n]*?['\"]?/motor_commands\b|\bros2\s+bag\s+play\b")
 PY_INLINE = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n]*?(\s-c\b|<<)", re.S)
-PY_CAN_API = re.compile(
-    r"AF_CAN|CAN_RAW|PF_CAN|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(Bus|interface)\b"
-    r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend|ENTER_MOTOR_MODE"
-)
+CAN_API = re.compile(r"AF_CAN|CAN_RAW|PF_CAN|CAN_BCM|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(?:Bus|ThreadSafeBus|interface)\b"
+                     r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend")
+TX_CALL = re.compile(r"\.(?:send|sendto|sendall|sendmsg|send_periodic)\s*\(")
+FENCED_ENTRY_POINTS = {  # governed by their command-line rules, not by a scan of their source
+    "can_control/node6_cli.py", "can_control/mit_panel.py", "can_control/m2_can_backend.py",
+    "can_control/socketcan_transport.py", "can_control/gs_usb_transport.py", "can_control/sdo_preflight.py",
+}
 
-PROTECTED_SHELL_TARGET = r"(\.claude/|docs/evidence/|system\.yaml|system\.launch\.py|motors\.json|SHA256SUMS)"
-SHELL_WRITE = re.compile(
-    r"(>>?|\btee\b|\bsed\s+-\S*i|\bcp\b|\bmv\b|\brm\b|\bln\b|\btruncate\b|\bchmod\b|\bshred\b)"
-    r"[^;&|\n]*?" + PROTECTED_SHELL_TARGET
-)
-EVIDENCE_DESTROY = re.compile(r"\b(rm|mv|truncate|shred)\b[^;&|\n]*?docs/evidence/")
+EVIDENCE = "docs/evidence"
+EVIDENCE_DESTROY = re.compile(r"\b(?:rm|mv|truncate|shred)\b[^;&|\n]*?docs/evidence/"
+                              r"|\bgit\b[^;&|\n]*\b(?:checkout|restore|rm|mv|clean)\b[^;&|\n]*?docs/evidence/")
+CONFIG_SUFFIXES = (".yaml", ".yml", ".json", ".launch.py")
+USER_CONFIG_FILES = {"settings.json", "settings.local.json", "CLAUDE.md", ".claude-harness.json",
+                     ".claude-harness-v2.json"}
+USER_CONFIG_DIRS = {"hooks", "skills", "commands", "agents", "rules", "output-styles", "plugins"}
 
-SCRIPT_EXEC = re.compile(
-    r"\b(python3?(?:\.\d+)?|bash|sh)\s+(?!-m\s+pytest\b)(\S+\.(py|sh)\b|-m\s+\S+)"
-)
+# ---------------------------------------------------------------- shell parsing
 
 READ_ONLY_TOOLS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls", "echo", "printf"}
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||&|\n")
 SUBSHELL = re.compile(r"\$\(|`|<\(|>\(")
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+HARMLESS_REDIRECT = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")
+REDIRECT = re.compile(r"(?:\d*|&)(>>|>\|?)(?!&)\s*(\"[^\"]*\"|'[^']*'|[^\s;&|<>'\"]+)")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+PYTHON = re.compile(r"^python3?(?:\.\d+)?$")
+SHELLS = {"bash", "sh", "dash", "zsh"}
+WRAPPERS = {"sudo", "doas", "env", "nice", "nohup", "time", "command", "exec", "stdbuf", "ionice", "timeout"}
+WRAPPER_OPTIONS_WITH_ARG = {
+    "sudo": {"-u", "-g", "-U", "-C", "-h", "-p", "-r", "-t", "-T", "-D", "-R"},
+    "doas": {"-u", "-C"},
+    "env": {"-u", "-C", "-S", "--unset", "--chdir"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "stdbuf": {"-i", "-o", "-e"},
+}
+MAX_DEPTH = 3
+MAX_SCRIPT_BYTES = 1_000_000
 
-SAFETY_CRITICAL_FILES = (
-    "can_control/ros2/motor_runtime.py",
-    "can_control/ros2/motor_node.py",
-    "can_control/socketcan_transport.py",
-    "can_control/gs_usb_transport.py",
-    "can_control/m2_can_backend.py",
-    "can_control/panel_safety.py",
-    "can_control/motor_model.py",
-    "can_control/mit_codec.py",
-    "can_control/node6_cli.py",
-    "can_control/mit_panel.py",
-    "dexmart_bringup/launch/system.launch.py",
-    "dexmart_bringup/config/system.yaml",
-    "config/motors.json",
-    "SHA256SUMS.txt",
-)
-CONFIG_SUFFIXES = (".yaml", ".yml", ".json", ".launch.py")
-MOTION_IN_CONFIG = re.compile(r"(?i)motor_tx_policy[^\n]{0,60}?\bmotion\b")
+Hit = tuple[str, str]
 
+
+class State:
+    """Machine state the rules depend on. Tests build it directly; hooks use LiveState."""
+
+    def __init__(self, locked: frozenset[str] = frozenset(), stamp_ok: bool = False,
+                 stamp_detail: str = "no fence stamp") -> None:
+        self.locked = frozenset(locked)
+        self.stamp_ok = stamp_ok
+        self.stamp_detail = stamp_detail
+
+
+class LiveState:
+    """The same attributes as State, read from the machine on first use."""
+
+    @cached_property
+    def locked(self) -> frozenset[str]:
+        return frozenset(locked_channels())
+
+    @cached_property
+    def _stamp(self) -> tuple[bool, str]:
+        return fence_status()
+
+    @property
+    def stamp_ok(self) -> bool:
+        return self._stamp[0]
+
+    @property
+    def stamp_detail(self) -> str:
+        return self._stamp[1]
+
+
+# ---------------------------------------------------------------- machine state
 
 def can_interfaces(sys_net: str = "/sys/class/net") -> list[str]:
     found = []
@@ -106,9 +172,63 @@ def can_interfaces(sys_net: str = "/sys/class/net") -> list[str]:
     return found
 
 
-def _is_read_only(command: str) -> bool:
-    if SUBSHELL.search(command):
-        return False
+def lock_dirs() -> list[Path]:
+    dirs = [Path(tempfile.gettempdir())]
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        dirs.insert(0, Path(os.environ["XDG_RUNTIME_DIR"]))
+    return dirs
+
+
+def locked_channels(dirs: list[Path] | None = None, proc_locks: str = "/proc/locks") -> set[str]:
+    """CAN channels whose DEXMART SocketCAN ownership lock (SocketCANTransport) is currently held."""
+    candidates: dict[tuple[int, int, int], str] = {}
+    for directory in dirs or lock_dirs():
+        for lock in directory.glob("dexmart_socketcan_*.lock"):
+            try:
+                st = lock.stat()
+            except OSError:
+                continue
+            channel = lock.name[len("dexmart_socketcan_"):-len(".lock")]
+            candidates[(os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)] = channel
+    if not candidates:
+        return set()
+    try:
+        text = Path(proc_locks).read_text()
+    except OSError:
+        return set(candidates.values())  # cannot tell: treat every known lock as held
+    held = set()
+    for line in text.splitlines():
+        fields = line.split()  # "1: FLOCK  ADVISORY  WRITE <pid> <maj>:<min>:<inode> 0 EOF"
+        if len(fields) < 6 or fields[1] != "FLOCK":
+            continue
+        try:
+            major, minor, inode = fields[5].split(":")
+            key = (int(major, 16), int(minor, 16), int(inode))
+        except ValueError:
+            continue
+        if key in candidates:
+            held.add(candidates[key])
+    return held
+
+
+def fence_status() -> tuple[bool, str]:
+    path = PROJECT_ROOT / "can_control" / "fence_stamp.py"
+    try:
+        spec = importlib.util.spec_from_file_location("dexmart_fence_stamp", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.stamp_status(PROJECT_ROOT)
+    except Exception as exc:  # a broken or missing stamp module means no valid stamp
+        return False, f"fence stamp check unavailable ({type(exc).__name__}: {exc})"
+
+
+# ---------------------------------------------------------------- shell helpers
+
+def is_read_only(command: str) -> bool:
+    if SUBSHELL.search(command) or ">" in HARMLESS_REDIRECT.sub("", command):
+        return False  # command substitution, or a redirect that can write a file
     for segment in SEGMENT_SPLIT.split(command):
         words = segment.split()
         if not words:
@@ -121,90 +241,643 @@ def _is_read_only(command: str) -> bool:
     return True
 
 
-def decide_bash(command: str, can_live: bool) -> tuple[str | None, str]:
-    if EVIDENCE_DESTROY.search(command):
-        return "deny", "docs/evidence/ is append-only; existing evidence must not be removed or modified."
+def strip_heredocs(command: str) -> tuple[str, list[str]]:
+    """The command without here-document bodies (data such as commit messages), plus the bodies fed to a shell."""
+    lines = command.split("\n")
+    kept: list[str] = []
+    shell_bodies: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        for match in HEREDOC.finditer(line):
+            body = []
+            while i < len(lines) and lines[i].strip() != match.group(2):
+                body.append(lines[i])
+                i += 1
+            i += 1  # the terminator line
+            head = line[:match.start()].split()
+            if head and Path(strip_wrappers(head)[0] if strip_wrappers(head) else head[0]).name in SHELLS:
+                shell_bodies.append("\n".join(body))
+    return "\n".join(kept), shell_bodies
 
-    if not _is_read_only(command):
-        deny = [reason for pattern, reason in BASH_DENY if pattern.search(command)]
-        if TX_POLICY_WORD.search(command) and MOTION_POLICY.search(command):
-            deny.append("motor_tx_policy MOTION is Gate C. " + OPERATOR_TERMINAL)
-        if deny:
-            return "deny", " | ".join(dict.fromkeys(deny))
 
-    ask = []
-    if not _is_read_only(command):
-        ask = [reason for pattern, reason in BASH_ASK if pattern.search(command)]
-        if PY_INLINE.search(command) and PY_CAN_API.search(command):
-            ask.append("Inline Python touching a CAN socket/transport.")
-        if can_live and SCRIPT_EXEC.search(command):
-            ask.append("A CAN interface is live and this runs a script whose contents the guard cannot inspect.")
-    if SHELL_WRITE.search(command):
-        ask.append("Shell write to a protected path (.claude/, docs/evidence/, safety defaults).")
-    if ask:
-        return "ask", " | ".join(dict.fromkeys(ask))
+def split_segments(command: str) -> list[str]:
+    """Split on ; & | && || and newlines outside quotes; drop # comments; keep redirects such as 2>&1 and >|."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        nxt = command[i + 1] if i + 1 < len(command) else ""
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and nxt:
+                buf.append(nxt)
+                i += 1
+        elif c in "'\"":
+            quote = c
+            buf.append(c)
+        elif c == "\\" and nxt:
+            buf += [c, nxt]
+            i += 1
+        elif c == "#" and (not buf or buf[-1] in " \t"):
+            while i + 1 < len(command) and command[i + 1] != "\n":
+                i += 1
+        elif c == "&" and ((buf and buf[-1] == ">") or nxt == ">"):
+            buf.append(c)
+        elif c == "|" and buf and buf[-1] == ">":
+            buf.append(c)
+        elif c in ";&|\n":
+            parts.append("".join(buf))
+            buf = []
+            if nxt and nxt in "&|":
+                i += 1
+        else:
+            buf.append(c)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def strip_wrappers(words: list[str]) -> list[str]:
+    i = 0
+    while i < len(words):
+        word = words[i]
+        name = Path(word).name
+        if ASSIGNMENT.match(word):
+            i += 1
+            continue
+        if name == "command" and i + 1 < len(words) and words[i + 1] in ("-v", "-V"):
+            break  # a lookup, not an execution
+        if name in WRAPPERS:
+            with_arg = WRAPPER_OPTIONS_WITH_ARG.get(name, set())
+            i += 1
+            while i < len(words) and words[i].startswith("-") and words[i] != "--":
+                i += 2 if words[i] in with_arg else 1
+            if i < len(words) and words[i] == "--":
+                i += 1
+            if name == "timeout" and i < len(words):
+                i += 1  # the duration
+            continue
+        break
+    return words[i:]
+
+
+def command_units(command: str, depth: int = 0) -> list[list[str]]:
+    """Word lists of every simple command, including bash/sh -c strings and $(...) / `...` bodies."""
+    units: list[list[str]] = []
+    if depth < MAX_DEPTH:
+        for groups in SUBSTITUTION.findall(command):
+            for body in groups:
+                if body:
+                    units += command_units(body, depth + 1)
+    for segment in split_segments(command):
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            words = segment.split()
+        words = strip_wrappers(words)
+        if not words:
+            continue
+        units.append(words)
+        if Path(words[0]).name in SHELLS and "-c" in words[1:] and depth < MAX_DEPTH:
+            index = words.index("-c", 1)
+            if index + 1 < len(words):
+                units += command_units(words[index + 1], depth + 1)
+    return units
+
+
+def resolve(raw: str, cwd: Path) -> Path:
+    path = Path(os.path.expanduser(raw))
+    return path if path.is_absolute() else cwd / path
+
+
+def target_forms(raw: str, cwd: Path | None) -> list[Path]:
+    """Absolute forms of a target: lexical (relative paths from cwd, .. collapsed) and symlink-resolved."""
+    path = Path(os.path.expanduser(raw))
+    if not path.is_absolute():
+        path = Path(cwd or os.getcwd()) / path
+    lexical = Path(os.path.normpath(path))
+    try:
+        resolved = lexical.resolve()
+    except (OSError, RuntimeError, ValueError):  # symlink loop, unreadable component, NUL byte
+        return [lexical]
+    return [lexical] if resolved == lexical else [lexical, resolved]
+
+
+def read_text(path: Path) -> str | None:
+    """A text file's content (up to MAX_SCRIPT_BYTES); None for binaries and unreadable paths."""
+    try:
+        if path.is_file() and path.stat().st_size <= MAX_SCRIPT_BYTES:
+            data = path.read_bytes()
+            return None if b"\0" in data[:4096] else data.decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return False
+
+
+def is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
+
+
+def is_evidence(path: Path) -> bool:
+    return f"/{EVIDENCE}/" in path.as_posix() + "/"
+
+
+def contains_evidence(path: Path) -> bool:
+    """A directory whose removal would take docs/evidence/ with it."""
+    return is_dir(path / EVIDENCE) or (path.name == "docs" and is_dir(path / "evidence"))
+
+
+def is_stamp(path: Path) -> bool:
+    return path.name.startswith("fence_stamp.json") and path.parent.name == "dexmart"
+
+
+def is_harness(path: Path) -> bool:
+    for home_config in (".claude", ".claude-personal"):
+        base = HOME / home_config
+        if path == base or base in path.parents:
+            rest = path.relative_to(base).parts
+            return bool(rest) and (rest[0] in USER_CONFIG_FILES or rest[0] in USER_CONFIG_DIRS)
+    if path == HOME / ".claude.json":
+        return True
+    for harness in (HOME / "claude-harness", HOME / "claude-harness-v2"):
+        if path == harness or harness in path.parents:
+            return True
+    parts = path.parts
+    if ".claude" in parts:  # a project-level harness directory
+        rest = parts[parts.index(".claude") + 1:]
+        return not rest or rest[0] != "worktrees"
+    return False
+
+
+def combine(hits: list[Hit]) -> tuple[str | None, str]:
+    for action in ("deny", "ask"):
+        reasons = [reason for act, reason in hits if act == action]
+        if reasons:
+            return action, " | ".join(dict.fromkeys(reasons))
     return None, ""
 
 
-def _resulting_text(tool_name: str, tool_input: dict, path: Path) -> str:
+# ---------------------------------------------------------------- CAN transmit rules
+
+def frame_problem(frame: str) -> str | None:
+    match = FRAME.match(frame)
+    if not match:
+        return f"{frame!r} is not a classic CAN data frame (RTR, CAN FD and malformed frames are not allowed)"
+    if len(match["id"]) == 8:
+        return f"{frame}: extended-ID frames are not allowed"
+    can_id = int(match["id"], 16)
+    data = bytes.fromhex(match["data"].replace(".", ""))
+    if can_id in MOTOR_COMMAND_IDS:
+        if data == FD_PAYLOAD:
+            return None
+        return (f"{frame}: only Exit Motor Mode (FF FF FF FF FF FF FF FD) may go to a motor command ID; "
+                "anything else can enter motor mode, command motion or set zero")
+    if can_id in SDO_REQUEST_IDS:
+        if len(data) == 8 and data[0] in SDO_UPLOAD_REQUESTS and (data[0] == 0x40 or not any(data[1:])):
+            return None
+        return (f"{frame}: only SDO read (upload) requests may be sent; SDO writes can change drive parameters, "
+                "EEPROM or the CiA 402 controlword")
+    return f"{frame}: outside the allowlist (FD to motor IDs 1-15, SDO read requests to nodes 1-127)"
+
+
+def cansend_problem(args: list[str]) -> str | None:
+    if args and all(a in ("-h", "--help") for a in args):
+        return None
+    if len(args) != 2:
+        return "expected exactly `cansend <can-interface> <id>#<data>`"
+    iface, frame = args
+    if not CAN_IFACE.match(iface):
+        return f"{iface!r} is not a CAN interface"
+    return frame_problem(frame)
+
+
+def canplayer_problem(args: list[str], cwd: Path) -> str | None:
+    if args and all(a in ("-h", "--help") for a in args):
+        return None
+    infile = next((args[i + 1] for i in range(len(args) - 1) if args[i] == "-I"), None)
+    if infile is None:
+        return "reads frames from stdin, which the guard cannot check; pass -I <candump log>"
+    text = read_text(resolve(infile, cwd))
+    if text is None:
+        return f"cannot read {infile}"
+    for number, line in enumerate(text.splitlines(), 1):
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) < 3:
+            return f"{infile}:{number}: not a candump log line"
+        problem = frame_problem(fields[2])
+        if problem:
+            return f"{infile}:{number}: {problem}"
+    return None
+
+
+def code_hits(text: str, where: str) -> list[Hit]:
+    hits = []
+    if MOTION_IN_CODE.search(text):
+        hits.append(("deny", f"{where} sets the MOTION TX policy (Gate C). {OPERATOR_ONLY}"))
+    if CAN_API.search(text) and TX_CALL.search(text):
+        hits.append(("deny", f"{where} transmits on CAN from code the guard cannot check. Send with `cansend` "
+                             "(FD / SDO reads are checked) or the fenced tools (ROS driver FD_ONLY, node6_cli)."))
+    if TX_TOOL_LITERAL.search(text):
+        hits.append(("deny", f"{where} runs a CAN transmit tool from code; run it as a plain command so the guard "
+                             "can check its frames."))
+    return hits
+
+
+# ---------------------------------------------------------------- interface rules
+
+def ip_problem(words: list[str], state) -> str | None:
+    rest = words[1:]
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        i += 2 if rest[i] in IP_OPTIONS_WITH_ARG else 1
+    rest = rest[i:]
+    if not rest or rest[0] not in IP_LINK:
+        return None  # not `ip link`; addresses and routes are outside this guard
+    action, args = (rest[1], rest[2:]) if len(rest) > 1 else ("show", [])
+    if action in IP_READ or action.startswith("-"):
+        return None
+    if action in IP_SET or action in IP_DEL:
+        if args[:1] == ["dev"]:
+            args = args[1:]
+        if not args:
+            return "ip link: no interface named"
+        iface, options = args[0], args[1:]
+        if not CAN_IFACE.match(iface):
+            return f"ip link on {iface!r}: only CAN interfaces (can*, vcan*, vxcan*, slcan*) may be changed"
+        if iface in state.locked:
+            return f"{iface} is owned by a running DEXMART driver; changing it would cut that control loop"
+        if action in IP_SET:
+            bad = [w for w in options if w not in IP_SET_WORDS and not NUMBER.match(w)]
+            if bad:
+                return f"ip link set {iface}: only CAN state and bit-timing options are allowed, not {bad}"
+        return None
+    if action in IP_ADD:
+        kind = args[args.index("type") + 1] if "type" in args[:-1] else ""
+        names = [args[args.index(key) + 1] for key in ("dev", "name") if key in args[:-1]]
+        names = names or [a for a in args[:1] if a not in {"link", "type"}]
+        if kind not in {"vcan", "vxcan"} or not names or not all(CAN_IFACE.match(n) for n in names):
+            return "ip link add: only virtual CAN interfaces (type vcan / vxcan named vcan* / vxcan*) may be added"
+        return None
+    return f"ip link {action}: unsupported action"
+
+
+def ifconfig_problem(words: list[str], state) -> str | None:
+    args = [w for w in words[1:] if w not in {"-a", "-s", "-v"}]
+    if len(args) < 2:
+        return None  # a query
+    iface, options = args[0], args[1:]
+    if not CAN_IFACE.match(iface):
+        return f"ifconfig {iface}: only CAN interfaces may be changed"
+    if iface in state.locked:
+        return f"{iface} is owned by a running DEXMART driver; changing it would cut that control loop"
+    bad = [w for w in options if w not in IFCONFIG_WORDS and not NUMBER.match(w)]
+    return f"ifconfig {iface}: unsupported options {bad}" if bad else None
+
+
+def module_problem(words: list[str], state) -> str | None:
+    tool = Path(words[0]).name
+    names = {Path(w).name.split(".ko")[0] for w in words[1:] if not w.startswith("-")}
+    if not names & CAN_MODULES:
+        return None
+    removal = tool == "rmmod" or "-r" in words or "--remove" in words
+    if removal and state.locked:
+        return f"removing a CAN module while a DEXMART driver owns {sorted(state.locked)} would cut its control loop"
+    return None
+
+
+def unit_hits(words: list[str], state, cwd: Path) -> list[Hit]:
+    tool = Path(words[0]).name
+    names = {Path(w).name for w in words}
+    hits: list[Hit] = []
+    if tool not in MENTION_ONLY_TOOLS:
+        unverifiable = sorted(names & UNVERIFIABLE_TX_TOOLS)
+        if unverifiable:
+            hits.append(("deny", f"{', '.join(unverifiable)} transmits frames the guard cannot check. {OPERATOR_ONLY}"))
+        embedded = sorted((names - {tool}) & CHECKED_TX_TOOLS)
+        if embedded:
+            hits.append(("deny", f"{', '.join(embedded)} is used in a form the guard cannot check (xargs, loop, "
+                                 "eval, ...); run it as a plain command."))
+    problem = None
+    if tool == "cansend":
+        problem = cansend_problem(words[1:])
+        problem = problem and f"cansend: {problem}. {OPERATOR_ONLY}"
+    elif tool == "canplayer":
+        problem = canplayer_problem(words[1:], cwd)
+        problem = problem and f"canplayer: {problem}. {OPERATOR_ONLY}"
+    elif tool == "ip":
+        problem = ip_problem(words, state)
+    elif tool == "ifconfig":
+        problem = ifconfig_problem(words, state)
+    elif tool in {"modprobe", "insmod", "rmmod"}:
+        problem = module_problem(words, state)
+    elif tool == "networkctl" and len(words) > 1 and words[1] in {
+            "up", "down", "reconfigure", "reload", "renew", "forcerenew", "delete", "edit"}:
+        problem = ("networkctl changes every network interface, including the SSH link to the operator's laptop. "
+                   "Only CAN interfaces may be changed.")
+    elif tool == "nmcli" and names & {"off", "down", "delete", "disconnect", "modify", "reload"}:
+        problem = "nmcli change to non-CAN networking. Only CAN interfaces may be changed."
+    if problem:
+        hits.append(("deny", problem))
+    return hits
+
+
+# ---------------------------------------------------------------- scripts
+
+def fenced(path: Path) -> bool:
+    try:
+        rel = path.resolve().relative_to(PROJECT_ROOT).as_posix()
+    except (OSError, ValueError):
+        return False
+    return rel in FENCED_ENTRY_POINTS or rel.startswith("can_control/ros2/")
+
+
+def module_path(name: str, cwd: Path) -> Path | None:
+    for base in (cwd, PROJECT_ROOT):
+        stem = base / name.replace(".", "/")
+        for candidate in (stem.with_name(stem.name + ".py"), stem / "__main__.py"):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) -> list[Hit]:
+    """Rules for the script a command runs: a named file, a python -m module, or stdin."""
+    tool = Path(words[0]).name
+    targets: list[tuple[str, Path]] = []
+    if PYTHON.match(tool):
+        args, i, reads_stdin = words[1:], 0, True
+        while i < len(args):
+            arg = args[i]
+            if arg == "-c":
+                return []  # inline code: PY_INLINE in decide_bash
+            if arg == "-m":
+                name = args[i + 1] if i + 1 < len(args) else ""
+                if name in PY_CAN_TX_MODULES:
+                    return [("deny", f"python -m {name} replays or bridges frames the guard cannot check. "
+                                     + OPERATOR_ONLY)]
+                path = module_path(name, cwd) if name and not name.startswith("pytest") else None
+                if path:
+                    targets.append(("python", path))
+                reads_stdin = False
+                break
+            if arg in ("-W", "-X", "-Q"):
+                i += 2
+                continue
+            if arg.startswith("-") and arg != "-":
+                i += 1
+                continue
+            if arg != "-":
+                targets.append(("python", resolve(arg, cwd)))
+                reads_stdin = False
+            break
+        if reads_stdin and not PY_INLINE.search(command):  # code arrives on stdin, e.g. `... | python3`
+            return code_hits(command, "Python read from stdin")
+    elif tool in SHELLS or tool in {"source", "."}:
+        args, i = words[1:], 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "-c":
+                return []  # command_units already expanded the string
+            if arg in ("-o", "-O", "+o", "+O"):
+                i += 2
+                continue
+            if arg.startswith(("-", "+")):
+                i += 1
+                continue
+            targets.append(("shell", resolve(arg, cwd)))
+            break
+        else:
+            if tool in SHELLS and TX_TOOL_WORD.search(command):  # e.g. `echo 'cansend ...' | bash`
+                return [("deny", "a shell reads commands from stdin that name a CAN transmit tool; the guard cannot "
+                                 "check them. Run the command directly.")]
+    elif "/" in words[0] or words[0].endswith((".py", ".sh")):
+        path = resolve(words[0], cwd)
+        first_line = (read_text(path) or "").split("\n", 1)[0]
+        kind = "python" if words[0].endswith(".py") or ("python" in first_line and first_line.startswith("#!")) \
+            else "shell"
+        targets.append((kind, path))
+    hits: list[Hit] = []
+    for kind, path in targets:
+        if fenced(path):
+            continue
+        text = read_text(path)
+        if text is None:
+            continue
+        if kind == "python":
+            hits += code_hits(text, f"script {path.name}")
+        elif depth < MAX_DEPTH:
+            decision, reason = decide_bash(text, state, path.parent, depth + 1)
+            if decision:
+                hits.append((decision, f"in {path.name}: {reason}"))
+    return hits
+
+
+# ---------------------------------------------------------------- shell writes
+
+def write_targets(units: list[list[str]], text: str, cwd: Path) -> list[tuple[str, list[Path]]]:
+    """(operation, forms) for files the command writes: redirects, tee, cp/mv/install/ln, sed -i, dd, touch, ..."""
+    found: list[tuple[str, str]] = [(op, target.strip("'\"")) for op, target in REDIRECT.findall(text)]
+    for words in units:
+        tool = Path(words[0]).name
+        args = [w for w in words[1:] if not w.startswith("-")]
+        if tool == "tee":
+            found += [("tee", a) for a in args]
+        elif tool in {"cp", "mv", "install", "ln", "rsync"} and len(args) >= 2:
+            dest = resolve(args[-1], cwd)
+            if is_dir(dest):
+                found += [(tool, str(dest / Path(src).name)) for src in args[:-1]]
+            else:
+                found.append((tool, args[-1]))
+        elif tool == "sed" and any(w.startswith("-i") or w == "--in-place" for w in words[1:]):
+            scripted = any(w in ("-e", "-f") or w.startswith(("--expression", "--file")) for w in words[1:])
+            found += [("sed -i", a) for a in (args if scripted else args[1:])]
+        elif tool in {"truncate", "shred", "rm", "chmod", "chown", "touch", "patch"}:
+            found += [(tool, a) for a in args]
+        elif tool == "dd":
+            found += [("dd", w[3:]) for w in words[1:] if w.startswith("of=")]
+    return [(op, target_forms(target, cwd)) for op, target in found if target and target != "/dev/null"]
+
+
+def write_hits(units: list[list[str]], text: str, full_command: str, cwd: Path) -> list[Hit]:
+    hits: list[Hit] = []
+    for op, forms in write_targets(units, text, cwd):
+        if any(is_stamp(f) for f in forms):
+            hits.append(("deny", "The fence stamp is written only by a passing fence test run."))
+        if any(is_evidence(f) for f in forms) and any(exists(f) for f in forms):
+            hits.append(("deny", "docs/evidence/ is append-only; existing evidence must not be modified or removed."))
+        if op in {"rm", "shred"} and any(contains_evidence(f) for f in forms):
+            hits.append(("deny", "This removal would delete docs/evidence/, which is append-only."))
+        if any(is_harness(f) for f in forms):
+            hits.append(("ask", "Shell write to the Claude Code harness (.claude/ settings, hooks, skills). "
+                                "Claude must not silently weaken its own guards."))
+        if any(f.as_posix().endswith(CONFIG_SUFFIXES) for f in forms) and MOTION_WORD.search(full_command):
+            hits.append(("deny", f"Writing MOTION into a config or launch file is Gate C. {OPERATOR_ONLY}"))
+    return hits
+
+
+# ---------------------------------------------------------------- decisions
+
+def params_files(units: list[list[str]]) -> list[str]:
+    found = []
+    for words in units:
+        for i, word in enumerate(words):
+            if word.startswith("params_file:="):
+                found.append(word.split(":=", 1)[1])
+            elif word == "--params-file" and i + 1 < len(words):
+                found.append(words[i + 1])
+        if words[:3] == ["ros2", "param", "load"] and len(words) > 4:
+            found.append(words[4])
+    return found
+
+
+def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
+    stripped, shell_bodies = strip_heredocs(command)
+    text = "\n".join([stripped, *shell_bodies])  # here-document bodies are data unless a shell reads them
+    hits: list[Hit] = []
+    if EVIDENCE_DESTROY.search(text):
+        hits.append(("deny", "docs/evidence/ is append-only; existing evidence must not be modified or removed."))
+    if is_read_only(command):
+        return combine(hits)
+
+    if MOTION_WORD.search(text) and "motor_tx_policy" in text:
+        hits.append(("deny", f"motor_tx_policy MOTION is Gate C. {OPERATOR_ONLY}"))
+    if SPECIAL_ENABLE.search(text):
+        hits.append(("deny", f"node6_cli 'special enable' enters motor mode (FC). {OPERATOR_ONLY}"))
+
+    units = command_units(text)
+    for words in units:
+        hits += unit_hits(words, state, cwd)
+        hits += script_hits(words, command, cwd, state, depth)
+    if PY_INLINE.search(command):
+        hits += code_hits(command, "inline Python")
+    if SUBSHELL.search(text) and TX_TOOL_WORD.search(text) and not any(act == "deny" for act, _ in hits):
+        hits.append(("deny", "CAN transmit tool inside a substitution the guard cannot check."))
+
+    socketcan = bool(MOTOR_SOCKETCAN.search(text))
+    for raw in params_files(units):
+        content = read_text(resolve(raw, cwd))
+        if content is None:
+            hits.append(("deny", f"cannot read params file {raw}; the guard must check it for MOTION / socketcan."))
+            continue
+        if MOTION_IN_CONFIG.search(content):
+            hits.append(("deny", f"params file {raw} sets motor_tx_policy MOTION (Gate C). {OPERATOR_ONLY}"))
+        socketcan = socketcan or bool(PARAMS_SOCKETCAN.search(content))
+    if socketcan and LAUNCHES_DRIVER.search(text) and not state.stamp_ok:
+        hits.append(("deny", f"socketcan motor launch needs a current fence stamp ({state.stamp_detail}). "
+                             f"Run `{FENCE_TEST_COMMAND}` first."))
+    if MOTION_CALL.search(text) and state.locked:
+        hits.append(("deny", f"A DEXMART driver owns {', '.join(sorted(state.locked))}; enable / set_command / "
+                             "set_mapping / motor_commands / bag play can make a motor run if that driver is in "
+                             "MOTION. " + OPERATOR_ONLY))
+    hits += write_hits(units, stripped, command, cwd)
+    return combine(hits)
+
+
+def resulting_text(tool_name: str, tool_input: dict, path: Path) -> str:
     if tool_name == "Write":
         return tool_input.get("content", "")
     if tool_name == "Edit":
-        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        current = path.read_text(encoding="utf-8") if exists(path) else ""
         old, new = tool_input.get("old_string", ""), tool_input.get("new_string", "")
-        if tool_input.get("replace_all"):
-            return current.replace(old, new)
-        return current.replace(old, new, 1)
+        return current.replace(old, new) if tool_input.get("replace_all") else current.replace(old, new, 1)
     return tool_input.get("new_source", "")
 
 
-def decide_file(tool_name: str, tool_input: dict) -> tuple[str | None, str]:
-    raw_path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-    path = Path(raw_path)
-    posix = path.as_posix()
-
-    if "/docs/evidence/" in posix and path.exists():
+def decide_file(tool_name: str, tool_input: dict, cwd: str | None = None) -> tuple[str | None, str]:
+    raw = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    forms = target_forms(raw, Path(cwd) if cwd else None)
+    path = forms[0]
+    if any(is_evidence(f) for f in forms) and exists(path):
         return "deny", "docs/evidence/ is append-only; create a new dated evidence file instead of modifying one."
-
-    if posix.endswith(CONFIG_SUFFIXES) and MOTION_IN_CONFIG.search(_resulting_text(tool_name, tool_input, path)):
-        return "deny", "Writing motor_tx_policy MOTION into a config/launch file is not allowed. " + OPERATOR_TERMINAL
-
-    if ".claude" in path.parts:
-        return "ask", "Change to the Claude Code harness (.claude/). Claude must not silently weaken its own guards."
-    if any(posix.endswith("/" + suffix) or posix == suffix for suffix in SAFETY_CRITICAL_FILES):
-        return "ask", "Safety-critical file (TX path, safety validation, or hardware defaults). Review before approving."
+    if any(f.as_posix().endswith(CONFIG_SUFFIXES) for f in forms) \
+            and MOTION_IN_CONFIG.search(resulting_text(tool_name, tool_input, path)):
+        return "deny", f"Writing motor_tx_policy MOTION into a config/launch file is Gate C. {OPERATOR_ONLY}"
+    if any(is_stamp(f) for f in forms):
+        return "deny", "The fence stamp is written only by a passing fence test run."
+    if any(is_harness(f) for f in forms):
+        return "ask", ("Change to the Claude Code harness (.claude/ settings, hooks, skills). Claude must not "
+                       "silently weaken its own guards.")
     return None, ""
 
 
-def decide(payload: dict, can_live: bool) -> tuple[str | None, str]:
+def decide(payload: dict, state=None) -> tuple[str | None, str]:
     tool_name = payload.get("tool_name", "")
     tool_input = payload.get("tool_input") or {}
+    cwd = payload.get("cwd")
     if tool_name == "Bash":
-        return decide_bash(tool_input.get("command", ""), can_live)
+        return decide_bash(tool_input.get("command", ""), state or LiveState(), Path(cwd or os.getcwd()))
     if tool_name in ("Edit", "Write", "NotebookEdit"):
-        return decide_file(tool_name, tool_input)
+        return decide_file(tool_name, tool_input, cwd)
     return None, ""
 
 
-def _emit(decision: str, reason: str) -> None:
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": decision,
-            "permissionDecisionReason": f"[can_guard] {reason}",
-        }
-    }))
+# ---------------------------------------------------------------- hook runner
+
+def audit_path() -> Path:
+    state_home = os.environ.get("XDG_STATE_HOME") or str(HOME / ".local" / "state")
+    return Path(state_home) / "dexmart" / "guard.jsonl"
 
 
-def main() -> int:
+def audit(label: str, payload: object, decision: str, reason: str) -> None:
+    """One JSON line per deny/ask: time, tool, decision, reason and the command's first word. Never raises."""
+    try:
+        data = payload if isinstance(payload, dict) else {}
+        tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        tool = str(data.get("tool_name", ""))
+        if tool == "Bash":
+            words = strip_wrappers(str(tool_input.get("command") or "").split())
+            subject = Path(words[0]).name[:40] if words else ""
+        else:
+            subject = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")[:200]
+        record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "guard": label, "tool": tool, "decision": decision,
+                  "reason": reason[:300], "subject": subject.replace(str(HOME), "~")}
+        path = audit_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def emit(label: str, decision: str, reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": f"[{label}] {reason}",
+    }}))
+
+
+def main(label: str = "can_guard") -> int:
+    payload: object = None
     try:
         payload = json.load(sys.stdin)
-        decision, reason = decide(payload, can_live=bool(can_interfaces()))
+        if not isinstance(payload, dict):
+            raise ValueError("hook payload is not a JSON object")
+        decision, reason = decide(payload)
     except Exception as exc:  # fail closed
-        _emit("ask", f"guard internal error ({type(exc).__name__}: {exc}); manual review required.")
-        return 0
+        decision, reason = "ask", f"guard internal error ({type(exc).__name__}: {exc}); manual review required."
     if decision:
-        _emit(decision, reason)
+        emit(label, decision, reason)
+        audit(label, payload, decision, reason)
     return 0
 
 

@@ -1,9 +1,10 @@
 {
   "permissions": {
     "deny": [
-      "Bash(cansend *)",
-      "Bash(ip link set *)",
-      "Bash(sudo ip link *)"
+      "Bash(cangen *)",
+      "Bash(cangw *)",
+      "Bash(can_player *)",
+      "Bash(can_bridge *)"
     ],
     "allow": [
       "Bash(colcon build *)",
