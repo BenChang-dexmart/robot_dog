@@ -20,6 +20,9 @@ from .model import DriverStatus, ImuDataView, ImuView, MotorView, urdf_joint
 
 MOTORS_JSON = Path(__file__).resolve().parents[2] / "config" / "motors.json"
 COMMAND_TIMEOUT_S = 0.35   # driver default command_timeout_sec
+# MOCK calibration (direction, zero_offset) for pose mode (design note §18.2). Invented, NOT hardware values:
+# /motor_status reports no calibration, so the ROS source has none and pose mode stays closed there.
+MOCK_CALIBRATION = {"FR_calf": (1, -0.40)}
 
 
 G = 9.80665
@@ -100,6 +103,7 @@ class SimSource(BaseSource):
             p = -0.402 if s["joint_name"] == "FR_calf" else round(-0.40 + 0.11 * i, 3)
             self.state[s["joint_name"]] = {"p": p if present else None, "v": 0.0, "tau": 0.0, "online": present,
                                            "enabled": False, "cmd": None, "cmd_t": 0.0, "silent_since": None}
+        self.calibration = dict(MOCK_CALIBRATION)
         self.estop = False
         self.poll = False
         self.paused = False            # True: stop publishing /motor_status (offline state)
@@ -186,6 +190,10 @@ class SimSource(BaseSource):
             if cmd:
                 mv.target_position, mv.target_velocity = cmd["position"], cmd["velocity"]
                 mv.target_kp, mv.target_kd, mv.target_torque_ff = cmd["kp"], cmd["kd"], cmd["torque_ff"]
+            mv.mapping_confirmed = bool(s.get("mapping_confirmed"))
+            if (cal := self.calibration.get(s["joint_name"])) is not None:
+                mv.direction, mv.zero_offset = cal
+                mv.calibrated = True
             status.motors[urdf_joint(s["joint_name"])] = mv
         return status
 

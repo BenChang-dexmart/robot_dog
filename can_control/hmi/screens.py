@@ -10,6 +10,7 @@ palette and compares pixels: an empty difference means no desktop colour leaks i
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
@@ -19,9 +20,32 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from . import theme
-from .app import LiveEntryDialog, MainWindow, make_app
+from .app import LiveEntryDialog, MainWindow, SavePoseDialog, make_app
 from .oplog import OpLog
 from .sim_source import SimSource
+
+
+class CommissionedSim(SimSource):
+    """Screenshot rig ONLY (MOCK): three more slots pretend to be commissioned so the pose-mode list and the
+    synchronized move show several members. Slot 6's limits are copied and the calibration is invented; nothing
+    is written to config/motors.json and no test or real run uses this class."""
+
+    EXTRA = {"RR_hip": (1, -0.40), "RR_thigh": (-1, -0.29), "FR_hip": (1, -0.07)}
+
+    def __init__(self) -> None:
+        super().__init__()
+        six = next(s for s in self.slots if s["slot_index"] == 6)
+        for slot in self.slots:
+            if slot["joint_name"] in self.EXTRA:
+                slot.update({k: six[k] for k in ("min_position", "max_position", "max_velocity", "max_torque",
+                                                 "max_kp", "max_kd")}, enabled_in_config=True, mapping_confirmed=True)
+        self.calibration.update(self.EXTRA)
+
+
+class RosLabelledSim(SimSource):
+    """Screenshot rig ONLY: the simulated driver under the label "ROS", to show the hard pose-mode gate."""
+
+    label = "ROS"
 
 
 def pump(app: QApplication, seconds: float) -> None:
@@ -63,6 +87,24 @@ def ensure_held(app: QApplication, win: MainWindow, joint: str = "FR_calf_joint"
     c.confirm_enable(joint)
     pump(app, 0.3)
     assert c.held == joint, f"screens: could not get {joint} holding again (see the op log)"   # never a silent wrong shot
+
+
+def ensure_pose_held(app: QApplication, win: MainWindow) -> None:
+    """Pose mode with every member holding, reached the operator's way (MOCK only; nothing leaves this process).
+    A grab can block Qt past 0.5 s and the pose controller then releases by design; this gets back."""
+    pz = win.pose
+    pump_fresh(app, win)
+    if pz.active and pz.members and set(pz.held) == set(pz.members):
+        return
+    win.source.send_poll(True, lambda *_: None)   # a released sim drive goes silent (note §4 step 6)
+    pump_fresh(app, win)
+    pump(app, 0.1)
+    if not pz.active:
+        win.mode_clicked("pose")
+    pump_fresh(app, win)
+    assert pz.confirm_enable() is None, "screens: pose confirm refused (see the op log)"
+    pump(app, 0.3)
+    assert pz.members and set(pz.held) == set(pz.members), "screens: pose members not holding"
 
 
 def settle(app: QApplication, win: MainWindow, refresh: bool = True) -> None:
@@ -107,12 +149,15 @@ def frozen_dark_diff(app: QApplication, win, src: SimSource | None) -> str:
     return f"rows {ys[0]}..{ys[-1]} ({len(ys)} rows), first x {min(xs)}"
 
 
-def new_window(app, size, log_dir, factory=None):
-    src = SimSource()
+def new_window(app, size, log_dir, factory=None, source_cls=SimSource, poses_dir=None):
+    src = source_cls()
     src.command_timeout_s = 30.0   # grabs block the Qt thread > 0.35 s; the sim would time the hold out like the driver
     kw = {} if factory is None else {"view_factory": factory}
-    win = MainWindow(src, oplog=OpLog(log_dir, source="MOCK"), **kw)
+    if poses_dir is not None:
+        kw["poses_dir"] = poses_dir
+    win = MainWindow(src, oplog=OpLog(log_dir, source=src.label), **kw)
     win.controller.gui_stale_s = 30.0   # same reason: a grab is not a frozen GUI
+    win.pose.gui_stale_s = 30.0
     win.resize(*size)
     win.show()
     pump(app, 0.6)
@@ -303,6 +348,107 @@ def main(argv=None) -> int:
         pump(app, 0.4)
         save(win, "reset_disabled_held_1280x720")
         win.release("釋放（Esc）")
+        win.close()
+
+    if want("pose"):
+        poses = args.out / "poses"           # never config/poses: screenshots write only to the output folder
+        for f in poses.glob("*.json") if poses.is_dir() else ():
+            f.unlink()
+        # 1280: entered, nothing powered yet (only FR_calf qualifies with the default MOCK sim)
+        win, src = new_window(app, (1280, 720), args.log_dir, poses_dir=poses)
+        pump_fresh(app, win)
+        win.mode_clicked("pose")
+        pump(app, 0.4)
+        save(win, "pose_mode_entered_1280x720")
+        ensure_pose_held(app, win)
+        win.set_target("FR_calf_joint", math.radians(30))
+        win.send_pose()
+        pump(app, 0.5)
+        save(win, "pose_mode_moving_1280x720")
+        win.close()
+        # several MOCK members: save a pose, load it, send, Esc mid-move
+        win, src = new_window(app, (1366, 768), args.log_dir, source_cls=CommissionedSim, poses_dir=poses)
+        pump_fresh(app, win)
+        for j, d in (("RR_hip_joint", 12), ("RR_thigh_joint", -35), ("FR_hip_joint", -8), ("FR_calf_joint", 40),
+                     ("FL_thigh_joint", -30), ("FL_calf_joint", 50)):
+            win.set_target(j, math.radians(d))
+        assert win._save_pose("趴下") is None
+        win.reset_view_and_target()
+        win._fill_presets()
+        win.load_pose_file(poses / "趴下.json")
+        win.mode_clicked("pose")
+        pump(app, 0.3)
+        save(win, "pose_mode_loaded_multi")
+        ensure_pose_held(app, win)
+        win.load_pose_file(poses / "趴下.json")
+        win.send_pose()
+        pump(app, 1.0)
+        save(win, "pose_mode_moving_multi")
+        report.append(f"dark diff pose_moving_multi: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        ensure_pose_held(app, win)
+        win.load_pose_file(poses / "趴下.json")
+        win.send_pose()
+        pump(app, 0.8)
+        win.on_esc("Esc")
+        pump(app, 0.4)
+        save(win, "pose_mode_stopped_multi")
+        menu = win.presets.menu()
+        win._fill_presets()
+        menu.popup(win.presets.mapToGlobal(win.presets.rect().bottomLeft()))
+        pump(app, 0.2)
+        menu.grab().save(str(args.out / "p2_pose_menu.png"))
+        light = menu.grab().toImage()
+        app.setPalette(theme.forced_dark_palette())
+        pump(app, 0.1)
+        dark = menu.grab().toImage()
+        app.setPalette(theme.light_palette())
+        report.append(f"dark diff pose_menu: {'None' if light == dark else 'DIFFERS'}")
+        menu.hide()
+        win.software_estop()
+        pump(app, 0.3)
+        save(win, "pose_mode_after_f12")
+        win.close()
+        # 1920: held at the loaded pose
+        win, src = new_window(app, (1920, 1080), args.log_dir, source_cls=CommissionedSim, poses_dir=poses)
+        ensure_pose_held(app, win)
+        win.load_pose_file(poses / "趴下.json")
+        win.send_pose()
+        pump(app, 1.0)
+        save(win, "pose_mode_moving_1920x1080")
+        win.close()
+        # a file made with another URDF: flagged, send blocked
+        bad = json.loads((poses / "趴下.json").read_text(encoding="utf-8"))
+        bad["name"], bad["urdf"]["sha256"] = "舊模型", "0" * 64
+        (poses / "舊模型.json").write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+        win, src = new_window(app, (1280, 720), args.log_dir, source_cls=CommissionedSim, poses_dir=poses)
+        ensure_pose_held(app, win)
+        win.load_pose_file(poses / "舊模型.json")
+        pump(app, 0.3)
+        save(win, "pose_mode_urdf_mismatch_1280x720")
+        win.close()
+        # the hard gate: a ROS-labelled source never opens pose mode
+        win, src = new_window(app, (1280, 720), args.log_dir, source_cls=RosLabelledSim, poses_dir=poses)
+        src.observer = None                  # the sim does not call the ROS-thread observer: feed through the signal
+        pump(app, 0.4)
+        save(win, "pose_ros_gate_1280x720")
+        win.close()
+        # save dialog
+        win, src = new_window(app, (1366, 768), args.log_dir, poses_dir=poses)
+        dlg = SavePoseDialog(lambda name: "已有同名姿勢「趴下」，換個名字（不覆寫）", "config/poses", win)
+        dlg.name.setText("趴下")
+        dlg._save()
+        dlg.adjustSize()
+        dlg.show()
+        pump(app, 0.2)
+        dlg.grab().save(str(args.out / "p2_pose_save_dialog.png"))
+        light = dlg.grab().toImage()
+        app.setPalette(theme.forced_dark_palette())
+        pump(app, 0.1)
+        dark = dlg.grab().toImage()
+        app.setPalette(theme.light_palette())
+        report.append(f"dark diff pose_save_dialog: {'None' if light == dark else 'DIFFERS'}")
+        dlg.close()
         win.close()
 
     if want("degraded"):

@@ -25,7 +25,7 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout,
-    QHBoxLayout, QHeaderView, QLabel, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -33,6 +33,8 @@ from .charts import StripChart
 from .live import STIFFNESS, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint
 from .oplog import OpLog
+from .pose import PoseController, why_not_member
+from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
 from .sim_source import BaseSource, NullSource, SimSource
 from .theme import FS, SP, T
 from .urdf_model import UrdfModel, axis_angle, clamp, raw_delta_range
@@ -208,8 +210,10 @@ class ReplyBar(QFrame):
         ok = ev.get("success")
         self.verdict.show()
         self.verdict.set("已接受" if ok else "被拒", "accent" if ok else "danger", "check" if ok else "cross")
-        if ev["event"] in ("release", "estop", "disable") and ok:
+        if ev["event"] in ("release", "estop", "disable", "stop") and ok:
             self.verdict.set("已執行", "neutral")
+        elif ev["event"] == "pose_saved":
+            self.verdict.set("已存檔", "neutral", "check")
         elif ev["event"] == "refused":
             self.verdict.set("未送出", "caution", "warn")
         self.time.setText(time.strftime("%H:%M:%S", time.localtime()) + f".{int(time.time() * 1000) % 1000:03d}")
@@ -410,7 +414,7 @@ class Inspector(QWidget):
         self.facts = label("", "caption", wrap=True)
         facts.addWidget(self.facts, 1)
         self.calib = Chip("原始座標，未標定", "caution", "warn")
-        self.calib.setToolTip("這個 slot 沒有 direction／zero_offset：角度＝原始回授＋拖曳變化量，方向可能與真實腿相反。")
+        self.calib.setToolTip("單顆模式不套用 direction／zero_offset：角度＝原始回授＋拖曳變化量，方向可能與真實腿相反。")
         facts.addWidget(self.calib)
         b.addLayout(facts)
         # pose block: the two numbers the operator compares, the slider and the explicit re-align
@@ -460,6 +464,8 @@ class Inspector(QWidget):
         ol.addWidget(self.send)
         self.reason = label("", "reason", wrap=True)
         ol.addWidget(self.reason)
+        self.pose_note = label("", "reason", wrap=True)   # why 「姿勢」 is disabled (non-MOCK source), on screen
+        ol.addWidget(self.pose_note)
         self.flags = label("", "caption", wrap=True)
         ol.addWidget(self.flags)
         stiff = QHBoxLayout()
@@ -522,6 +528,184 @@ class CurveDrawer(QFrame):
         self.imu = StripChart("IMU 姿態", "°", [("roll", "roll"), ("pitch", "pitch")])
         for c, stretch in ((self.pos, 3), (self.vel, 2), (self.tau, 2), (self.imu, 2)):
             lay.addWidget(c, stretch)
+
+
+# ---- pose mode (design note §18) -------------------------------------------------------------------
+POSE_KEYS = "Esc＝停住　F12＝放力（會倒）"   # operator 2026-10-02: fixed on screen while pose mode is active
+POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各自從目前位置開始 20 Hz 保持（不跳）。\n"
+             "送出姿勢：全部同時出發、同時到達；每顆每秒最多 min(15°, driver max_velocity)，目標夾進 driver 原始限位。\n"
+             "拖移、載入姿勢、重置都只改預覽；只有「送出姿勢」會送命令。\n"
+             "Esc＝停住：凍結在最後送出的位置，繼續出力。F12＝軟體急停＋每顆 Disable：放力，腿會掉。")
+MEMBER_HELP = ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
+               "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n"
+               "MOCK 的標定是虛構值；/motor_status 不回報標定，接 ROS 時沒有關節參與。")
+
+
+class PoseStrip(QFrame):
+    """The fixed key legend of pose mode: dark, unlike the orange single-mode live banner (§18.3)."""
+
+    def __init__(self, source_label: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(f"QFrame {{ background: {T['text']}; border: none; }}"
+                           f"QLabel {{ color: {T['on_solid']}; background: transparent; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SP["m"], SP["s"], SP["m"], SP["s"])
+        lay.setSpacing(SP["xs"])
+        title = QLabel(f"姿勢模式（{source_label}）")
+        title.setFont(theme.app_font(FS["body"], QFont.Weight.DemiBold))
+        lay.addWidget(title)
+        lay.addSpacing(SP["xl"])
+        self.legend = POSE_KEYS
+        for key, text in (("Esc", "＝停住"), ("F12", "＝放力（會倒）")):
+            cap = QLabel(key)
+            cap.setFont(theme.number_font(FS["caption"], QFont.Weight.Bold))
+            cap.setStyleSheet(f"color: {T['text']}; background: {T['on_solid']}; border-radius: 4px; padding: 1px 6px;")
+            lay.addWidget(cap)
+            t = QLabel(text)
+            t.setFont(theme.app_font(FS["body"], QFont.Weight.Medium))
+            lay.addWidget(t)
+            lay.addSpacing(SP["l"])
+        lay.addStretch(1)
+        self.action = QPushButton("結束姿勢模式（放力）")
+        self.action.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.action.setToolTip("停止全部保持，每顆送 Disable（driver 送 FD，放力矩；腿會掉），回到預覽。")
+        lay.addWidget(self.action)
+
+
+class SavePoseDialog(QDialog):
+    """Name the current target preview and write it to config/poses/. Saving never sends anything."""
+
+    def __init__(self, save_fn, folder: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("存成姿勢")
+        self.setModal(True)
+        self.setFixedWidth(480)
+        self.save_fn = save_fn
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["xl"], SP["xl"], SP["xl"], SP["xl"])
+        lay.setSpacing(SP["m"])
+        t = label("存成姿勢", "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        lay.addWidget(t)
+        desc = label(f"把 12 個關節目前的目標預覽（URDF 關節角）存到 {folder}/<名稱>.json，"
+                     "同時記錄 URDF 檔與 sha256、資料來源、當下的標定。只存檔，不送命令；同名不覆寫。", "secondary", wrap=True)
+        desc.setMinimumHeight(desc.heightForWidth(480 - 2 * SP["xl"]))   # a fixed-width dialog ignores heightForWidth
+        lay.addWidget(desc)
+        row = QHBoxLayout()
+        row.addWidget(label("名稱", "section"))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("例如：站立、趴下")
+        row.addWidget(self.name, 1)
+        lay.addLayout(row)
+        self.error = label("", "reason", wrap=True)
+        self.error.setStyleSheet(f"color: {T['danger_text']};")
+        self.error.hide()
+        lay.addWidget(self.error)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("取消")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        self.ok = QPushButton("存檔")
+        self.ok.setProperty("kind", "primary")
+        self.ok.setDefault(True)
+        self.ok.clicked.connect(self._save)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.ok)
+        lay.addLayout(buttons)
+
+    def _save(self) -> None:
+        err = self.save_fn(self.name.text())
+        self.error.setText(err or "")
+        self.error.setVisible(bool(err))
+        if not err:
+            self.accept()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() == Qt.Key.Key_Escape:   # Esc is global (pose: stop; single: release), never "close dialog"
+            e.ignore()
+            return
+        super().keyPressEvent(e)
+
+
+class PosePanel(QWidget):
+    """Right panel while pose mode is active: loaded pose, output block (actions first), the 12-joint list."""
+
+    def __init__(self, joints: list[str], parent=None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["s"])
+        head = QHBoxLayout()   # the dark strip already names the mode: the head is the loaded pose and the state
+        self.pose_name = QLabel("")
+        self.pose_name.setFont(theme.app_font(FS["body"] + 1, QFont.Weight.DemiBold))
+        self.pose_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)   # long names elide
+        head.addWidget(self.pose_name, 1)
+        self.state = Chip()
+        head.addWidget(self.state)
+        lay.addLayout(head)
+        self.file_note = label("", "reason", wrap=True)
+        self.file_note.setStyleSheet(f"color: {T['caution_text']}; background: {T['caution_subtle']}; "
+                                     f"border-left: 3px solid {T['caution']}; padding: 4px 8px;")
+        lay.addWidget(self.file_note)
+        out, ol = section_card()
+        oh = QHBoxLayout()
+        oh.addWidget(label("出力", "eyebrow"))
+        oh.addWidget(info_tip(POSE_HELP))
+        oh.addStretch(1)
+        oh.addWidget(label("軟 Kp 2.9／Kd 1・每秒 ≤ 15°", "caption"))
+        ol.addLayout(oh)
+        self.names = label("", "caption", wrap=True)
+        ol.addWidget(self.names)
+        self.confirm = HoldButton("按住 1 秒：讓參與的關節出力")
+        self.confirm.setMinimumHeight(38)
+        ol.addWidget(self.confirm)
+        self.send = QPushButton("送出姿勢（同步限速）")
+        self.send.setProperty("kind", "primary")
+        self.send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        ol.addWidget(self.send)
+        self.reason = label("", "reason", wrap=True)
+        ol.addWidget(self.reason)
+        lay.addWidget(out)
+        tab, tl = section_card()
+        th = QHBoxLayout()
+        th.addWidget(label("關節", "eyebrow"))
+        th.addWidget(info_tip(MEMBER_HELP))
+        th.addStretch(1)
+        self.count = label("", "caption")
+        th.addWidget(self.count)
+        tl.addLayout(th)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(SP["s"])
+        grid.setVerticalSpacing(0)
+        for c, (text, align) in enumerate((("", Qt.AlignmentFlag.AlignLeft), ("狀態", Qt.AlignmentFlag.AlignLeft),
+                                           ("實際", Qt.AlignmentFlag.AlignRight), ("目標", Qt.AlignmentFlag.AlignRight))):
+            grid.addWidget(label(text, "caption"), 0, c, align)
+        self.rows: dict[str, tuple[QLabel, QLabel, QLabel, QLabel]] = {}
+        for r, j in enumerate(joints, start=1):
+            cells = (QLabel(short(j)), QLabel(""), QLabel("—"), QLabel("—"))
+            cells[0].setFont(theme.app_font(FS["caption"] + 1, QFont.Weight.DemiBold))
+            cells[1].setFont(theme.app_font(FS["caption"], QFont.Weight.Normal))
+            for i, w in enumerate(cells[2:], start=2):
+                w.setFont(theme.number_font(FS["caption"] + 1, QFont.Weight.Normal))
+                w.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                w.setMinimumWidth(w.fontMetrics().horizontalAdvance("−888.8°"))
+            for c, w in enumerate(cells):
+                grid.addWidget(w, r, c)
+            self.rows[j] = cells
+        grid.setColumnStretch(1, 1)
+        tl.addLayout(grid)
+        lay.addWidget(tab)
+        lay.addStretch(1)
+
+
+def paint_label(w: QLabel, text: str, colour: str) -> None:
+    """Text + token colour; restyles only on change (setStyleSheet is slow, refresh runs at 20 Hz)."""
+    if w.text() != text:
+        w.setText(text)
+    if w.property("tok") != colour:
+        w.setProperty("tok", colour)
+        w.setStyleSheet(f"color: {T[colour]}; background: transparent;")
 
 
 # ---- other pages ---------------------------------------------------------------------------------
@@ -777,7 +961,8 @@ class LogPage(QWidget):
 class MainWindow(QMainWindow):
     event_signal = Signal(object)
 
-    def __init__(self, source: BaseSource, *, oplog: OpLog | None = None, view_factory=build_views) -> None:
+    def __init__(self, source: BaseSource, *, oplog: OpLog | None = None, view_factory=build_views,
+                 poses_dir: Path = POSES_DIR) -> None:
         super().__init__()
         self.setWindowTitle(f"DEXMART 四足 — 操作介面（{source.label}）")
         self.setMinimumSize(1280, 720)
@@ -785,9 +970,14 @@ class MainWindow(QMainWindow):
         self.oplog = oplog or OpLog(source=source.label)
         self.controller = LiveController(source.send_enable, source.send_command, source.send_estop,
                                          self.event_signal.emit)
-        source.set_ticker(self.controller.tick)
+        # pose mode (§18): its own controller and hold on the same send callbacks; the two modes exclude each other
+        self.pose = PoseController(source.send_enable, source.send_command, source.send_estop, self.event_signal.emit,
+                                   source_label=source.label, single=self.controller)
+        self.poses_dir = Path(poses_dir)
+        self.loaded_pose = None
+        source.set_ticker(self._tick)
         if source.label == "ROS":
-            source.observer = self.controller.observe   # freshness judged on the executor thread, not on Qt
+            source.observer = self._observe   # freshness judged on the executor thread, not on Qt
         self.event_signal.connect(self._on_event)
         source.status.connect(self._on_status)
         source.imu.connect(self._on_imu)
@@ -836,6 +1026,14 @@ class MainWindow(QMainWindow):
                                     "message": f"ROS 無法啟動：{source.error}"})
         self.refresh()
 
+    def _tick(self) -> None:
+        self.controller.tick()
+        self.pose.tick()
+
+    def _observe(self, s: DriverStatus) -> None:
+        self.controller.observe(s)
+        self.pose.observe(s)
+
     # ---- layout ------------------------------------------------------------------------------------
     def _build(self) -> None:
         root = QWidget()
@@ -852,7 +1050,7 @@ class MainWindow(QMainWindow):
         col.setSpacing(0)
         outer.addLayout(col, 1)
         self.top = TopBar()
-        self.top.release.clicked.connect(lambda: self.release("釋放（按鈕）"))
+        self.top.release.clicked.connect(lambda: self.on_esc("釋放（按鈕）"))
         self.top.stop.clicked.connect(self.software_estop)
         col.addWidget(self.top)
         self.live_banner = Banner("warning", "warn", "即時模式：拖移目標窗或按「送出」會送命令，每秒最多 15° 跟上。　Esc 釋放　F12 急停",
@@ -864,7 +1062,9 @@ class MainWindow(QMainWindow):
         reset.confirmed.connect(self.controller.reset_estop)
         self.estop_banner.set_action(reset)
         self.log_banner = Banner("warning", "warn", "")
-        for b in (self.live_banner, self.estop_banner, self.log_banner):
+        self.pose_strip = PoseStrip(self.source.label)
+        self.pose_strip.action.clicked.connect(lambda: self.release("結束姿勢模式"))
+        for b in (self.live_banner, self.pose_strip, self.estop_banner, self.log_banner):
             col.addWidget(b)
             b.hide()
         self.pages = QStackedWidget()
@@ -929,13 +1129,11 @@ class MainWindow(QMainWindow):
         self.presets.setText("目標姿勢")
         self.presets.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         pm = QMenu(self.presets)
-        pm.addAction("全部目標＝實際", self.reset_target)
-        pm.addAction("站立（數值待定）").setEnabled(False)
-        pm.addAction("趴下（數值待定）").setEnabled(False)
+        pm.aboutToShow.connect(self._fill_presets)   # the folder may change while the GUI runs
         self.presets.setMenu(pm)
-        self.presets.setToolTip("只改目標預覽，不送命令")
+        self.presets.setToolTip("全部目標＝實際、載入已存姿勢、存目前目標為姿勢：只改預覽或存檔，不送命令")
         tb.addWidget(self.presets)
-        self.mode_seg = Segmented([("preview", "預覽"), ("live", "即時")], "preview")
+        self.mode_seg = Segmented([("preview", "預覽"), ("live", "即時"), ("pose", "姿勢")], "preview")
         self.mode_seg.changed.connect(self.mode_clicked)
         tb.addWidget(self.mode_seg)
         sl.addWidget(strip)
@@ -969,15 +1167,22 @@ class MainWindow(QMainWindow):
         ins.sync.clicked.connect(self.sync_target)
         ins.confirm.confirmed.connect(lambda: self.selected and self.controller.confirm_enable(self.selected))
         ins.send.clicked.connect(self.send_target)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(ins)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.pose_panel = PosePanel(self.joints)
+        pp = self.pose_panel
+        pp.confirm.confirmed.connect(self.pose.confirm_enable)
+        pp.send.clicked.connect(self.send_pose)
+        self.panel_stack = QStackedWidget()   # 0: single-joint inspector, 1: pose mode
+        for w in (ins, pp):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(w)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.panel_stack.addWidget(scroll)
         panel = QFrame()
         panel.setProperty("bar", "inspector")
         pl = QVBoxLayout(panel)
         pl.setContentsMargins(0, 0, 0, 0)
-        pl.addWidget(scroll)
+        pl.addWidget(self.panel_stack)
         panel.setMinimumWidth(330)
         panel.setMaximumWidth(380)
         body.addWidget(panel, 3)
@@ -994,7 +1199,7 @@ class MainWindow(QMainWindow):
         a.combo.setCurrentIndex(max(idx, 0))
 
     def _shortcuts(self) -> None:
-        self.keys = GlobalKeys(lambda: self.release("釋放（Esc）"), self.software_estop, self)
+        self.keys = GlobalKeys(lambda: self.on_esc("釋放（Esc）"), self.software_estop, self)
         QApplication.instance().installEventFilter(self.keys)
 
     # ---- data in -----------------------------------------------------------------------------------
@@ -1010,8 +1215,8 @@ class MainWindow(QMainWindow):
             if age is not None:
                 self._prev_age[joint] = age
         self.status = s
-        if self.source.observer is None:   # the ROS source already fed the controller on its own thread
-            self.controller.observe(s)
+        if self.source.observer is None:   # the ROS source already fed the controllers on its own thread
+            self._observe(s)
 
     def _on_imu(self, v: ImuView) -> None:
         if not all(math.isfinite(x) for x in v.rpy_deg):
@@ -1035,7 +1240,7 @@ class MainWindow(QMainWindow):
             self.log_banner.msg.setText(f"操作日誌寫入失敗，累計 {self.log_failed} 筆沒寫入（GUI 照常運作；"
                                         f"重開 GUI 才清除）：{self.oplog.error}")
         self.log_rows.appendleft((time.strftime("%H:%M:%S"), ev))
-        if ev["event"] in ("reply", "refused", "estop", "release", "source_error"):
+        if ev["event"] in ("reply", "refused", "estop", "release", "source_error", "stop", "pose_saved"):
             self.reply.show_event(ev)
         if self.page == "log":
             self._refresh_log()
@@ -1051,6 +1256,8 @@ class MainWindow(QMainWindow):
         return self.controller.status_fresh()
 
     def actual(self, joint: str) -> float | None:
+        if self.pose.active and (q := self.pose.actual_q(joint)) is not None:
+            return q                      # pose mode: calibrated URDF angle for joints that can take part
         if not self.fresh_status():
             return None
         mv = self.mv(joint)
@@ -1081,6 +1288,7 @@ class MainWindow(QMainWindow):
         """Preview only. Never sends (the commit path is _dragged / send_target / confirm)."""
         self.target[joint] = clamp(value, *self.preview_range(joint))
         self.selected = joint
+        self.loaded_pose = None           # the operator's own edit: no longer the loaded file
         self.refresh()
 
     def _typed(self, rad: float) -> None:
@@ -1100,6 +1308,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def reset_target(self) -> None:
+        self.loaded_pose = None
         for j in self.joints:
             a = self.actual(j)
             self.target[j] = a if a is not None else self.target[j]
@@ -1116,6 +1325,7 @@ class MainWindow(QMainWindow):
             return
         if self.target_view is not None:
             self.quick_view("oblique")
+        self.loaded_pose = None
         for j in self.joints:
             a = self.actual(j)
             self.target[j] = 0.0 if a is None else a
@@ -1152,11 +1362,18 @@ class MainWindow(QMainWindow):
             a.pos_note.setText("沒有新鮮回授：位置欄停用，不給預設值（不會用 0.000）。先到診斷頁開安全輪詢。")
 
     def mode_clicked(self, key: str) -> None:
+        if key == "pose":
+            if not self.pose.active and self.pose.enter() is None:   # sends nothing; refusals go to the reply bar
+                for j in self.pose.candidates():   # §18.4 step 1: target preview = actual, so a send never jumps
+                    if (a := self.pose.actual_q(j)) is not None:
+                        self.target[j] = a
+            self.refresh()
+            return
         if key == "live" and self.controller.live:
             self.refresh()   # already live: never reopen the entry dialog over a holding joint
             return
         if key == "preview":
-            self.release("回到預覽")
+            self.release("結束姿勢模式（預覽）" if self.pose.active else "回到預覽")
             return
         reason = self.controller.why_not_live()
         if reason:
@@ -1177,14 +1394,94 @@ class MainWindow(QMainWindow):
 
     def release(self, reason: str) -> None:
         self.controller.release_all(reason)
+        self.pose.release_all(reason)     # no-op (nothing logged) when pose mode is off
         self.refresh()
+
+    def on_esc(self, reason: str) -> None:
+        """Esc and the top-bar button: release in single mode; stop and keep holding in pose mode (§18.5)."""
+        if self.pose.active:
+            self.pose.stop()
+            self.refresh()
+        else:
+            self.release(reason)
 
     def software_estop(self) -> None:
-        self.controller.estop()
+        if self.pose.active:
+            self.pose.estop()             # E-stop, then a Disable per joint
+        else:
+            self.controller.estop()
         self.refresh()
 
+    # ---- pose mode (§18) ---------------------------------------------------------------------------
+    def send_pose(self) -> None:
+        """Explicit trigger: synchronized move of the members to the current target preview."""
+        reason = self._pose_file_block()
+        if reason:
+            self.event_signal.emit({"event": "refused", "service": "/motor/set_command", "success": False,
+                                    "origin": "GUI", "message": reason})
+        else:
+            self.pose.send_pose(dict(self.target))
+        self.refresh()
+
+    def _pose_file_block(self) -> str | None:
+        lp = self.loaded_pose
+        if lp is not None and not lp.urdf_matches:
+            return "姿勢檔的 URDF 與目前不同（sha256 不符）：先改目標或載入別的姿勢"
+        return None
+
+    def _fill_presets(self) -> None:
+        pm = self.presets.menu()
+        pm.clear()
+        pm.addAction("全部目標＝實際", self.reset_target)
+        pm.addSeparator()
+        files = list_poses(self.poses_dir)
+        if not files:
+            pm.addAction("還沒有存過姿勢").setEnabled(False)
+        for f in files:
+            pm.addAction(f"載入「{f.stem}」（只改預覽）", lambda f=f: self.load_pose_file(f))
+        pm.addSeparator()
+        pm.addAction("存目前目標為姿勢…", self.save_pose_dialog)
+
+    def load_pose_file(self, path: Path) -> None:
+        """Preview only: never sends, never logs (like every other preview edit); a bad file is refused."""
+        if self.urdf is None:
+            return
+        try:
+            pose = load_pose(path, self.urdf.path, {j: self.preview_range(j) for j in self.joints})
+        except PoseError as exc:
+            self.event_signal.emit({"event": "refused", "service": "載入姿勢", "success": False, "origin": "GUI",
+                                    "message": f"{Path(path).name}：{exc}"})
+            return
+        self.target.update(pose.angles)
+        self.loaded_pose = pose
+        self.refresh()
+
+    def save_pose_dialog(self) -> None:
+        if self.urdf is None:
+            return
+        folder = self.poses_dir
+        try:
+            folder = folder.resolve().relative_to(Path(__file__).resolve().parents[2])
+        except ValueError:
+            pass
+        SavePoseDialog(self._save_pose, str(folder), self).exec()
+
+    def _save_pose(self, name: str) -> str | None:
+        cal = {j: {"direction": mv.direction, "zero_offset": mv.zero_offset}
+               for j in self.joints if (mv := self.mv(j)) is not None and mv.calibrated}
+        try:
+            path = save_pose(name, dict(self.target), self.urdf.path, source=self.source.label, calibration=cal,
+                             directory=self.poses_dir)
+        except PoseError as exc:
+            return str(exc)
+        except OSError as exc:
+            return f"{type(exc).__name__}: {exc}"
+        self.event_signal.emit({"event": "pose_saved", "service": "存姿勢", "success": True, "origin": "GUI",
+                                "message": f"已存「{path.stem}」：{path}", "path": str(path)})
+        return None
+
     def poll(self, on: bool) -> None:
-        if on and (self.controller.held or self.controller.pending):
+        if on and (self.controller.held or self.controller.pending or self.pose.p_cmd or self.pose.pending):
             return
         self.event_signal.emit({"event": "poll", "service": "/motor/safe_feedback_poll", "success": True,
                                 "origin": "GUI", "message": "開始安全輪詢" if on else "停止安全輪詢"})
@@ -1201,7 +1498,7 @@ class MainWindow(QMainWindow):
         if key == self.page:
             return
         c = self.controller
-        if c.live or c.held or c.pending or c.enabled:
+        if c.live or c.held or c.pending or c.enabled or self.pose.active:
             self.release(f"換頁（{self.page} → {key}）")
         self.page = key
         c.page = key
@@ -1236,6 +1533,7 @@ class MainWindow(QMainWindow):
     # ---- refresh (20 Hz, coalesced) ----------------------------------------------------------------
     def refresh(self) -> None:
         self.controller.gui_heartbeat = self.controller.clock()   # the 20 Hz tick releases if this stops
+        self.pose.gui_heartbeat = self.pose.clock()
         now = self.now()
         self._refresh_top(now)
         if self.page == "pose":
@@ -1294,7 +1592,11 @@ class MainWindow(QMainWindow):
         else:
             top.tx.set("TX 未知", "stale")
             top.estop.set("急停狀態未知", "stale")
-        if c.held:
+        pz = self.pose
+        if pz.active:
+            top.mode.set("姿勢・移動中" if pz.moving else "姿勢・已停住" if pz.stopped else
+                         f"姿勢・出力 {len(pz.held)} 顆" if pz.held else "姿勢模式", "warning", "warn")
+        elif c.held:
             top.mode.set(f"出力中 {slot_joint(c.held)}", "warning", "warn")
         elif c.live:
             top.mode.set("即時", "warning", "warn")
@@ -1319,13 +1621,24 @@ class MainWindow(QMainWindow):
             ("即時模式：按「送出並保持」會送 Raw MIT 命令，位置每秒最多 15° 跟上。" if self.page == "advanced" else
              "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 釋放　F12 急停")
         self.estop_banner.setVisible(fresh and s.estop)
+        self.pose_strip.setVisible(pz.active)
+        rel = top.release
+        rel.setText("停住　Esc" if pz.active else "釋放　Esc")
+        rel.setToolTip("姿勢模式：Esc＝停住，凍結在最後送出的位置並繼續出力（不倒）。放力用 F12 或「結束姿勢模式」。"
+                       if pz.active else
+                       "停止 20 Hz 保持，對每顆出力中的關節送 Disable（driver 送 FD，放力矩；承重的腿會掉），回到預覽。")
         live_btn = self.mode_seg.buttons["live"], self.adv_page.mode.buttons["live"]
-        for seg in (self.mode_seg, self.adv_page.mode):
-            seg.buttons["live" if c.live else "preview"].setChecked(True)
+        self.mode_seg.buttons["pose" if pz.active else "live" if c.live else "preview"].setChecked(True)
+        self.adv_page.mode.buttons["live" if c.live else "preview"].setChecked(True)
         why = c.why_not_live()
         for b in live_btn:
             b.setEnabled(c.live or why is None)
             b.setToolTip(f"不能進入即時：{why}" if why and not c.live else "進入即時模式（要按住 1 秒確認）")
+        why_pose = pz.why_not_enter()
+        pb = self.mode_seg.buttons["pose"]
+        pb.setEnabled(pz.active or why_pose is None)
+        pb.setToolTip(f"不能進入姿勢模式：{why_pose}" if why_pose and not pz.active else
+                      "姿勢模式：已標定的關節一起同步移到目標姿勢（進入時不送命令）")
 
     def _refresh_pose(self, now: float) -> None:
         c = self.controller
@@ -1342,6 +1655,7 @@ class MainWindow(QMainWindow):
             self.presets.menu().hide()   # opened while still idle: close it too
         self.reset_btn.setToolTip(why if busy else
                                   "視角回到斜前方；目標預覽回到實際姿勢（沒有回授的關節回到模型零位 0°）。只改預覽，不送命令。")
+        self.panel_stack.setCurrentIndex(1 if self.pose.active else 0)
         s = self.status
         fresh = self.fresh_status()
         joints = self.joints
@@ -1359,7 +1673,10 @@ class MainWindow(QMainWindow):
                 stale[j] = mv.feedback_age if mv.feedback_age is not None else s.age(now)
         if self.target_view is not None:
             self._update_views(now, actual, stale, unknown, unaligned)
-        self._update_inspector(now, actual, stale)
+        if self.pose.active:
+            self._update_pose_panel()
+        else:
+            self._update_inspector(now, actual, stale)
         if self.curves.isVisible():
             self._update_curves(now)
 
@@ -1397,27 +1714,40 @@ class MainWindow(QMainWindow):
             lo, hi = self.preview_range(sel)
             if abs(self.target[sel] - lo) < 1e-6 or abs(self.target[sel] - hi) < 1e-6:
                 at_limit.add(sel)
-        badges = ([(f"出力中 {slot_joint(c.held)}・拖移會送命令", "warning")] if c.held else
-                  [("即時・尚未出力", "warning", "拖移前先在右側按住 1 秒確認，讓一顆出力。")] if c.live else
-                  [("預覽・不送命令", "neutral")])
-        badges.append(("原始座標未標定・暫定姿態", "caution",
-                       "原始座標，未標定：關節角＝原始回授 p（direction／zero_offset 未套用，方向可能相反）。\n"
-                       "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
-        key = (tuple(round(v, 5) for v in self.target.values()), sel, tuple(at_limit), c.live, c.held,
+        pz = self.pose
+        if pz.active:
+            badges = [(f"姿勢・出力 {len(pz.held)} 顆・拖移只改預覽" if pz.held else "姿勢模式・拖移只改預覽", "warning",
+                       "姿勢模式只有右側「送出姿勢」會送命令；拖移、載入、重置都只改預覽。")]
+            badges.append((f"標定 {self.source.label}・暫定姿態", "caution",
+                           "參與的關節：URDF 角＝標定後的回授（MOCK 標定是虛構值）。\n"
+                           "其他關節：原始座標＋拖曳變化量。暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
+        else:
+            badges = ([(f"出力中 {slot_joint(c.held)}・拖移會送命令", "warning")] if c.held else
+                      [("即時・尚未出力", "warning", "拖移前先在右側按住 1 秒確認，讓一顆出力。")] if c.live else
+                      [("預覽・不送命令", "neutral")])
+            badges.append(("原始座標未標定・暫定姿態", "caution",
+                           "原始座標，未標定：關節角＝原始回授 p（direction／zero_offset 未套用，方向可能相反）。\n"
+                           "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
+        lp = self.loaded_pose
+        if lp is not None and not lp.urdf_matches:
+            notes.append(("姿勢檔的 URDF 與目前不同（sha256）", "caution"))
+        subtitle = f"已載入「{lp.name}」（只改預覽）" if lp is not None else "拖移關節（實際角度在右側面板與曲線）"
+        key = (tuple(round(v, 5) for v in self.target.values()), sel, tuple(at_limit), c.live, c.held, subtitle,
+               tuple(badges),
                tuple(sorted(dict(c.rejected).items())), tilt,   # dict(): atomic copy, replies mutate it elsewhere
                tuple(sorted((j, round(v, 1)) for j, v in stale.items())), tuple(sorted(unknown)),
                tuple(sorted(unaligned)), tuple(notes), offline, corner)
         if key != self._target_key:
             self._target_key = key
             tv.title = "目標"
-            tv.subtitle = "拖移關節（實際角度在右側面板與曲線）"
+            tv.subtitle = subtitle
             tv.badges = badges
             tv.notes = list(reversed(notes))
             tv.offline_text = offline   # no /motor_status: the whole model fades, as the actual view did
             tv.corner_text, tv.corner_kind = corner
             tv.corner_tip = imu_tip
             tv.triad_caption = "暫定"
-            tv.frame_kind = "warning" if c.live else None
+            tv.frame_kind = "warning" if c.live or pz.active else None
             tv.rejected = dict(c.rejected)
             tv.limits = {j: self.preview_range(j) for j in self.joints}
             tv.triad = triad   # IMU attitude, hidden while stale; the body stays level (target = joint angles only)
@@ -1435,6 +1765,9 @@ class MainWindow(QMainWindow):
         if held != self._details_held:   # 詳細 opens when this joint starts holding and closes on release;
             self._details_held = held     # in between the operator's own toggle stays
             ins.set_details(held)
+        gate = self.pose.why_unavailable()
+        ins.pose_note.setText(gate or "")
+        ins.pose_note.setVisible(bool(gate))
         if sel is None:
             return
         mv = self.mv(sel)
@@ -1443,7 +1776,7 @@ class MainWindow(QMainWindow):
         else:
             facts = f"slot {mv.slot_index}・馬達 ID {'無' if mv.motor_id is None else mv.motor_id}"
         ins.facts.setText(facts)
-        ins.calib.setVisible(mv is not None and not mv.calibrated)
+        ins.calib.setVisible(mv is not None)   # single mode never applies a calibration (MOCK has one, §18.2)
         ok = mv is not None and mv.fresh and self.fresh_status()
         a = actual.get(sel)
         if mv is None or mv.motor_id is None:
@@ -1526,6 +1859,85 @@ class MainWindow(QMainWindow):
         ins.fb["錯誤碼"].setText(f"{mv.error_code}（{mv.error_text}）" if ok else "—")
         ins.fb["回授年齡"].setText("—" if mv is None or mv.feedback_age is None else f"{mv.feedback_age * 1000:.0f} ms")
         ins.state_text.setText(f"driver 狀態：{mv.state}" if mv is not None and self.fresh_status() else "")
+
+    def _update_pose_panel(self) -> None:
+        pp, pz = self.pose_panel, self.pose
+        with pz._lock:   # replies and _clear run on the ROS executor thread: read one consistent copy
+            p_cmd, pending, rejected, at_edge = dict(pz.p_cmd), set(pz.pending), dict(pz.rejected), set(pz.at_edge)
+        lp = self.loaded_pose
+        pp.pose_name.setText(f"目標：「{lp.name}」" if lp else "目標：未存的預覽")
+        pp.pose_name.setToolTip(f"{lp.path}（{lp.created}）：只載入預覽，沒有送出" if lp else
+                                "拖移、載入、重置都只改預覽")
+        notes = []
+        if lp is not None:
+            if not lp.urdf_matches:
+                notes.append("姿勢檔的 URDF 與目前不同（sha256 不符），角度可能對不上：改過目標或載入別的姿勢前不能送出")
+            if lp.clamped:
+                notes.append(f"超出模型範圍，已夾住：{'、'.join(short(j) for j in lp.clamped)}")
+            if lp.unknown:
+                notes.append(f"檔案裡模型沒有的關節（忽略）：{'、'.join(lp.unknown)}")
+            if lp.missing:
+                notes.append(f"檔案缺 {len(lp.missing)} 個關節，保留目前預覽：{'、'.join(short(j) for j in lp.missing)}")
+        pp.file_note.setText("\n".join(notes))
+        pp.file_note.setVisible(bool(notes))
+        if pending:
+            pp.state.set(f"等待 Enable 回覆 {len(pending)} 顆", "neutral")
+        elif pz.moving:
+            pp.state.set(f"移動中 {pz.s * pz.duration:.1f}／{pz.duration:.1f} 秒", "warning", "warn")
+        elif pz.stopped:
+            pp.state.set("已停住・保持中", "warning", "warn")
+        elif pz.held:
+            pp.state.set("出力中・20 Hz 保持", "warning", "warn")
+        else:
+            pp.state.set("未出力", "neutral")
+        members = pz.members or tuple(pz.candidates())
+        fresh = self.fresh_status()
+        for j, (_name, st, act, tgt) in pp.rows.items():
+            mv = self.mv(j)
+            why = why_not_member(mv)
+            if j in p_cmd:
+                text, tok = ("已停住" if pz.stopped else "移動中" if pz.moving else "出力中"), "warning_text"
+            elif j in pending:
+                text, tok = "等待 Enable", "text_secondary"
+            elif j in rejected:
+                text, tok = "被拒", "danger_text"
+            elif why is None and j in members:
+                text, tok = ("參與", "accent") if fresh and mv.fresh else ("參與・無回授", "caution_text")
+            else:
+                text, tok = f"只預覽・{why or '名單已凍結'}", "text_tertiary"
+            paint_label(st, text, tok)
+            st.setToolTip(rejected.get(j, ""))
+            a = pz.actual_q(j)
+            paint_label(act, "—" if a is None else deg(a), "text" if a is not None else "stale")
+            edge = j in at_edge
+            paint_label(tgt, deg(self.target[j]) + ("＊" if edge else ""),
+                        "warning_text" if edge else "text" if j in members else "text_tertiary")
+        pp.count.setText(f"參與 {len(members)}／{len(pp.rows)}")
+        names = "、".join(slot_joint(j) for j in members)
+        if pz.held:
+            pp.names.setText(f"出力中：{names}")
+        else:
+            pp.names.setText(f"會送 /motor/enable：{names}" if members else "沒有可出力的關節")
+        pp.confirm.setVisible(not pz.held)
+        pp.confirm.setText(f"按住 1 秒：讓 {len(members)} 顆出力" if members else "按住 1 秒：讓參與的關節出力")
+        confirm_why = pz.why_not_confirm()
+        pp.confirm.setEnabled(confirm_why is None)
+        file_block = self._pose_file_block()
+        send_why = file_block or pz.why_not_send()
+        pp.send.setEnabled(send_why is None)
+        flags = []
+        if at_edge:
+            flags.append(f"＊目標已夾到 driver 原始限位：{'、'.join(short(j) for j in sorted(at_edge))}")
+        if not pz.held:
+            text = confirm_why or "按住上方按鈕讓關節出力後，才能送出姿勢"
+        elif send_why and not file_block:   # the file note above already says why
+            text = send_why
+        elif (msg := next(iter(rejected.values()), None)) is not None:
+            text = f"被拒（driver 原文）：{msg}"
+        else:
+            text = ""
+        pp.reason.setText("\n".join(([text] if text else []) + flags))
+        pp.reason.setVisible(bool(text or flags))
 
     def _update_curves(self, now: float) -> None:
         c, sel, d = self.controller, self.selected, self.curves
@@ -1712,6 +2124,7 @@ class MainWindow(QMainWindow):
         self._closed = True
         QApplication.instance().removeEventFilter(self.keys)
         self.controller.release_all("關閉視窗")
+        self.pose.release_all("關閉視窗")
         self.timer.stop()
         self.source.shutdown()
         super().closeEvent(e)

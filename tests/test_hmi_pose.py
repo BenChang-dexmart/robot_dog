@@ -1,0 +1,430 @@
+"""Offline tests of HMI pose mode (can_control/hmi/pose.py, poses.py). No Qt, no ROS, no CAN. MOCK values only."""
+
+import json
+import math
+
+import pytest
+
+from can_control.hmi.live import FOLLOW_MAX_RAD_S, POSITION, TICK_S, TRANSPORT_FAILED, LiveController
+from can_control.hmi.model import DriverStatus, MotorView
+from can_control.hmi.pose import GATE_REASON, PoseController, to_p, why_not_member
+from can_control.hmi.poses import PoseError, list_poses, load_pose, save_pose
+
+# MOCK slots: two members with different speeds and directions, three preview-only joints
+SLOTS = {
+    "FR_calf_joint": dict(slot=6, mid=6, enabled=True, limits=(-1.02, 0.29, 1.0), cal=(1, -0.40), p=-0.40),
+    "RR_hip_joint": dict(slot=1, mid=1, enabled=True, limits=(-0.5, 0.6, 0.1), cal=(-1, 0.10), p=0.10),
+    "FR_hip_joint": dict(slot=4, mid=4, enabled=False, limits=(-1.0, 1.0, 1.0), cal=(1, 0.0), p=0.0),
+    "RL_hip_joint": dict(slot=7, mid=7, enabled=True, limits=(-1.0, 1.0, 1.0), cal=None, p=0.0),
+    "FR_thigh_joint": dict(slot=5, mid=None, enabled=False, limits=None, cal=None, p=None),
+}
+MEMBERS = ["FR_calf_joint", "RR_hip_joint"]
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def motor(name, d, p, fresh=True):
+    mv = MotorView(slot_index=d["slot"], joint_name=name.removesuffix("_joint"), motor_id=d["mid"],
+                   enabled_in_config=d["enabled"], state="MOCK", online=fresh and p is not None,
+                   feedback_valid=fresh and p is not None, feedback_stale=False, feedback_age=0.02,
+                   requested_enable=False, fault=False, error_code=0, error_text="",
+                   position=p if fresh else None, max_kp=20.0, max_kd=2.0, max_torque=3.0,
+                   mapping_confirmed=d.get("mapped", d["enabled"]))
+    if d["limits"]:
+        mv.min_position, mv.max_position, mv.max_velocity = d["limits"]
+    if d["cal"]:
+        mv.direction, mv.zero_offset = d["cal"]
+        mv.calibrated = True
+    return mv
+
+
+class Rig:
+    def __init__(self, label="MOCK", auto=True, enable_ok=True, reject=None):
+        self.clock = Clock()
+        self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
+        self.auto, self.enable_ok, self.reject = auto, enable_ok, reject
+        self.measured = {j: d["p"] for j, d in SLOTS.items()}
+        self.lost: set[str] = set()
+        self.single = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
+        self.c = PoseController(self._enable, self._command, self._estop, self.events.append, source_label=label,
+                                single=self.single, clock=self.clock)
+        self.feed()
+
+    def _reply(self, cb, ok, msg):
+        (cb(ok, msg) if self.auto else self.waiting.append((cb, ok, msg)))
+
+    def _enable(self, joint, on, cb):
+        self.enables.append((joint, on))
+        self._reply(cb, self.enable_ok or not on, "Enable requested" if self.enable_ok or not on else
+                    "motor slot is disabled in config")
+        return True
+
+    def _command(self, fields, cb):
+        self.commands.append(fields)
+        bad = fields["joint_name"] == self.reject
+        self._reply(cb, not bad, "position safety limit exceeded" if bad else "Command validated")
+        return True
+
+    def _estop(self, stop, cb):
+        self.estops.append(stop)
+        cb(True, "Mock software E-stop latched")
+        return True
+
+    def feed(self, estop=False):
+        s = DriverStatus(received=self.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy="RX_ONLY",
+                         tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
+                         scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
+        s.motors = {j: motor(j, d, self.measured[j], j not in self.lost) for j, d in SLOTS.items()}
+        self.c.observe(s)
+        self.single.observe(s)
+
+    def step(self, n=1, follow=True):
+        for _ in range(n):
+            self.clock.t += TICK_S
+            if follow:   # the simulated motors sit exactly on the last command
+                self.measured.update(self.c.p_cmd)
+            self.feed()
+            self.c.tick()
+
+    def hold_all(self):
+        assert self.c.enter() is None
+        assert self.c.confirm_enable() is None
+        assert set(self.c.held) == set(MEMBERS)
+        return self
+
+    def sent(self, joint):
+        return [f for f in self.commands if f["joint_name"] == joint.removesuffix("_joint")]
+
+
+def targets(fr_calf_deg=20.0, rr_hip_deg=-10.0):
+    t = {j: 0.0 for j in SLOTS}
+    t["FR_calf_joint"], t["RR_hip_joint"] = math.radians(fr_calf_deg), math.radians(rr_hip_deg)
+    return t
+
+
+# ---- membership -------------------------------------------------------------------------------------------
+def test_membership_reasons_in_fixed_order():
+    r = Rig()
+    reasons = {j: why_not_member(r.c.mv(j)) for j in SLOTS}
+    assert reasons == {"FR_calf_joint": None, "RR_hip_joint": None, "FR_hip_joint": "config 未啟用",
+                       "RL_hip_joint": "未標定", "FR_thigh_joint": "無馬達"}
+    assert why_not_member(None) == "無 slot"
+    assert r.c.candidates() == sorted(MEMBERS)
+
+
+def test_ros_status_without_calibration_has_no_member():
+    """MotorStatus carries no direction/zero_offset: a fully configured slot is still preview only."""
+    d = dict(SLOTS["FR_calf_joint"], cal=None)
+    assert why_not_member(motor("FR_calf_joint", d, -0.4)) == "未標定"
+
+
+# ---- nothing is sent without the explicit triggers --------------------------------------------------------
+def test_preview_and_load_never_send(tmp_path):
+    r = Rig()
+    assert r.c.enter() is None
+    urdf = tmp_path / "m.urdf"
+    urdf.write_text("<robot/>")
+    path = save_pose("站立", targets(), urdf, source="MOCK", directory=tmp_path)
+    load_pose(path, urdf, {j: (-1.0, 1.0) for j in SLOTS})
+    r.step(40)
+    assert r.enables == [] and r.commands == [] and r.estops == []
+
+
+def test_non_members_are_never_sent():
+    r = Rig().hold_all()
+    assert sorted(j for j, on in r.enables if on) == ["FR_calf", "RR_hip"]
+    assert r.c.send_pose(targets()) is None
+    r.step(200)
+    assert {f["joint_name"] for f in r.commands} == {"FR_calf", "RR_hip"}
+
+
+# ---- the synchronized ramp --------------------------------------------------------------------------------
+def test_first_command_is_the_current_position():
+    r = Rig()
+    r.measured["FR_calf_joint"] = -0.123
+    r.feed()
+    r.hold_all()
+    assert r.sent("FR_calf_joint")[0]["position"] == -0.123 and r.sent("FR_calf_joint")[0]["velocity"] == 0.0
+    assert r.sent("RR_hip_joint")[0]["position"] == 0.10
+    f = r.sent("FR_calf_joint")[0]
+    assert (f["mode"], f["kp"], f["kd"], f["torque_ff"]) == (POSITION, 2.9, 1.0, 0.0)
+
+
+@pytest.mark.parametrize("degs", [(20.0, -10.0), (35.0, -3.0)])   # either joint can be the slowest one
+def test_synchronized_ramp_equal_arrival_and_speed_caps(degs):
+    r = Rig().hold_all()
+    goals = {j: to_p(r.c.mv(j), q) for j, q in targets(*degs).items() if j in MEMBERS}
+    assert r.c.send_pose(targets(*degs)) is None
+    vmax = {"FR_calf_joint": FOLLOW_MAX_RAD_S, "RR_hip_joint": 0.1}          # min(15 deg/s, max_velocity)
+    expect = max(abs(goals[j] - SLOTS[j]["p"]) / vmax[j] for j in MEMBERS)
+    assert r.c.duration == pytest.approx(expect)
+    last = {j: SLOTS[j]["p"] for j in MEMBERS}
+    arrived = {}
+    for n in range(1, 400):
+        r.step()
+        for j in MEMBERS:
+            p = r.c.p_cmd[j]
+            assert abs(p - last[j]) <= vmax[j] * TICK_S + 1e-12               # per-joint speed cap per tick
+            assert abs(r.c.velocity[j]) <= vmax[j]                           # exact: the driver checks >
+            last[j] = p
+            if j not in arrived and p == goals[j]:
+                arrived[j] = n
+        if len(arrived) == len(MEMBERS):
+            break
+    assert arrived["FR_calf_joint"] == arrived["RR_hip_joint"]                # all arrive on the same tick
+    assert arrived["FR_calf_joint"] == math.ceil(expect / TICK_S)
+    r.step(5)
+    assert all(r.sent(j)[-1]["position"] == goals[j] and r.sent(j)[-1]["velocity"] == 0.0 for j in MEMBERS)
+
+
+def test_stalled_tick_never_jumps():
+    """Progress is counted per tick: a long gap between ticks (Qt busy) does not make a bigger step."""
+    r = Rig().hold_all()
+    r.c.send_pose(targets())
+    r.step()
+    before = dict(r.c.p_cmd)
+    r.clock.t += 0.3                      # stalled, but status stays fresh (fed below)
+    r.step()
+    assert abs(r.c.p_cmd["RR_hip_joint"] - before["RR_hip_joint"]) <= 0.1 * TICK_S + 1e-12
+
+
+def test_goal_is_clamped_to_the_driver_raw_limits():
+    r = Rig().hold_all()
+    assert r.c.send_pose(targets(fr_calf_deg=80.0)) is None                    # -0.40 + 1.396 > 0.29
+    assert r.c.goal["FR_calf_joint"] == pytest.approx(0.29 - 1e-6) and r.c.at_edge == {"FR_calf_joint"}
+
+
+def test_send_needs_every_member_holding():
+    r = Rig(auto=False)
+    r.c.enter()
+    r.c.confirm_enable()
+    assert r.c.send_pose(targets()) == "等待 driver 回覆 Enable"
+    assert r.commands == []
+
+
+# ---- Esc / F12 / stops ------------------------------------------------------------------------------------
+def test_esc_freezes_at_the_last_sent_command_and_keeps_holding():
+    r = Rig().hold_all()
+    r.c.send_pose(targets())
+    r.step(10, follow=False)              # the measured position lags far behind the command
+    frozen = dict(r.c.p_cmd)
+    assert frozen["FR_calf_joint"] != r.measured["FR_calf_joint"]
+    assert r.c.stop() is True
+    n = len(r.commands)
+    r.step(20, follow=False)
+    assert len(r.commands) > n                                               # the 20 Hz hold goes on
+    for j in MEMBERS:
+        assert r.sent(j)[-1]["position"] == frozen[j] and r.sent(j)[-1]["velocity"] == 0.0
+    assert not any(on is False for _, on in r.enables) and r.c.active and r.c.stopped
+
+
+def test_f12_estop_then_disable_every_joint():
+    r = Rig().hold_all()
+    r.c.estop()
+    assert r.estops == [True]
+    assert sorted(j for j, on in r.enables if on is False) == ["FR_calf", "RR_hip"]
+    n = len(r.commands)
+    r.step(10)
+    assert len(r.commands) == n and not r.c.active
+
+
+def test_stale_status_releases_all_with_disable():
+    r = Rig().hold_all()
+    r.clock.t += 0.6
+    r.c.tick()
+    assert sorted(j for j, on in r.enables if on is False) == ["FR_calf", "RR_hip"]
+    assert not r.c.active and r.c.last_release.startswith("/motor_status")
+
+
+def test_feedback_loss_on_one_member_releases_all():
+    r = Rig().hold_all()
+    r.lost.add("RR_hip_joint")
+    r.step()
+    assert sorted(j for j, on in r.enables if on is False) == ["FR_calf", "RR_hip"]
+
+
+def test_rejection_releases_all_with_disable_and_keeps_the_text():
+    r = Rig(reject="RR_hip")
+    r.c.enter()
+    r.c.confirm_enable()
+    assert not r.c.active                                                    # first hold command was refused
+    assert sorted(j for j, on in r.enables if on is False) == ["FR_calf", "RR_hip"]
+    assert r.c.rejected["RR_hip_joint"] == "position safety limit exceeded"
+    assert any(e["event"] == "reply" and e.get("origin") == "driver" and
+               e.get("message") == "position safety limit exceeded" for e in r.events)
+
+
+def test_no_enable_is_sent_after_an_earlier_reply_released_everything():
+    r = Rig(reject="FR_calf")             # FR_calf sorts first: its first hold command is refused synchronously
+    r.c.enter()
+    r.c.confirm_enable()
+    assert ("FR_calf", True) in r.enables and ("RR_hip", True) not in r.enables
+    assert not r.c.active and ("FR_calf", False) in r.enables
+
+
+def test_enable_refusal_releases_the_others_but_not_the_refused_one():
+    r = Rig(auto=False)
+    r.c.enter()
+    r.c.confirm_enable()
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    cb1(True, "Enable requested")                                            # FR_calf holds
+    cb2(False, "motor slot is disabled in config")                           # RR_hip refused by the driver
+    assert not r.c.active
+    assert ("FR_calf", False) in r.enables and ("RR_hip", False) not in r.enables
+
+
+def test_enable_transport_failure_disables_that_joint_too():
+    r = Rig(auto=False)
+    r.c.enter()
+    r.c.confirm_enable()
+    for cb, _, _ in r.waiting:
+        cb(False, TRANSPORT_FAILED + "timeout")
+    assert {("FR_calf", False), ("RR_hip", False)} <= set(r.enables)
+
+
+def test_enable_timeout_releases_and_late_success_is_undone():
+    r = Rig(auto=False)
+    r.c.enter()
+    r.c.confirm_enable()
+    for _ in range(45):                    # > 2 s without a reply
+        r.clock.t += TICK_S
+        r.feed()
+        r.c.tick()
+    assert not r.c.active and {("FR_calf", False), ("RR_hip", False)} <= set(r.enables)
+    n = r.enables.count(("FR_calf", False))
+    r.waiting[0][0](True, "Enable requested")                                # late success: Disable again
+    assert r.enables.count(("FR_calf", False)) == n + 1 and r.c.held == ()
+
+
+# ---- mutual exclusion, hardware gate -----------------------------------------------------------------------
+def test_mutual_exclusion_with_single_mode():
+    r = Rig()
+    assert r.single.enter_live("sync") is None
+    assert r.c.enter() == "單顆即時模式中：先按 Esc 釋放"
+    r.single.release_all()
+    assert r.c.enter() is None
+    assert r.single.enter_live("sync") == "姿勢模式中：先結束姿勢模式"
+    assert r.single.confirm_enable("FR_calf_joint") is not None and r.enables == []
+    r.c.release_all("結束")
+    assert r.single.enter_live("sync") is None
+
+
+@pytest.mark.parametrize("label", ["ROS", "NONE"])
+def test_pose_mode_unavailable_with_a_non_mock_source(label):
+    r = Rig(label=label)
+    assert r.c.enter() == GATE_REASON and not r.c.active
+    r.c.active = True                     # even if the GUI were bypassed, every send path checks the source
+    assert r.c.confirm_enable() == GATE_REASON
+    assert r.c.send_pose(targets()) == GATE_REASON
+    r.step(10)
+    assert r.enables == [] and r.commands == []
+
+
+# ---- pose files --------------------------------------------------------------------------------------------
+@pytest.fixture
+def urdf(tmp_path):
+    p = tmp_path / "robot.urdf"
+    p.write_text("<robot name='x'/>")
+    return p
+
+
+RANGES = {"FR_calf_joint": (-1.0, 1.0), "RR_hip_joint": (-0.5, 0.5), "FL_hip_joint": (-1.0, 1.0)}
+
+
+def test_pose_json_round_trip(tmp_path, urdf):
+    angles = {"FR_calf_joint": 0.25, "RR_hip_joint": -0.1, "FL_hip_joint": 0.0}
+    cal = {"FR_calf_joint": {"direction": 1, "zero_offset": -0.4}}
+    path = save_pose(" 站立 ", angles, urdf, source="MOCK", calibration=cal, directory=tmp_path / "poses")
+    assert path.name == "站立.json" and list_poses(tmp_path / "poses") == [path]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["name"] == "站立" and data["source"] == "MOCK" and data["calibration"] == cal
+    assert data["urdf"]["sha256"] and "PROVISIONAL" in data["note"] and data["created"]
+    pose = load_pose(path, urdf, RANGES)
+    assert pose.angles == angles and pose.urdf_matches and not (pose.unknown or pose.missing or pose.clamped)
+
+
+def test_pose_with_a_different_urdf_is_flagged(tmp_path, urdf):
+    path = save_pose("趴下", {"FR_calf_joint": 0.1}, urdf, source="MOCK", directory=tmp_path)
+    urdf.write_text("<robot name='y'/>")
+    pose = load_pose(path, urdf, RANGES)
+    assert pose.urdf_matches is False and pose.angles == {"FR_calf_joint": 0.1}
+
+
+def test_pose_file_checks(tmp_path, urdf):
+    save_pose("a", {"FR_calf_joint": 0.1}, urdf, source="MOCK", directory=tmp_path)
+    with pytest.raises(PoseError, match="同名"):
+        save_pose("a", {"FR_calf_joint": 0.2}, urdf, source="MOCK", directory=tmp_path)   # never overwritten
+    assert json.loads((tmp_path / "a.json").read_text())["joints_rad"]["FR_calf_joint"] == 0.1
+    for bad in ("", "  ", "../x", "a/b", ".hidden"):
+        with pytest.raises(PoseError):
+            save_pose(bad, {}, urdf, source="MOCK", directory=tmp_path)
+    with pytest.raises(PoseError):
+        save_pose("nan", {"FR_calf_joint": math.nan}, urdf, source="MOCK", directory=tmp_path)
+    p = save_pose("odd", {"FR_calf_joint": 3.0, "Joint 11": 0.2}, urdf, source="MOCK", directory=tmp_path)
+    pose = load_pose(p, urdf, RANGES)
+    assert pose.angles == {"FR_calf_joint": 1.0} and pose.clamped == ["FR_calf_joint"]
+    assert pose.unknown == ["Joint 11"] and pose.missing == ["FL_hip_joint", "RR_hip_joint"]
+    raw = json.loads(p.read_text())
+    raw["joints_rad"]["FR_calf_joint"] = "inf"
+    p.write_text(json.dumps(raw))
+    with pytest.raises(PoseError, match="非有限"):
+        load_pose(p, urdf, RANGES)
+    (tmp_path / "broken.json").write_text("{")
+    with pytest.raises(PoseError, match="讀不到"):
+        load_pose(tmp_path / "broken.json", urdf, RANGES)
+
+
+# ---- reviewer round 1 (2026-10-03) ------------------------------------------------------------------------
+def test_unconfirmed_mapping_is_preview_only():
+    d = dict(SLOTS["FR_calf_joint"], mapped=False)
+    assert why_not_member(motor("FR_calf_joint", d, -0.4)) == "對應未確認"
+
+
+def test_send_refused_when_a_member_lost_its_calibration():
+    r = Rig().hold_all()
+    SLOTS_SAVED = SLOTS["RR_hip_joint"]
+    try:
+        SLOTS["RR_hip_joint"] = dict(SLOTS_SAVED, cal=None)    # calibration gone after the confirm
+        r.feed()
+        before = len(r.commands)
+        reason = r.c.send_pose(targets())
+        assert reason is not None and "不再符合參與條件" in reason and "未標定" in reason
+        assert len(r.commands) == before and r.c.s == 1.0       # nothing new staged
+    finally:
+        SLOTS["RR_hip_joint"] = SLOTS_SAVED
+
+
+def test_tick_releases_all_when_a_held_member_stops_qualifying():
+    r = Rig().hold_all()
+    assert r.c.send_pose(targets()) is None
+    r.step(2)
+    SLOTS_SAVED = SLOTS["FR_calf_joint"]
+    try:
+        SLOTS["FR_calf_joint"] = dict(SLOTS_SAVED, limits=None)   # limits removed mid-move
+        r.step(1)
+        assert not r.c.active and not r.c.held
+        assert ("FR_calf", False) in r.enables and ("RR_hip", False) in r.enables
+        assert "不再符合參與條件" in r.c.last_release
+    finally:
+        SLOTS["FR_calf_joint"] = SLOTS_SAVED
+
+
+def test_real_motor_status_from_ros_is_never_a_member():
+    """The ROS path: a fully configured MotorStatus through status_from_msg still has no calibration/mapping."""
+    msg_mod = pytest.importorskip("dexmart_msgs.msg")          # sourced workspace only; no node is started
+    from can_control.hmi.model import status_from_msg
+    m = msg_mod.MotorStatus(slot_index=6, joint_name="FR_calf", motor_id=6, assigned=True, enabled_in_config=True,
+                            online=True, feedback_valid=True, position_rad=-0.4, safety_limits_configured=True,
+                            min_position=-1.02, max_position=0.29, max_velocity=1.0, max_kp=20.0, max_kd=2.0,
+                            max_torque=3.0)
+    s = status_from_msg(msg_mod.MotorStatusArray(backend="socketcan", tx_policy="MOTION", motors=[m]), received=0.0)
+    mv = s.motors["FR_calf_joint"]
+    assert why_not_member(mv) == "對應未確認"
+    assert not mv.calibrated and mv.direction is None and mv.zero_offset is None   # the IDL still has none of these

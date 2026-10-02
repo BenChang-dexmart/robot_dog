@@ -111,6 +111,7 @@ class LiveController:
         self.last_fields: dict | None = None  # what is being re-sent (echo)
         self._gen = 0                         # bumps on release/E-stop: late Enable replies are undone
         self._tls = threading.local()         # last_send_error is per thread: Qt and the ROS executor both send
+        self.exclusive: Callable[[], str | None] = lambda: None   # pose mode (pose.py) blocks live mode: reason
 
     # ---- inputs ----------------------------------------------------------------------------------
     def status_fresh(self, now: float | None = None) -> bool:
@@ -137,6 +138,8 @@ class LiveController:
 
     # ---- gates -----------------------------------------------------------------------------------
     def why_not_live(self) -> str | None:
+        if (other := self.exclusive()) is not None:
+            return other
         if not self.status_fresh():
             return "沒有新鮮的 /motor_status"
         if self.status.estop:
@@ -149,6 +152,8 @@ class LiveController:
         """Reason a send for ``joint`` is refused right now (None = allowed), checked in a fixed order."""
         if not self.live:
             return "預覽模式：不送命令"
+        if (other := self.exclusive()) is not None:
+            return other
         if not self.status_fresh():
             age = "無" if self.status is None else f"{self.status.age(self.clock()):.1f} 秒"
             return f"沒有新鮮的 /motor_status（{age}）：不送命令"

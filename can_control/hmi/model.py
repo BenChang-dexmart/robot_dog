@@ -57,6 +57,12 @@ class MotorView:
     target_kd: float | None = None
     target_torque_ff: float | None = None
     calibrated: bool = False         # MotorStatus has no direction/zero_offset: always shown uncalibrated
+    # URDF q -> the p that /motor_status reports and /motor/set_command accepts: p = zero_offset + direction*q.
+    # MotorStatus has neither: None from ROS (fail closed); only the MOCK source fills them (pose mode, §18).
+    direction: int | None = None
+    zero_offset: float | None = None
+    # MotorStatus has no mapping_confirmed either: False from ROS (fail closed); the MOCK source copies motors.json.
+    mapping_confirmed: bool = False
 
     @property
     def fresh(self) -> bool:

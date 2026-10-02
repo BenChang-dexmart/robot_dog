@@ -212,3 +212,77 @@ ROS 來源：一個 `SingleThreadedExecutor` 執行緒；20 Hz 斜坡＋`Command
 - 機身仍不隨 IMU 傾斜（目標＝關節角）；IMU 姿態只由軸標與角落數字表示。
 - 淡化（無馬達／無 slot／無資料／需重新對齊／離線）在這個可拖的窗**只是外觀**：關節仍可拖（預覽；即時由 `LiveController` 與 driver 拒絕），選取色、角度與「被拒」標籤照常顯示（reviewer 第一輪抓到的回歸，已修並加測試）。第一階段筆記中「實際窗」的描述是歷史紀錄。
 - 測試：相機／分段鈕、軸標、標籤測試改為單一窗；刪除「獨立」相關斷言（功能已移除）；新增：離線標示與資料過期淡化出現在目標窗。
+
+## 18. 姿勢模式（2026-10-02；**只跑 MOCK**，全部 mock／離線）
+
+**上游：** `docs/design/2026-10-02_pose_mode_decisions.md`（操作員決定，不再問）。**程式：** `can_control/hmi/pose.py`（控制器，無 Qt／ROS）、`can_control/hmi/poses.py`（姿勢檔）、`app.py`（面板、工具列、按鍵）、`sim_source.py`（MOCK 標定）。單顆即時模式（§3）行為不變；`live.py` 只加一個互斥掛鉤。
+
+### 18.1 硬體閘門（寫死）
+
+`pose.POSE_SOURCES = ("MOCK",)`。來源標籤不是 MOCK（ROS、ROS 無法啟動）時：工具列「姿勢」停用，右側面板顯示原因「姿勢模式只開放 MOCK：Gate C2『最後一個 MIT 之後 19 秒沒有 FD』還沒在實機解決」；控制器的每個進入與送出路徑都再檢查一次（不只靠按鈕）。要開放實機，要改這個常數並經審查，不是設定值。
+
+### 18.2 誰參與（參與＝會 Enable、會送命令）
+
+依序檢查，第一個不符合的寫在面板該列（「只預覽・原因」）：沒有 slot → 沒有馬達 → `enabled_in_config` 為否 → 安全限位未設定（`min_position`／`max_position`／`max_velocity`）→ 未標定（`calibrated` 且 `direction` ∈ {−1, +1}、`zero_offset` 有值）。沒有新鮮回授不是參與條件，是「按住確認」的閘門（原因照樣寫出）。參與名單在按住確認時凍結，之後狀態改變不會加入新關節。
+
+- `/motor_status` 沒有標定欄位（`MotorView.calibrated` 永遠 False）→ ROS 下**沒有任何關節參與**（fail closed），等之後 driver／IDL 任務。
+- MOCK：`sim_source.MOCK_CALIBRATION` 只給 FR_calf 一組**虛構**標定（`direction +1`、`zero_offset −0.40`，標 MOCK）；`enabled_in_config` 與限位仍由 `config/motors.json` 唯讀取得，所以 MOCK 下也只有 FR_calf 參與，跟現況一致。多顆同步只在無 Qt 的控制器測試（合成 `MotorView`）與一張標 MOCK 的截圖（截圖腳本專用的模擬設定）中出現。
+
+**座標：** 姿勢、預覽、面板的角度都是 URDF 關節角 q（rad）。送出的 p＝`zero_offset + direction·q`，p 是 `/motor_status` 回報、`/motor/set_command` 接受的座標。今天所有 slot 的 `direction` 都是 null，driver 的座標＝原始 p，所以這個公式成立。**待之後 IDL 任務確認：** driver 一旦自己套用 direction／zero_offset（`MotorConfig.frame_active`），它回報與接受的就是關節角，GUI 再換算一次會錯；單顆模式夾原始限位也有同一個前提。
+
+### 18.3 版面
+
+- **模式切換：** 姿勢頁工具列的分段鈕從「預覽｜即時」改成「預覽｜即時｜姿勢」。§15.5 記的「約 8 px」是拿掉「實際」窗與「連動」（§17）之前量的；2026-10-02 重量 1280 寬：工具列 851 px、最小需要 762 px，剩 89 px，「姿勢」鈕約 60 px 放得下。三者互斥，選「預覽」＝結束目前模式（放力）。
+- **存／載姿勢：** 放進既有的「目標姿勢」選單（不另占工具列寬度）：全部目標＝實際｜已存姿勢（每個一項，點了只載入預覽）｜存目前目標為姿勢…。單顆預覽與姿勢模式都能用；單顆出力中照舊隱藏。
+- **右側面板：** 姿勢模式時整個換成姿勢面板（由上而下）：載入的姿勢名稱（或「未存的預覽」）＋狀態晶片；檔案警示；出力區（會 Enable 哪幾顆、按住 1 秒、送出姿勢、停用原因、夾限位標記；硬度「軟」固定）；12 列關節表（關節、參與／只預覽・原因、實際、目標）。動作放在表格上面：1280×720 不捲動也看得到按鈕與 12 列。
+- **固定按鍵標示：** 姿勢模式期間，舞台上方一條深色橫幅「姿勢模式（MOCK）　Esc＝停住　F12＝放力（會倒）」＋「結束姿勢模式（放力）」按鈕；顏色與單顆的橙色「即時」橫幅不同。頂部「釋放　Esc」按鈕在姿勢模式改成「停住　Esc」（做的事＝Esc）。頂部模式晶片：姿勢模式／姿勢・出力 N 顆／姿勢・移動中／姿勢・已停住。
+
+### 18.4 送出流程
+
+1. 工具列「姿勢」→ 進入姿勢模式（不送任何東西）。參與關節的目標預覽＝目前實際（標定後的 q），其他關節的預覽不動。拒絕條件（原因寫出）：非 MOCK、單顆即時中、沒有新鮮 `/motor_status`、急停已鎖。
+2. 在 3D 拖關節、用「目標姿勢」選單載入已存姿勢、或「重置」：**都只改預覽**（姿勢模式下拖移不送命令，跟單顆即時不同）。
+3. 面板「按住 1 秒：讓 N 顆出力」（按鈕上方列出關節名）→ 對每個參與關節送 `/motor/enable true`。每顆 Enable 成功時**各自**立刻開始 20 Hz 保持，第一個命令＝那顆當下的 p，速度 0（不跳；不等其他顆，因為「已 Enable 但沒有命令」更糟）。
+4. 全部出力後「送出姿勢」→ 同步限速：每顆 goal＝把目標 q 換成 p 後夾進 driver 原始限位（內縮 1e-6）；每顆速度上限 vᵢ＝min(15°/s, `max_velocity`ᵢ)；時間 T＝max(|goalᵢ − p_cmdᵢ| ／ vᵢ)；每 50 ms 所有關節前進同一個比例 0.05／T（以 tick 計，不以牆鐘：Qt 卡住時不會一步跳很大），同一個 tick 一起到達；送出的速度＝(goalᵢ − startᵢ)／T，到了為 0。Kp 2.9／Kd 1、τ_ff 0、`mode=POSITION`。移動中再按「送出姿勢」＝從目前 `p_cmd` 重新規劃。
+5. 到達後繼續 20 Hz 保持在 goal。
+
+### 18.5 停止
+
+| 事件 | 動作 |
+|---|---|
+| Esc（停住） | 每顆 goal＝最後送出的 `p_cmd`，速度 0，**繼續** 20 Hz 保持；留在姿勢模式 |
+| F12（放力） | 停止全部保持；`/motor/e_stop stop=true`；再對每顆已 Enable／保持中／等待中的關節送 Disable；回到預覽 |
+| 換頁、關窗、「結束姿勢模式」、分段鈕「預覽」 | 停止全部保持＋每顆送 Disable，回到預覽 |
+| `/motor_status` 超過 0.5 s 沒更新、任一參與關節回授中斷、任一保持被拒或 service 不可用、GUI 超過 1 s 沒重畫 | 同上（全部放力；這是懸空階段的做法，「斷線不倒」之後在 driver 做） |
+| Enable 被拒、傳輸失敗或 2 s 沒回覆 | 全部放力＋Disable；被拒的那顆照單顆規則：driver 明確拒絕不送 Disable，只有傳輸失敗才送 |
+| 放力之後才到的 Enable 成功回覆 | 立刻送 Disable（世代計數） |
+
+### 18.6 姿勢檔（`config/poses/<名稱>.json`）
+
+```json
+{"format": "dexmart-pose/1", "name": "站立", "created": "2026-10-02T16:05:11+08:00",
+ "urdf": {"path": "can_control/hmi/assets/cra373/cra373.urdf", "sha256": "…"},
+ "source": "MOCK", "calibration": {"FR_calf_joint": {"direction": 1, "zero_offset": -0.4}},
+ "joints_rad": {"FL_calf_joint": 0.0, "…": 0.0},
+ "note": "PROVISIONAL：URDF 關節角（rad），URDF 是 CAD 模型、不是硬體真值；標定是存檔當下的來源值，未經 Gate 驗證。"}
+```
+
+- 存：名稱不可空白、不可含 `/`、`\`、開頭 `.`；同名檔已存在就拒絕（不覆寫）。12 個關節全部記錄（目前的預覽值）。`config/motors.json` 不碰。
+- 載：非有限數值或格式不對 → 整個檔拒絕並顯示原因；不認得的關節名忽略並寫出；檔案缺的關節保留目前預覽；超出 URDF 範圍的值夾進範圍並寫出。**URDF sha256 不符：** 照樣載入預覽，但面板顯示「姿勢檔的 URDF 與目前不同」，而且「送出姿勢」停用到操作員自己改過目標（拖移、拉桿）或載入別的姿勢為止。
+- 載入只改預覽，絕不送出；成功的載入不寫操作日誌（跟其他預覽動作一樣），載入失敗寫一筆「未送出」（GUI）並顯示原因。存檔寫一筆 `pose_saved`。
+
+### 18.7 實作結果（2026-10-02；**全部 mock／離線**，沒有 CAN、沒有 driver、沒有 ROS 節點）
+
+- **程式：** `can_control/hmi/pose.py`（`PoseController`、`why_not_member`、`POSE_SOURCES`）、`can_control/hmi/poses.py`（存／載／列出）、`app.py`（`PoseStrip`、`PosePanel`、`SavePoseDialog`、三段模式鈕、「目標姿勢」選單、Esc／F12 依模式分流）、`model.py`（`MotorView.direction`／`zero_offset`，ROS 一律 None）、`sim_source.py`（`MOCK_CALIBRATION`）、`screens.py`（姿勢場景；`CommissionedSim` 只給截圖用）。`live.py` 只加 `LiveController.exclusive` 掛鉤（`why_not_live`／`why_not` 先問它），`tests/test_hmi_live.py` 未改、照常通過。
+- **單顆模式畫面不變：** MOCK 的 FR_calf 現在有標定，但單顆模式不用標定，所以面板的「原始座標，未標定」晶片改成只要有 slot 就顯示（以前因為 `calibrated` 永遠 False 也是一直顯示），tooltip 改寫成「單顆模式不套用 direction／zero_offset」。
+- **工具列實測：** 1280 寬，三段鈕加「姿勢」後，預覽與姿勢模式都放得下、沒有「···」；單顆出力中「目標姿勢」照舊隱藏、原因文字照舊顯示（截圖 `p2_pose_held_1280x720`）。
+- **儲存對話框：** 固定寬度的對話框不會依換行算高度（說明文字被裁掉，第一輪截圖），改成依寬度算出說明的最小高度。
+
+**測試（mock／離線）：** `tests/test_hmi_pose.py`（無 Qt，24 項）：參與條件與順序、ROS 狀態沒有標定就不參與；預覽與載入不送；非參與關節永遠不送；第一個命令＝目前位置；同步斜坡（兩組目標，各自讓不同關節最慢）：同一個 tick 到達、每 tick 位移與速度不超過各自上限、時間＝最慢者；卡住的 tick 不會跳；夾限位；全部出力前不能送；Esc 凍結在 `p_cmd`（實際位置刻意落後）且繼續送；F12 先急停再逐顆 Disable；狀態過期、單顆回授中斷、保持被拒、Enable 被拒（被拒那顆不送 Disable）、傳輸失敗、逾時與晚到的成功回覆；與單顆互斥；ROS／NONE 來源一律拒絕（連繞過按鈕也一樣）；姿勢檔來回、URDF 不符標記、同名不覆寫、名稱規則、非有限值、未知／缺少／超範圍關節、壞檔。突變檢查：拿掉來源閘門、Esc 改凍結在實際位置、時間改成最後一顆、F12 不送 Disable、第一個命令改 0、拿掉狀態過期 —— 每個都讓測試失敗。`tests/test_hmi_pose_app.py`（offscreen，17 項）：三種尺寸工具列與面板不裁切、1280×720 按鈕與 12 列不捲動可見、停用原因可見、ROS 標籤來源按鈕停用且原因在畫面上、固定按鍵標示只在姿勢模式、Esc／頂部按鈕＝停住、F12、換頁／關窗／狀態過期放力、拖移／載入／重置不送、存檔來回與同名、URDF 不符擋送出直到操作員改目標、壞檔原因、互斥。
+- **截圖：** `python3 -m can_control.hmi.screens OUT --log-dir DIR --only pose`（輸出到 OUT，姿勢檔寫在 `OUT/poses/`，不寫 `config/poses/`）；強制深色比對：姿勢移動中、選單、儲存對話框皆 `None`。兩輪看圖修正：1280 面板原本要捲動（拿掉面板標題、改由深色橫幅標模式、表格列距 0）、ROS 原因原本在面板最底被裁（移進「出力」區）、ROS 標籤截圖原本顯示離線（截圖腳本沒餵狀態）、送出鈕停用時沒有原因、URDF 不符的原因重複兩次、儲存對話框文字被裁。
+
+### 18.8 未驗證／待決定
+
+- 實機：全部 `UNVERIFIED`；閘門寫死，Gate C2 解決前不開放。
+- 標定來源（driver 經 IDL 回報，或 GUI 讀檔）與 driver 座標是否已套用標定（§18.2）：待之後 driver／IDL 任務。
+- 多顆同步的 MOCK 截圖用的是截圖專用的模擬設定（`screens.CommissionedSim`：複製 slot 6 的限位、虛構標定），不代表任何 slot 的真實值。
+- 姿勢檔目前不記 driver 限位；載入時 URDF 範圍外的值夾住並寫出，driver 限位外的值在送出時夾住並標「＊」。

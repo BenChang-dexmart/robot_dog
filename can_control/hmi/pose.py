@@ -1,0 +1,433 @@
+"""Pose mode: every commissioned and calibrated joint moves to a saved pose together (design note §18).
+
+No Qt, no ROS: send functions, event sink and clock are injected, like live.LiveController (the single-joint
+commit path, which stays unchanged). The 20 Hz re-send is a second CommandHold on the same send callbacks.
+
+Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions.md):
+- MOCK source only (POSE_SOURCES) until Gate C2 "no FD for 19 s after the last MIT" is solved on the bench;
+  checked on every entry and send path, not only by the GUI button;
+- members: driver slot enabled_in_config, mapping confirmed, safety limits configured, direction/zero_offset
+  known (re-checked on every send and every tick); everything
+  else is preview only. /motor_status reports no calibration, so from ROS nobody qualifies (fail closed);
+- one 1 s hold-to-confirm Enables the members; each joint's first command is its current position;
+- a send is a synchronized ramp: one progress fraction for all joints, duration set by the slowest one,
+  per-joint speed <= min(15 deg/s, max_velocity), goals clamped to the driver's raw limits, soft Kp/Kd;
+- Esc freezes every goal at the last SENT command (p_cmd) and keeps holding; F12 = software E-stop plus a
+  Disable per joint; stale status, feedback loss, a rejection, a frozen GUI, page change and window close
+  release everything with an explicit Disable (suspended-leg stage; Gate C2 saw no FD for 19 s).
+Coordinates: q is the URDF joint angle; p = zero_offset + direction * q is the coordinate /motor_status reports
+and /motor/set_command accepts (identity driver frame today, see §18.2 for the open IDL question).
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections.abc import Callable
+
+from ..ros2.command_hold import CommandHold
+from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, POSITION, STATUS_STALE_S, STIFFNESS, TICK_S,
+                   TRANSPORT_FAILED, SendFn)
+from .model import DriverStatus, MotorView, slot_joint
+
+POSE_SOURCES = ("MOCK",)    # hard-coded gate: opening pose mode to a real driver is a reviewed code change
+GATE_REASON = "姿勢模式只開放 MOCK：Gate C2「最後一個 MIT 之後 19 秒沒有 FD」還沒在實機解決"
+EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
+
+
+def why_not_member(mv: MotorView | None) -> str | None:
+    """Why a joint is preview only (None = it takes part), first failing check in a fixed order."""
+    if mv is None:
+        return "無 slot"
+    if mv.motor_id is None:
+        return "無馬達"
+    if not mv.enabled_in_config:
+        return "config 未啟用"
+    if not mv.mapping_confirmed:
+        return "對應未確認"
+    if mv.min_position is None or mv.max_position is None or mv.max_velocity is None:
+        return "無安全限位"
+    if not mv.calibrated or mv.direction not in (-1, 1) or mv.zero_offset is None or not math.isfinite(mv.zero_offset):
+        return "未標定"
+    return None
+
+
+def to_p(mv: MotorView, q: float) -> float:
+    return mv.zero_offset + mv.direction * q
+
+
+def to_q(mv: MotorView, p: float) -> float:
+    return mv.direction * (p - mv.zero_offset)
+
+
+class PoseController:
+    def __init__(self, send_enable: SendFn, send_command: SendFn, send_estop: SendFn, emit: Callable[[dict], None],
+                 *, source_label: str, single=None, clock: Callable[[], float] = time.monotonic) -> None:
+        self._send_enable, self._send_estop, self._emit_raw, self.clock = send_enable, send_estop, emit, clock
+        self.source_label = source_label
+        self.single = single                         # live.LiveController: the two modes exclude each other
+        if single is not None:
+            single.exclusive = lambda: "姿勢模式中：先結束姿勢模式" if self.active else None
+        self._lock = threading.RLock()
+        self.hold = CommandHold(send_command, on_stopped=self._hold_stopped, clock=clock)
+        self.status: DriverStatus | None = None
+        self.active = False
+        self.members: tuple[str, ...] = ()           # frozen at the confirm; URDF joint names
+        self.pending: set[str] = set()
+        self.enabled: set[str] = set()
+        self.p_cmd: dict[str, float] = {}            # joints being held -> last sent position
+        self.start: dict[str, float] = {}
+        self.goal: dict[str, float] = {}
+        self.velocity: dict[str, float] = {}
+        self.vmax: dict[str, float] = {}             # per-joint speed cap of the current plan
+        self.at_edge: set[str] = set()               # goal clamped to the driver's raw limits
+        self.s = 1.0                                 # ramp progress, shared by every joint
+        self.duration = 0.0
+        self.stopped = False                         # Esc since the last send
+        self.rejected: dict[str, str] = {}           # kept after the automatic release; cleared on the next entry
+        self.last_release = ""
+        self.gui_heartbeat: float | None = None
+        self.gui_stale_s = GUI_STALE_S
+        self._pending_t = 0.0
+        self._gen = 0
+        self._tls = threading.local()
+
+    # ---- inputs / state --------------------------------------------------------------------------
+    def observe(self, status: DriverStatus) -> None:
+        with self._lock:
+            self.status = status
+
+    def status_fresh(self) -> bool:
+        s = self.status
+        return s is not None and s.age(self.clock()) <= STATUS_STALE_S
+
+    def mv(self, joint: str) -> MotorView | None:
+        return self.status.motors.get(joint) if self.status is not None else None
+
+    @property
+    def held(self) -> tuple[str, ...]:
+        with self._lock:   # also read from the Qt thread while replies change p_cmd on the ROS thread
+            return tuple(sorted(self.p_cmd))
+
+    @property
+    def moving(self) -> bool:
+        return bool(self.p_cmd) and self.s < 1.0
+
+    def candidates(self) -> list[str]:
+        s = self.status
+        return sorted(j for j, mv in (s.motors.items() if s else ()) if why_not_member(mv) is None)
+
+    def actual_q(self, joint: str) -> float | None:
+        """Calibrated URDF angle of a member-qualified joint with fresh feedback, else None."""
+        mv = self.mv(joint)
+        if not self.status_fresh() or why_not_member(mv) is not None or not mv.fresh:
+            return None
+        return to_q(mv, mv.position)
+
+    # ---- gates -----------------------------------------------------------------------------------
+    def why_unavailable(self) -> str | None:
+        return None if self.source_label in POSE_SOURCES else GATE_REASON
+
+    def why_not_enter(self) -> str | None:
+        if (gate := self.why_unavailable()) is not None:
+            return gate
+        sg = self.single
+        if sg is not None and (sg.live or sg.held or sg.pending or sg.enabled):
+            return "單顆即時模式中：先按 Esc 釋放"
+        if not self.status_fresh():
+            return "沒有新鮮的 /motor_status"
+        if self.status.estop:
+            return "軟體急停已鎖住"
+        return None
+
+    def _why_not_common(self) -> str | None:
+        if (gate := self.why_unavailable()) is not None:
+            return gate
+        if not self.active:
+            return "不在姿勢模式"
+        if not self.status_fresh():
+            return "沒有新鮮的 /motor_status：不送命令"
+        if self.status.estop:
+            return "軟體急停已鎖住"
+        return None
+
+    def why_not_confirm(self) -> str | None:
+        if (r := self._why_not_common()) is not None:
+            return r
+        if self.pending:
+            return "等待 driver 回覆 Enable"
+        if self.p_cmd:
+            return "已在出力"
+        joints = self.candidates()
+        if not joints:
+            return "沒有可出力的關節（需要 config 啟用、安全限位、標定）"
+        stale = [slot_joint(j) for j in joints if not self.mv(j).fresh]
+        if stale:
+            return f"{'、'.join(stale)} 沒有新鮮回授：先到診斷頁開安全輪詢"
+        return None
+
+    def why_not_send(self) -> str | None:
+        if (r := self._why_not_common()) is not None:
+            return r
+        if self.pending:
+            return "等待 driver 回覆 Enable"
+        if not self.members or set(self.p_cmd) != set(self.members):
+            return "先按住 1 秒讓參與的關節出力"
+        return None
+
+    # ---- mode ------------------------------------------------------------------------------------
+    def enter(self) -> str | None:
+        with self._lock:
+            reason = self.why_not_enter()
+            if reason:
+                self._event("refused", service="姿勢模式", success=False, message=reason, origin="GUI")
+                return reason
+            self.active = True
+            self.members = ()
+            self.rejected.clear()
+            self.last_release = ""
+            self._event("pose_enter", origin="GUI", success=True, message="進入姿勢模式（還沒有出力）")
+            return None
+
+    def confirm_enable(self) -> str | None:
+        """The operator held the confirm for 1 s: Enable every member (explicit trigger)."""
+        with self._lock:
+            reason = self.why_not_confirm()
+            if reason:
+                self._event("refused", service="/motor/enable", success=False, message=reason, origin="GUI")
+                return reason
+            self.members = tuple(self.candidates())
+            self.pending = set(self.members)
+            self._pending_t = self.clock()
+            self.stopped = False
+            gen = self._gen
+            self._event("confirm", origin="GUI", success=True, joints=[slot_joint(j) for j in self.members],
+                        message=f"按住 1 秒確認出力：{'、'.join(slot_joint(j) for j in self.members)}")
+            joints = self.members
+        for joint in joints:
+            with self._lock:
+                if gen != self._gen:              # an earlier reply released everything: no Enable after that
+                    return None
+            def done(ok: bool, message: str, joint=joint) -> None:
+                self._enable_result(joint, gen, ok, message)
+
+            if not self._try_send(self._send_enable, slot_joint(joint), True, done):
+                with self._lock:
+                    if gen != self._gen:
+                        return None
+                    self.pending.discard(joint)
+                    self._event("reply", joint=joint, service="/motor/enable", success=False, origin="GUI",
+                                message="service 不可用" + self.last_send_error)
+                    self.release_all(f"{slot_joint(joint)} 的 Enable 沒有送出：全部放力")
+                return "service 不可用"
+        return None
+
+    def _enable_result(self, joint: str, gen: int, ok: bool, message: str) -> None:
+        with self._lock:
+            self._event("reply", joint=joint, service="/motor/enable", success=ok, message=message, origin="driver")
+            transport = (not ok) and message.startswith(TRANSPORT_FAILED)
+            if gen != self._gen:                  # released meanwhile: undo a late success
+                if ok or transport:
+                    self._disable(joint, "Enable 回覆時已放力")
+                return
+            self.pending.discard(joint)
+            if not ok:
+                self.rejected[joint] = message
+                if transport:                     # only then may the request have reached the driver (single rule)
+                    self.enabled.add(joint)
+                self.release_all(f"{slot_joint(joint)} 的 Enable 失敗：全部放力")
+                return
+            self.enabled.add(joint)
+            mv = self.mv(joint)
+            if not self.status_fresh() or mv is None or not mv.fresh:
+                self.release_all(f"{slot_joint(joint)} Enable 後沒有新鮮回授：全部放力")
+                return
+            p = mv.position                       # first command = where the motor is: no jump
+            self.p_cmd[joint] = self.start[joint] = self.goal[joint] = p
+            self.velocity[joint] = 0.0
+            self.rejected.pop(joint, None)
+            self.hold.start(slot_joint(joint), self._fields(joint))   # inside the lock: no orphan hold
+
+    def send_pose(self, targets: dict[str, float]) -> str | None:
+        """Explicit trigger: synchronized move of every member to its URDF angle in ``targets``."""
+        with self._lock:
+            reason = self.why_not_send()
+            plan: dict[str, float] = {}
+            caps: dict[str, float] = {}
+            edge: set[str] = set()
+            duration = 0.0
+            for joint in self.members if reason is None else ():
+                q, mv = targets.get(joint), self.mv(joint)
+                if (why := why_not_member(mv)) is not None:   # calibration/limits/config may change after confirm
+                    reason = f"{slot_joint(joint)} 不再符合參與條件：{why}"
+                    break
+                if q is None or not math.isfinite(q):
+                    reason = f"{slot_joint(joint)} 沒有有限的目標角"
+                    break
+                vmax = min(FOLLOW_MAX_RAD_S, mv.max_velocity)
+                if not vmax > 0:
+                    reason = f"{slot_joint(joint)} 的 max_velocity 不是正數"
+                    break
+                p = to_p(mv, q)
+                goal = min(mv.max_position - EDGE, max(mv.min_position + EDGE, p))
+                if goal != p:
+                    edge.add(joint)
+                plan[joint] = goal
+                caps[joint] = vmax
+                duration = max(duration, abs(goal - self.p_cmd[joint]) / vmax)
+            if reason:
+                self._event("refused", service="/motor/set_command", success=False, message=reason, origin="GUI")
+                return reason
+            self.start = dict(self.p_cmd)
+            self.goal = plan
+            self.vmax = caps
+            self.at_edge = edge
+            self.duration = duration
+            self.s = 0.0 if duration > 0 else 1.0
+            self.stopped = False
+            self._event("pose_send", origin="GUI", success=True, message=f"送出姿勢（同步，約 {duration:.1f} 秒）",
+                        q_target_deg={slot_joint(j): round(math.degrees(targets[j]), 3) for j in plan},
+                        p_target={slot_joint(j): round(p, 5) for j, p in plan.items()},
+                        duration_s=round(duration, 3), clamped=[slot_joint(j) for j in sorted(edge)])
+            return None
+
+    def stop(self) -> bool:
+        """Esc: freeze every goal at the last sent command and keep the 20 Hz hold."""
+        with self._lock:
+            if not self.active:
+                return False
+            for joint, p in self.p_cmd.items():
+                self.start[joint] = self.goal[joint] = p
+                self.velocity[joint] = 0.0
+            self.s = 1.0
+            self.stopped = bool(self.p_cmd)
+            self._event("stop", origin="GUI", success=True,
+                        message="停住（Esc）：凍結在最後送出的位置，繼續 20 Hz 保持" if self.p_cmd else
+                        "停住（Esc）：沒有出力中的關節")
+            return True
+
+    # ---- 20 Hz -----------------------------------------------------------------------------------
+    def tick(self) -> None:
+        with self._lock:
+            if not self.active:
+                return
+            now = self.clock()
+            busy = bool(self.p_cmd or self.pending)
+            if busy and self.gui_heartbeat is not None and now - self.gui_heartbeat > self.gui_stale_s:
+                self.release_all(f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應")
+                return
+            if self.pending and now - self._pending_t > ENABLE_REPLY_TIMEOUT_S:
+                self.release_all(f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
+                return
+            if not self.status_fresh():
+                self.release_all("/motor_status 超過 0.5 秒沒有更新")
+                return
+            for joint in self.held:
+                mv = self.mv(joint)
+                if mv is None or not mv.fresh:
+                    self.release_all(f"出力中的關節回授中斷：{slot_joint(joint)}")
+                    return
+                if (why := why_not_member(mv)) is not None:   # e.g. calibration or limits gone mid-move
+                    self.release_all(f"{slot_joint(joint)} 不再符合參與條件（{why}）：全部放力")
+                    return
+            if self.s < 1.0:
+                self.s = min(1.0, self.s + TICK_S / self.duration)   # per tick: a stalled tick never jumps
+            for joint in self.held:
+                a, b = self.start[joint], self.goal[joint]
+                moving = self.s < 1.0
+                self.p_cmd[joint] = a + self.s * (b - a) if moving else b
+                v = (b - a) / self.duration if moving else 0.0   # (b-a)/T can round 1 ulp past the cap
+                self.velocity[joint] = math.copysign(min(abs(v), self.vmax.get(joint, abs(v))), v)
+                self.hold.update(slot_joint(joint), self._fields(joint))
+        self.hold.tick()
+
+    def _fields(self, joint: str) -> dict:
+        kp, kd = STIFFNESS["soft"]
+        return {"joint_name": slot_joint(joint), "mode": POSITION, "position": self.p_cmd[joint],
+                "velocity": self.velocity[joint], "kp": kp, "kd": kd, "torque_ff": 0.0}
+
+    # ---- stopping --------------------------------------------------------------------------------
+    def _hold_stopped(self, slot_name: str, reason: str) -> None:
+        with self._lock:
+            joint = next((j for j in self.p_cmd if slot_joint(j) == slot_name), None)
+            if joint is None:
+                return
+            self.rejected[joint] = reason
+            gui_side = reason == "service unavailable" or reason.startswith("send failed")   # CommandHold's own
+            self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
+                        origin="GUI" if gui_side else "driver")
+            self.release_all(f"{slot_name} 的保持停止：全部放力")
+
+    def _clear(self) -> set[str]:
+        self._gen += 1
+        joints = set(self.enabled) | set(self.p_cmd) | set(self.pending)
+        self.hold.stop()
+        self.active = False
+        self.members = ()
+        self.pending.clear()
+        self.enabled.clear()
+        self.p_cmd.clear()
+        self.start.clear()
+        self.goal.clear()
+        self.velocity.clear()
+        self.vmax.clear()
+        self.at_edge.clear()
+        self.s, self.duration, self.stopped = 1.0, 0.0, False
+        return joints
+
+    def release_all(self, reason: str) -> None:
+        """Every hold stops and every joint gets a Disable; back to preview."""
+        with self._lock:
+            was = self.active
+            joints = self._clear()
+            if joints or was:
+                self.last_release = reason
+                self._event("release", origin="GUI", success=True, message=reason)
+            for joint in sorted(joints):
+                self._disable(joint, reason)
+
+    def estop(self) -> None:
+        """F12: software E-stop first, then a Disable per joint (the driver may not send FD, Gate C2)."""
+        with self._lock:
+            joints = self._clear()
+            self.last_release = "軟體急停（F12）"
+            self._event("estop", origin="GUI", success=True, message="軟體急停（F12）：姿勢模式全部放力")
+
+        def done(ok: bool, message: str) -> None:
+            self._event("reply", service="/motor/e_stop", success=ok, message=message, origin="driver")
+
+        if not self._try_send(self._send_estop, True, done):
+            self._event("reply", service="/motor/e_stop", success=False,
+                        message="service 不可用：軟體急停沒有送出，請按實體急停" + self.last_send_error, origin="GUI")
+        with self._lock:
+            for joint in sorted(joints):
+                self._disable(joint, "軟體急停後保險起見送 Disable")
+
+    def _disable(self, joint: str, reason: str) -> None:
+        self._event("disable", joint=joint, service="/motor/enable", origin="GUI", success=True, message=reason)
+
+        def done(ok: bool, message: str) -> None:
+            self._event("reply", joint=joint, service="/motor/enable(false)", success=ok, message=message,
+                        origin="driver")
+
+        if not self._try_send(self._send_enable, slot_joint(joint), False, done):
+            self._event("reply", joint=joint, service="/motor/enable(false)", success=False, origin="GUI",
+                        message="service 不可用：Disable 沒有送出，請用實體急停或終端機確認" + self.last_send_error)
+
+    def _try_send(self, fn: SendFn, *args) -> bool:
+        try:
+            self._tls.error = ""
+            return bool(fn(*args))
+        except Exception as exc:  # noqa: BLE001 - a raising send counts as "not issued"; the text is shown
+            self._tls.error = f"（{type(exc).__name__}: {exc}）"
+            return False
+
+    @property
+    def last_send_error(self) -> str:
+        return getattr(self._tls, "error", "")
+
+    def _event(self, event: str, **fields) -> None:
+        if fields.get("joint") is not None:
+            fields["joint"] = slot_joint(fields["joint"])
+        self._emit_raw({"event": event, "t": self.clock(), "mode": "pose", **fields})
