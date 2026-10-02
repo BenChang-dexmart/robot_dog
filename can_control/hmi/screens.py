@@ -1,0 +1,338 @@
+"""Offscreen screenshots of the phase-2 HMI driven by the simulated driver (MOCK only; nothing is sent anywhere).
+
+  QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m can_control.hmi.screens OUT_DIR [--log-dir DIR]
+
+Each scene is reached through the same window methods an operator triggers (live entry is entered directly,
+skipping the 1 s dialog). The dark check freezes the window, grabs it under the light and the forced-dark
+palette and compares pixels: an empty difference means no desktop colour leaks in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication
+
+from . import theme
+from .app import LiveEntryDialog, MainWindow, make_app
+from .oplog import OpLog
+from .sim_source import SimSource
+
+
+def pump(app: QApplication, seconds: float) -> None:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.004)
+
+
+def pump_fresh(app: QApplication, win: MainWindow) -> None:
+    """Wait (max 3 s) until the window holds a /motor_status younger than 0.1 s: a grab blocks Qt for a while."""
+    end = time.monotonic() + 3.0
+    while time.monotonic() < end:
+        pump(app, 0.02)
+        s = win.controller.status
+        if s is not None and s.age(win.controller.clock()) < 0.1:
+            return
+
+
+def ensure_held(app: QApplication, win: MainWindow, joint: str = "FR_calf_joint") -> None:
+    """A grab can block Qt past the 0.5 s /motor_status limit, and the controller then releases (by design):
+    get back to live + holding ``joint`` the way an operator would before the next scene."""
+    pump_fresh(app, win)
+    c = win.controller
+    if c.held == joint:
+        return
+    if not c.status.motors[joint].fresh or c.anchors.actual(joint, c.status) is None:
+        # the release sent Disable and the idle sim drive went silent (note §4 step 6): poll, then re-align,
+        # exactly the operator's recovery (MOCK only; nothing leaves this process)
+        win.source.send_poll(True, lambda *_: None)
+        pump_fresh(app, win)
+        pump(app, 0.1)
+        win.select(joint)
+        win.sync_target()
+        pump_fresh(app, win)
+    if not c.live:
+        c.enter_live("sync")
+    pump_fresh(app, win)
+    c.confirm_enable(joint)
+    pump(app, 0.3)
+    assert c.held == joint, f"screens: could not get {joint} holding again (see the op log)"   # never a silent wrong shot
+
+
+def settle(app: QApplication, win: MainWindow, refresh: bool = True) -> None:
+    if refresh:
+        win.refresh()
+    for _ in range(3):
+        app.processEvents()
+    if win.target_view is not None:
+        win.target_view.render_now()
+    app.processEvents()
+
+
+def frozen_dark_diff(app: QApplication, win, src: SimSource | None) -> str:
+    """Grab light, switch to the forced dark palette, grab again; return the differing bounding box or 'None'."""
+    if src is not None:
+        src.timer.stop()
+        src.tick_timer.stop()
+    win.timer.stop()
+    settle(app, win)
+    win.refresh = lambda: None   # freeze: age texts would otherwise change between the two grabs
+    light = win.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    app.setPalette(theme.forced_dark_palette())
+    settle(app, win)
+    dark = win.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    app.setPalette(theme.light_palette())
+    del win.refresh
+    settle(app, win)
+    if light.size() != dark.size():
+        return "size differs"
+    xs, ys = [], []
+    w, h = light.width(), light.height()
+    a = light.constBits().tobytes()
+    b = dark.constBits().tobytes()
+    if a == b:
+        return "None"
+    stride = light.bytesPerLine()
+    for y in range(h):
+        if a[y * stride:(y + 1) * stride] != b[y * stride:(y + 1) * stride]:
+            ys.append(y)
+            row_a, row_b = a[y * stride:(y + 1) * stride], b[y * stride:(y + 1) * stride]
+            xs += [x for x in range(w) if row_a[4 * x:4 * x + 4] != row_b[4 * x:4 * x + 4]][:1]
+    return f"rows {ys[0]}..{ys[-1]} ({len(ys)} rows), first x {min(xs)}"
+
+
+def new_window(app, size, log_dir, factory=None):
+    src = SimSource()
+    src.command_timeout_s = 30.0   # grabs block the Qt thread > 0.35 s; the sim would time the hold out like the driver
+    kw = {} if factory is None else {"view_factory": factory}
+    win = MainWindow(src, oplog=OpLog(log_dir, source="MOCK"), **kw)
+    win.controller.gui_stale_s = 30.0   # same reason: a grab is not a frozen GUI
+    win.resize(*size)
+    win.show()
+    pump(app, 0.6)
+    return win, src
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--log-dir", type=Path, required=True)
+    ap.add_argument("--only", default="")
+    args = ap.parse_args(argv)
+    args.out.mkdir(parents=True, exist_ok=True)
+    app = make_app()
+    report = []
+
+    def save(win, name):
+        settle(app, win)
+        path = args.out / f"p2_{name}.png"
+        win.grab().save(str(path))
+        report.append(f"{name}: {path}")
+
+    only = set(filter(None, args.only.split(",")))
+
+    def want(name):
+        return not only or name in only
+
+    if want("preview"):
+        for size in ((1280, 720), (1366, 768), (1920, 1080)):
+            win, src = new_window(app, size, args.log_dir)
+            win.curve_btn.setChecked(size != (1366, 768))
+            pump(app, 1.2)
+            save(win, f"pose_preview_{size[0]}x{size[1]}")
+            if size == (1280, 720):   # collapsed 詳細, merged top chip, (i) marks
+                report.append(f"dark diff pose_preview_1280: {frozen_dark_diff(app, win, src)}")
+            win.close()
+
+    if want("small"):   # 1280x720 is where clipping shows first (design note §16)
+        win, src = new_window(app, (1280, 720), args.log_dir)
+        pump_fresh(app, win)
+        win.controller.enter_live("sync")
+        win.reset_target()
+        pump(app, 0.3)
+        save(win, "pose_live_confirm_1280x720")
+        ensure_held(app, win)
+        win.set_target("FR_calf_joint", math.radians(25))
+        win.send_target()
+        pump(app, 0.6)
+        save(win, "pose_held_1280x720")
+        win.release("釋放（Esc）")
+        pump(app, 0.3)
+        win.software_estop()
+        pump(app, 0.3)
+        save(win, "pose_estop_1280x720")
+        src.paused = True
+        pump(app, 1.2)
+        save(win, "pose_offline_1280x720")
+        win.close()
+
+    if want("live"):
+        win, src = new_window(app, (1366, 768), args.log_dir)
+        pump_fresh(app, win)
+        win.controller.enter_live("sync")
+        win.reset_target()
+        pump(app, 0.3)
+        save(win, "pose_live_confirm")
+        ensure_held(app, win)
+        win.set_target("FR_calf_joint", math.radians(25))
+        win.send_target()
+        win.curve_btn.setChecked(True)
+        pump(app, 1.0)
+        save(win, "pose_held_ramping")
+        ensure_held(app, win)
+        pump(app, 1.5)
+        pump_fresh(app, win)
+        win._dragged("FR_hip_joint", math.radians(8))
+        win._drag_done("FR_hip_joint")
+        win.select("FR_calf_joint")
+        pump(app, 0.3)
+        save(win, "pose_one_joint_refusal")
+        report.append(f"dark diff pose_held: {frozen_dark_diff(app, win, src)}")
+        win.release("釋放（Esc）")
+        win.timer.start()
+        src.timer.start()
+        src.tick_timer.start()
+        pump(app, 1.6)
+        save(win, "pose_after_release")
+        win.software_estop()
+        pump(app, 0.3)
+        save(win, "pose_estop")
+        src.paused = True
+        pump(app, 1.2)
+        save(win, "pose_offline")
+        win.close()
+
+    if want("pages"):
+        win, src = new_window(app, (1366, 768), args.log_dir)
+        win.set_page("diag")
+        win.poll(True)
+        pump(app, 1.5)
+        save(win, "diag")
+        report.append(f"dark diff diag: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        win.set_page("table")
+        pump(app, 0.5)
+        save(win, "table")
+        report.append(f"dark diff table: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        win.set_page("advanced")
+        pump(app, 0.3)
+        win.controller.page = "advanced"
+        pump_fresh(app, win)
+        win.controller.enter_live("sync")
+        pump(app, 0.3)
+        pump_fresh(app, win)
+        win.controller.confirm_enable("FR_calf_joint")
+        pump(app, 0.3)
+        win.adv_page.spins["position"].setValue(-0.2)
+        win.adv_page.spins["kp"].setValue(4.0)
+        win._adv_send()
+        pump(app, 0.8)
+        save(win, "advanced_held")
+        report.append(f"dark diff advanced: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        win.set_page("log")
+        pump(app, 0.3)
+        save(win, "log")
+        report.append(f"dark diff log: {frozen_dark_diff(app, win, src)}")
+        win.close()
+        for size in ((1280, 720),):
+            win, src = new_window(app, size, args.log_dir)
+            win.set_page("advanced")
+            pump(app, 0.4)
+            save(win, f"advanced_{size[0]}x{size[1]}")
+            win.set_page("diag")
+            pump(app, 0.6)
+            save(win, f"diag_{size[0]}x{size[1]}")
+            win.close()
+
+    if want("imu"):
+        win, src = new_window(app, (1366, 768), args.log_dir)
+        win.set_page("imu")
+        pump(app, 3.0)
+        save(win, "imu")
+        report.append(f"dark diff imu: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        src.imu_data_on = False   # MOCK: /imu/data stops, /imu/euler keeps going
+        pump(app, 2.0)
+        save(win, "imu_data_missing")
+        win.close()
+        win, src = new_window(app, (1280, 720), args.log_dir)
+        win.set_page("imu")
+        pump(app, 2.0)
+        save(win, "imu_1280x720")
+        win.close()
+
+    if want("reset"):
+        win, src = new_window(app, (1366, 768), args.log_dir)
+        pump_fresh(app, win)
+        av = win.target_view
+        av.camera.Azimuth(70)
+        av.camera.Elevation(-35)
+        av.camera.Dolly(1.6)
+        av._preset = None
+        av.cameraChanged.emit()
+        for j, d in (("FR_calf_joint", 40), ("FL_thigh_joint", -30), ("RR_hip_joint", 20), ("RL_calf_joint", -50)):
+            win.set_target(j, math.radians(d))
+        win.select("RL_calf_joint")
+        pump(app, 0.4)
+        save(win, "reset_before")
+        win.reset_btn.click()
+        pump(app, 0.4)
+        save(win, "reset_after")
+        pump_fresh(app, win)   # the grabs above blocked Qt past the 0.5 s status timeout
+        win.controller.enter_live("sync")
+        pump_fresh(app, win)
+        win.controller.confirm_enable("FR_calf_joint")
+        win.select("FR_calf_joint")
+        pump(app, 0.4)
+        save(win, "reset_disabled_held")
+        win.release("釋放（Esc）")
+        win.close()
+        win, src = new_window(app, (1280, 720), args.log_dir)   # narrowest: the toolbar must still fit
+        pump_fresh(app, win)
+        win.controller.enter_live("sync")
+        pump_fresh(app, win)
+        win.controller.confirm_enable("FR_calf_joint")
+        pump(app, 0.4)
+        save(win, "reset_disabled_held_1280x720")
+        win.release("釋放（Esc）")
+        win.close()
+
+    if want("degraded"):
+        def broken():
+            raise RuntimeError("vtkEGLRenderWindow has no usable OpenGL; try DEXMART_HMI_GL=glx (needs DISPLAY)")
+        win, src = new_window(app, (1366, 768), args.log_dir, factory=broken)
+        pump(app, 0.5)
+        save(win, "degraded")
+        report.append(f"dark diff degraded: {frozen_dark_diff(app, win, src)}")
+        win.close()
+
+    if want("dialog"):
+        win, src = new_window(app, (1366, 768), args.log_dir)
+        dlg = LiveEntryDialog("FR_calf_joint", "+0.0°", "+0.0°", "", win)
+        dlg.hold.progress = 0.55
+        dlg.adjustSize()
+        dlg.show()
+        pump(app, 0.2)
+        dlg.grab().save(str(args.out / "p2_live_dialog.png"))
+        light = dlg.grab().toImage()
+        app.setPalette(theme.forced_dark_palette())
+        pump(app, 0.1)
+        dark = dlg.grab().toImage()
+        app.setPalette(theme.light_palette())
+        report.append(f"dark diff dialog: {'None' if light == dark else 'DIFFERS'}")
+        dlg.close()
+        win.close()
+    print("\n".join(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

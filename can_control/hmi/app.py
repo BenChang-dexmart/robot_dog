@@ -1,0 +1,1766 @@
+"""Operator HMI, phase 2: ROS client window with live posing of one joint at a time.
+
+  /usr/bin/python3 -m can_control.hmi.app --mock          simulated driver (MOCK), no ROS, no CAN
+  /usr/bin/python3 -m can_control.hmi.app --ros           client of an already running driver (sourced workspace)
+
+The window never sets a TX policy, never opens CAN, never starts a driver. Every Enable(true) and motor command
+goes through live.LiveController (one commit path). VTK is imported only inside build_views(): if 3D cannot be
+built the window still opens with the status bar, the software E-stop, release and every other page.
+Design: docs/design/2026-10-01_hmi_phase2_note.md (phase 1: docs/design/2026-10-01_hmi_design_note.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import signal
+import statistics
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout,
+    QHBoxLayout, QHeaderView, QLabel, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+
+from . import theme
+from .charts import StripChart
+from .live import STIFFNESS, LiveController
+from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint
+from .oplog import OpLog
+from .sim_source import BaseSource, NullSource, SimSource
+from .theme import FS, SP, T
+from .urdf_model import UrdfModel, axis_angle, clamp, raw_delta_range
+from .widgets import (Banner, Chip, HoldButton, JointSlider, Readout, Segmented, deg, info_tip, joint_zh, label, rule,
+                      short)
+
+NON_MOVING = ("RX_ONLY", "FD_ONLY")   # any other reported policy string is shown as a warning chip
+IMU_STALE_S = 0.5
+QUICK_VIEWS = {"oblique": "斜前方", "side": "正側面", "front": "正前方", "top": "上方俯視"}
+# IMU x forward / y left / z up (REP-103, PROVISIONAL) in the URDF world: front is -Y, right is -X (FR_hip at x<0, y<0)
+ROBOT_AXES = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])   # columns: x, y, z
+
+
+def num(v, digits: int = 3, unit: str = "") -> str:
+    if v is None:
+        return "—"
+    return f"{v:+.{digits}f}{unit}".replace("-", "−")
+
+
+def build_views():
+    """(assets, the one draggable target view). Any VTK / EGL / mesh error propagates; shown verbatim.
+
+    The separate read-only 「實際」 view was removed (operator 2026-10-02: little use, takes half the stage);
+    its warnings live on this view and the actual values in the inspector and the curves."""
+    from .robot_view import RobotAssets, RobotView
+    assets = RobotAssets()
+    return assets, RobotView(assets, draggable=True)
+
+
+def kv_grid(rows: list[str], parent_layout, cols: int = 2) -> dict[str, QLabel]:
+    """Caption / value pairs in a grid; returns the value labels by caption."""
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(SP["l"])
+    grid.setVerticalSpacing(SP["xs"])
+    out = {}
+    for i, name in enumerate(rows):
+        r, c = divmod(i, cols)
+        grid.addWidget(label(name, "caption"), r, 2 * c)
+        v = QLabel("—")
+        v.setFont(theme.number_font(FS["body"], QFont.Weight.Normal))
+        v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        grid.addWidget(v, r, 2 * c + 1)
+        out[name] = v
+    for c in range(cols):
+        grid.setColumnStretch(2 * c + 1, 1)
+    parent_layout.addLayout(grid)
+    return out
+
+
+def card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
+    f = QFrame()
+    f.setProperty("card", "flat")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(SP["l"], SP["m"], SP["l"], SP["l"])
+    lay.setSpacing(SP["s"])
+    if title:
+        t = label(title, "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        lay.addWidget(t)
+    return f, lay
+
+
+def table(headers: list[str]) -> QTableWidget:
+    t = QTableWidget(0, len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    t.verticalHeader().hide()
+    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    t.setAlternatingRowColors(True)
+    t.setShowGrid(False)
+    t.setWordWrap(False)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    t.horizontalHeader().setStretchLastSection(True)
+    t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    t.verticalHeader().setDefaultSectionSize(28)
+    t.setFont(theme.number_font(FS["caption"] + 1, QFont.Weight.Normal))
+    return t
+
+
+def set_row(t: QTableWidget, r: int, values: list[str], stale: bool = False) -> None:
+    for c, v in enumerate(values):
+        item = t.item(r, c)
+        if item is None:
+            item = QTableWidgetItem()
+            t.setItem(r, c, item)
+        if item.text() != v:
+            item.setText(v)
+        item.setForeground(QColor(T["stale" if stale else "text"]))
+
+
+class GlobalKeys(QObject):
+    """Esc = release, F12 = software E-stop, for EVERY receiver: modal dialogs, open menus, popups, editors.
+
+    A QShortcut on the main window does not fire while a modal dialog blocks that window, and an open menu
+    swallows Esc; an application event filter sees every key press first. Auto-repeat is ignored; the event
+    is consumed so it cannot reach the filter again through the parents.
+    """
+
+    def __init__(self, on_esc, on_f12, parent=None) -> None:
+        super().__init__(parent)
+        self.actions = {Qt.Key.Key_Escape: on_esc, Qt.Key.Key_F12: on_f12}
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802
+        if ev.type() == QEvent.Type.KeyPress and ev.key() in self.actions:
+            if not ev.isAutoRepeat():
+                self.actions[ev.key()]()
+            return True
+        return False
+
+
+# ---- bars ---------------------------------------------------------------------------------------
+class TopBar(QFrame):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("bar", "top")
+        self.setFixedHeight(48)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SP["m"], 0, SP["m"], 0)
+        lay.setSpacing(SP["s"])
+        self.title = label("姿勢控制", "title")
+        self.title.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        lay.addWidget(self.title)
+        lay.addSpacing(SP["s"])
+        # mode first and always shown; then one merged 「系統正常」 chip while every item is normal, else every
+        # abnormal item as its own chip (design note §16.1). Chips are Fixed: the worst case (offline at 1280)
+        # is covered by tests/test_hmi_app.py so release / E-stop are never pushed out.
+        self.mode, self.conn, self.tx, self.estop, self.imu, self.system = (Chip() for _ in range(6))
+        for c in (self.mode, self.conn, self.tx, self.estop, self.imu, self.system):
+            lay.addWidget(c)
+        lay.addStretch(1)
+        self.release = QPushButton("釋放　Esc")
+        self.release.setIcon(theme.icon("release", T["text"]))
+        self.release.setToolTip("停止 20 Hz 保持，對每顆出力中的關節送 Disable（driver 送 FD，放力矩；承重的腿會掉），回到預覽。")
+        self.release.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay.addWidget(self.release)
+        self.stop = QPushButton("軟體急停　F12")
+        self.stop.setProperty("kind", "danger")
+        self.stop.setIcon(theme.icon("stop", T["on_solid"]))
+        self.stop.setToolTip("呼叫 /motor/e_stop。軟體急停不是實體急停；實體急停按鈕仍需在手邊。")
+        self.stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay.addWidget(self.stop)
+        lay.addWidget(label("非實體急停", "caption"))
+
+
+class ReplyBar(QFrame):
+    def __init__(self, source_label: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("bar", "bottom")
+        self.setFixedHeight(40)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SP["l"], 0, SP["l"], 0)
+        lay.setSpacing(SP["s"])
+        lay.addWidget(label("命令回覆", "section"))
+        self.verdict = Chip()
+        lay.addWidget(self.verdict)
+        self.time = label("", "caption")
+        self.time.setFont(theme.number_font(FS["caption"], QFont.Weight.Normal))
+        lay.addWidget(self.time)
+        self.what = label("", "secondary")
+        lay.addWidget(self.what)
+        self.message = QLabel("尚無命令回覆（預覽不送命令）")
+        self.message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(self.message, 1)
+        self.origin = Chip()
+        lay.addWidget(self.origin)
+        self.source = Chip(source_label, "neutral")
+        lay.addWidget(self.source)
+        self.verdict.hide()
+        self.origin.hide()
+
+    def show_event(self, ev: dict) -> None:
+        ok = ev.get("success")
+        self.verdict.show()
+        self.verdict.set("已接受" if ok else "被拒", "accent" if ok else "danger", "check" if ok else "cross")
+        if ev["event"] in ("release", "estop", "disable") and ok:
+            self.verdict.set("已執行", "neutral")
+        elif ev["event"] == "refused":
+            self.verdict.set("未送出", "caution", "warn")
+        self.time.setText(time.strftime("%H:%M:%S", time.localtime()) + f".{int(time.time() * 1000) % 1000:03d}")
+        self.what.setText(f"{ev.get('service', '')}　{ev.get('joint') or ''}".strip())
+        self.message.setText(ev.get("message", ""))
+        origin = ev.get("origin", "GUI")
+        self.message.setToolTip(ev.get("message", ""))
+        self.origin.show()
+        self.origin.set("driver 原文" if origin == "driver" else "GUI", "neutral")
+
+
+class NavRail(QFrame):
+    ITEMS = [("pose", "pose", "姿勢"), ("table", "diag", "總表"), ("diag", "poll", "診斷"), ("imu", "imu", "IMU"),
+             ("advanced", "discover", "進階"), ("log", "log", "日誌")]
+    changed = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("bar", "rail")
+        self.setFixedWidth(64)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["s"], SP["m"], SP["s"], SP["m"])
+        lay.setSpacing(SP["xs"])
+        mark = QLabel("四足")
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setFixedHeight(36)
+        mark.setFont(theme.app_font(FS["caption"], QFont.Weight.Bold))
+        mark.setStyleSheet(f"color: {T['on_solid']}; background: {T['text']}; border-radius: 10px;")   # not a control
+        lay.addWidget(mark)
+        lay.addSpacing(SP["m"])
+        self.group = QButtonGroup(self)
+        self.buttons = {}
+        for key, icon_name, text in self.ITEMS:
+            b = QToolButton()
+            b.setText(text)
+            b.setIcon(theme.icon(icon_name, T["text_secondary"], T["accent"], 22))
+            b.setIconSize(QSize(22, 22))
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setCheckable(True)
+            b.setChecked(key == "pose")
+            b.setProperty("nav", True)
+            b.setFixedSize(48, 56)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(f"{text}（換頁會釋放出力並回到預覽）")
+            b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
+            self.group.addButton(b)
+            lay.addWidget(b)
+            self.buttons[key] = b
+        lay.addStretch(1)
+
+
+# ---- live entry dialog ----------------------------------------------------------------------------
+class LiveEntryDialog(QDialog):
+    """Hold 1 s to enter live mode. 'Cancel' is a button only: Esc stays the global release."""
+
+    def __init__(self, joint: str | None, actual: str, target: str, gap_note: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("進入即時模式")
+        self.setModal(True)
+        self.setFixedWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["xl"], SP["xl"], SP["xl"], SP["xl"])
+        lay.setSpacing(SP["m"])
+        head = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(theme.icon_pixmap("warn", T["warning"], 22, 2.0))
+        head.addWidget(ic)
+        t = label("進入即時模式？", "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        head.addWidget(t)
+        head.addStretch(1)
+        lay.addLayout(head)
+        lay.addWidget(label("即時模式下，每顆關節第一次出力前還要再按住 1 秒確認（會送 /motor/enable）。之後拖移或按"
+                            "「送出」會送命令；馬達以每秒最多 15° 跟上（待確認），放開滑鼠停在當下目標並繼續出力。"
+                            "一次只有一顆出力。", "secondary", wrap=True))
+        if joint:
+            row = QHBoxLayout()
+            name = QLabel(short(joint))
+            name.setFont(theme.app_font(FS["body"], QFont.Weight.DemiBold))
+            row.addWidget(name)
+            vals = QLabel(f"實際 {actual}　→　目標 {target}")
+            vals.setFont(theme.number_font(FS["body"], QFont.Weight.Normal))
+            row.addWidget(vals, 1)
+            lay.addLayout(row)
+        gap = QHBoxLayout()
+        gap.addWidget(label("目標與實際的差距", "section"))
+        self.gap = Segmented([("sync", "目標＝實際（不動）"), ("ramp", "保留目標，送出時限速走過去")], "sync", expand=True)
+        gap.addWidget(self.gap, 1)
+        lay.addLayout(gap)
+        if gap_note:
+            lay.addWidget(label(gap_note, "reason", wrap=True))
+        lay.addWidget(rule())
+        for key, value in (("硬度", "軟：Kp 2.9／Kd 1（中、硬 TBD）"),
+                           ("座標", "原始座標＋拖曳變化量（未標定，方向未套用）"),
+                           ("跟隨", "每秒最多 15°（待確認），不超過 driver 的 max_velocity"),
+                           ("停止", "Esc 釋放（送 Disable）、F12 軟體急停；換頁、關窗、斷線都會釋放")):
+            row = QHBoxLayout()
+            k = label(key, "caption")
+            k.setFixedWidth(40)
+            row.addWidget(k)
+            row.addWidget(label(value, "secondary", wrap=True), 1)
+            lay.addLayout(row)
+        lay.addWidget(Chip("確認腳懸空、沒有承重，實體急停在手邊", "warning", "warn"))
+        row = QHBoxLayout()
+        cancel = QPushButton("取消")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        self.hold = HoldButton("按住 1 秒：進入即時")
+        self.hold.setMinimumSize(220, 40)
+        self.hold.confirmed.connect(self.accept)
+        row.addStretch(1)
+        row.addWidget(cancel)
+        row.addWidget(self.hold)
+        lay.addLayout(row)
+        self.gap_mode = "sync"
+        self.gap.changed.connect(lambda k: setattr(self, "gap_mode", k))
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() == Qt.Key.Key_Escape:   # Esc is the global release (GlobalKeys), never "cancel dialog"
+            e.ignore()
+            return
+        super().keyPressEvent(e)
+
+
+# ---- pose page pieces ----------------------------------------------------------------------------
+class DegradedCard(QFrame):
+    def __init__(self, error: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("card", "flat")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["xxl"], SP["xxl"], SP["xxl"], SP["xxl"])
+        lay.setSpacing(SP["m"])
+        lay.addStretch(1)
+        head = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(theme.icon_pixmap("warn", T["caution"], 28, 2.0))
+        head.addWidget(ic)
+        t = label("3D 無法使用", "title")
+        t.setFont(theme.app_font(FS["value"], QFont.Weight.DemiBold))
+        head.addWidget(t)
+        head.addStretch(1)
+        lay.addLayout(head)
+        lay.addWidget(label("其他功能照常：狀態列、軟體急停（F12）、釋放（Esc）、右側關節面板、曲線與其他頁。"
+                            "在這裡不能拖模型；可用右側拉桿設定目標，再按「送出目標」。", "secondary", wrap=True))
+        lay.addWidget(label("錯誤原文", "section"))
+        self.error = QLabel(error)
+        self.error.setProperty("role", "mono")
+        self.error.setWordWrap(True)
+        self.error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.error.setStyleSheet(f"background: {T['surface_sunken']}; border-radius: 6px; padding: 10px;")
+        lay.addWidget(self.error)
+        lay.addWidget(label("常見原因：沒有 EGL／OpenGL 驅動、VTK 未安裝、網格檔缺少"
+                            "（python3 -m can_control.hmi.build_assets）。有桌面時可試 DEXMART_HMI_GL=glx。", "reason",
+                            wrap=True))
+        lay.addStretch(2)
+
+
+OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不送命令；要送命令先切到「即時」。\n"
+               "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
+               "出力中：拖目標窗的這顆或按「送出目標」，馬達每秒最多 15° 跟上；放開滑鼠＝停在當下目標並繼續出力。\n"
+               "Esc 釋放：停止保持並送 Disable（driver 送 FD，放力矩）。")
+
+
+def section_card() -> tuple[QFrame, QVBoxLayout]:
+    """Quiet tinted block that groups one task in the inspector (hierarchy only; never a status colour)."""
+    f = QFrame()
+    f.setProperty("card", "section")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(SP["m"], SP["m"], SP["m"], SP["m"])
+    lay.setSpacing(SP["s"])
+    return f, lay
+
+
+class Inspector(QWidget):
+    """Right panel on the pose page (§16.2): joint, pose block (big actual/target, slider), output block
+    (hold-to-confirm, send, reasons, stiffness), and a collapsible 「詳細」 with every raw value."""
+
+    def __init__(self, joints: list[str], parent=None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["m"])
+        lay.addWidget(label("選中關節", "eyebrow"))
+        self.combo = QComboBox()
+        self.combo.setObjectName("jointSelect")
+        self.combo.setView(QListView())
+        self.combo.addItem("選擇關節…", None)
+        for j in joints:
+            self.combo.addItem(f"{short(j)}　{joint_zh(j)}", j)
+        lay.addWidget(self.combo)
+        self.empty = label("在 3D 視窗點選關節，或從上方清單選擇。", "secondary", wrap=True)
+        lay.addWidget(self.empty)
+        self.body = QWidget()
+        b = QVBoxLayout(self.body)
+        b.setContentsMargins(0, 0, 0, 0)
+        b.setSpacing(SP["m"])
+        facts = QHBoxLayout()
+        self.facts = label("", "caption", wrap=True)
+        facts.addWidget(self.facts, 1)
+        self.calib = Chip("原始座標，未標定", "caution", "warn")
+        self.calib.setToolTip("這個 slot 沒有 direction／zero_offset：角度＝原始回授＋拖曳變化量，方向可能與真實腿相反。")
+        facts.addWidget(self.calib)
+        b.addLayout(facts)
+        # pose block: the two numbers the operator compares, the slider and the explicit re-align
+        pose, pl = section_card()
+        vals = QHBoxLayout()
+        vals.setSpacing(SP["m"])
+        self.actual = Readout("實際", px=FS["display"])
+        self.target = Readout("目標（預覽）", editable=True, px=FS["display"])
+        vals.addWidget(self.actual, 1, Qt.AlignmentFlag.AlignTop)   # top: a stale sub-line must not shift the pair
+        vals.addWidget(self.target, 1, Qt.AlignmentFlag.AlignTop)
+        pl.addLayout(vals)
+        self.delta = label("", "caption")
+        pl.addWidget(self.delta)
+        self.slider = JointSlider()
+        pl.addWidget(self.slider)
+        row = QHBoxLayout()
+        row.setSpacing(SP["s"])
+        self.sync = QPushButton("目標＝實際")
+        row.addWidget(self.sync)
+        self.sync_note = label("", "reason")          # why 「目標＝實際」 is disabled, visible (not only a tooltip)
+        row.addWidget(self.sync_note, 1)
+        self.range_info = info_tip("")
+        row.addWidget(self.range_info)
+        pl.addLayout(row)
+        b.addWidget(pose)
+        self.error = label("", "reason", wrap=True)   # nonzero driver error code / fault: never hidden in 詳細
+        self.error.setStyleSheet(f"color: {T['caution_text']}; background: {T['caution_subtle']}; "
+                                 f"border-left: 3px solid {T['caution']}; padding: 4px 8px;")
+        b.addWidget(self.error)
+        # output block
+        out, ol = section_card()
+        out_head = QHBoxLayout()
+        out_head.addWidget(label("出力", "eyebrow"))
+        out_head.addWidget(info_tip(OUTPUT_HELP))
+        out_head.addStretch(1)
+        self.out_state = Chip()
+        out_head.addWidget(self.out_state)
+        ol.addLayout(out_head)
+        self.confirm = HoldButton("按住 1 秒：讓這顆出力")
+        self.confirm.setMinimumHeight(38)
+        self.confirm.setToolTip("送 /motor/enable；成功後從目前位置開始 20 Hz 保持（不跳）")
+        ol.addWidget(self.confirm)
+        self.send = QPushButton("送出目標（限速跟上）")
+        self.send.setProperty("kind", "primary")
+        self.send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.send.setToolTip("送出目前目標；馬達每秒最多 15° 跟上")
+        ol.addWidget(self.send)
+        self.reason = label("", "reason", wrap=True)
+        ol.addWidget(self.reason)
+        self.flags = label("", "caption", wrap=True)
+        ol.addWidget(self.flags)
+        stiff = QHBoxLayout()
+        stiff.addWidget(label("硬度", "eyebrow"))
+        self.stiff = Segmented([("soft", "軟"), ("mid", "中"), ("hard", "硬")], "soft", expand=True)
+        for k in ("mid", "hard"):
+            self.stiff.buttons[k].setEnabled(False)
+            self.stiff.buttons[k].setToolTip("Kp／Kd 數值未定（TBD）")
+        self.stiff.buttons["soft"].setToolTip("Kp 2.9／Kd 1")
+        stiff.addWidget(self.stiff, 1)
+        ol.addLayout(stiff)
+        ol.addWidget(label("軟＝Kp 2.9／Kd 1・中／硬 TBD（停用）", "reason"))
+        b.addWidget(out)
+        # 詳細: last, so expanding it can never push 「按住確認」 or 「送出目標」 down
+        self.more = QToolButton()
+        self.more.setProperty("kind", "disclosure")
+        self.more.setCheckable(True)
+        self.more.setText("詳細：原始值・命令回顯・回授")
+        self.more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
+        self.details = QWidget()
+        d = QVBoxLayout(self.details)
+        d.setContentsMargins(0, 0, 0, 0)
+        d.setSpacing(SP["s"])
+        self.raw = kv_grid(["實際原始 p", "目標原始 p"], d, cols=1)
+        d.addWidget(rule())
+        d.addWidget(label("命令回顯", "eyebrow"))
+        self.echo = kv_grid(["送出 p", "送出 v", "Kp／Kd", "τ_ff", "driver 暫存 p", "追蹤誤差"], d, cols=1)
+        d.addWidget(rule())
+        d.addWidget(label("回授（原始值）", "eyebrow"))
+        self.fb = kv_grid(["速度", "力矩", "MOS 溫度", "馬達溫度", "錯誤碼", "回授年齡"], d)
+        self.state_text = label("", "caption", wrap=True)
+        d.addWidget(self.state_text)
+        b.addWidget(self.details)
+        self.more.toggled.connect(self.set_details)
+        self.set_details(False)
+        lay.addWidget(self.body)
+        lay.addStretch(1)
+
+    def set_details(self, on: bool) -> None:
+        if self.more.isChecked() != on:
+            self.more.setChecked(on)   # re-enters through toggled
+            return
+        self.more.setIcon(theme.icon("chevron" if on else "chevron_right", T["text_secondary"]))
+        self.details.setVisible(on)
+
+
+class CurveDrawer(QFrame):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("bar", "bottom")
+        self.setFixedHeight(200)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SP["s"], SP["s"], SP["s"], SP["s"])
+        lay.setSpacing(SP["s"])
+        self.pos = StripChart("位置 原始 p", "rad", [("actual", "實際"), ("command", "送出"), ("target", "目標")])
+        self.vel = StripChart("速度", "rad/s", [("actual", "實際"), ("command", "送出")])
+        self.tau = StripChart("力矩", "Nm", [("actual", "實際")])
+        self.imu = StripChart("IMU 姿態", "°", [("roll", "roll"), ("pitch", "pitch")])
+        for c, stretch in ((self.pos, 3), (self.vel, 2), (self.tau, 2), (self.imu, 2)):
+            lay.addWidget(c, stretch)
+
+
+# ---- other pages ---------------------------------------------------------------------------------
+class TablePage(QWidget):
+    HEAD = ["關節", "slot", "ID", "狀態（driver 原文）", "回授年齡", "p (rad)", "v (rad/s)", "τ (Nm)", "MOS 原始",
+            "馬達 原始", "錯誤碼", "Enable 要求", "driver 暫存命令"]
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["s"])
+        head = QHBoxLayout()
+        t = label("12 關節總表", "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        head.addWidget(t)
+        self.note = label("", "caption")
+        head.addWidget(self.note, 1)
+        lay.addLayout(head)
+        lay.addWidget(label("數值是 driver 回報的關節座標（direction／zero_offset 未設定時＝原始值）。沒有新鮮回授的列顯示「—」與年齡，"
+                            "不顯示舊值。溫度是原始值，換算 UNKNOWN。", "reason", wrap=True))
+        self.table = table(self.HEAD)
+        lay.addWidget(self.table, 1)
+
+
+class DiagPage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        inner = QWidget()
+        inner.setObjectName("root")
+        scroll.setWidget(inner)
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["l"])
+        row = QHBoxLayout()
+        row.setSpacing(SP["l"])
+        bus, bl = card("匯流排")
+        self.bus = kv_grid(["backend", "介面", "TX policy", "TX 授權", "operstate", "CAN 狀態", "bitrate", "RX／TX 頻率",
+                            "RX／TX 總數", "bus_error_count", "RX／TX 錯誤", "RX／TX 丟棄"], bl)
+        bl.addWidget(label("計數器：driver 讀不到介面統計時也填 0；gs_usb 沒有 berr 計數（HANDOFF §2.7）。", "reason", wrap=True))
+        row.addWidget(bus, 1)
+        tim, tl = card("時序")
+        self.timing = kv_grid(["/motor_status 間隔", "最後一筆", "時間戳差", "IMU 最後一筆", "命令實際重送率"], tl, cols=1)
+        tl.addWidget(label("時間戳差＝GUI 收到時的本機時間 − driver 訊息時間戳，含兩台機器的時鐘差（未知）。", "reason", wrap=True))
+        tl.addWidget(label("service 往返延遲（GUI 量測，中位數／最大／次數）", "section"))
+        self.rtt = label("尚無呼叫", "caption", wrap=True)
+        self.rtt.setFont(theme.number_font(FS["caption"], QFont.Weight.Normal))
+        tl.addWidget(self.rtt)
+        tl.addStretch(1)
+        row.addWidget(tim, 1)
+        lay.addLayout(row)
+        poll, pl = card("安全輪詢")
+        pl.addWidget(label("/motor/safe_feedback_poll：driver 以每顆 5 Hz 只送 FD 取得回授。FD 會放力矩，承重的腿會掉；"
+                           "先確認沒有馬達承重。出力中停用。", "secondary", wrap=True))
+        prow = QHBoxLayout()
+        self.poll_on = QPushButton("開始安全輪詢（送 FD）")
+        self.poll_off = QPushButton("停止安全輪詢")
+        for btn in (self.poll_on, self.poll_off):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            prow.addWidget(btn)
+        prow.addStretch(1)
+        pl.addLayout(prow)
+        self.poll_reason = label("", "reason", wrap=True)
+        pl.addWidget(self.poll_reason)
+        lay.addWidget(poll)
+        mot, ml = card("每顆回授")
+        ml.addWidget(label("估計頻率＝每秒回授年齡重設的次數，由 GUI 從 /motor_status 推算，上限是發布頻率（50 Hz）。", "reason",
+                           wrap=True))
+        self.motors = table(["關節", "ID", "online", "回授年齡", "估計回授頻率", "狀態（driver 原文）"])
+        self.motors.setFixedHeight(12 * 28 + 40)
+        self.motors.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        ml.addWidget(self.motors)
+        lay.addWidget(mot)
+        raw, rl = card("/diagnostics 原始鍵值")
+        self.raw = table(["項目", "鍵", "值"])
+        self.raw.setMinimumHeight(260)
+        rl.addWidget(self.raw)
+        lay.addWidget(raw)
+
+
+class ImuPage(QWidget):
+    """Nine IMU values, per-topic rate and age, four strip charts. Never shows an old value as current."""
+
+    GROUPS = [("euler", "姿態", "/imu/euler", "°", ["roll（x）", "pitch（y）", "yaw（z）"]),
+              ("gyro", "角速度", "/imu/data", "°/s", ["x", "y", "z"]),
+              ("accel", "線加速度", "/imu/data", "m/s²", ["x", "y", "z"])]
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["m"])
+        head = QHBoxLayout()
+        t = label("IMU", "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        head.addWidget(t)
+        head.addWidget(Chip("軸向暫定 PROVISIONAL", "caution", "warn"))
+        head.addStretch(1)
+        self.source = Chip()
+        head.addWidget(self.source)
+        lay.addLayout(head)
+        lay.addWidget(label("HI14 的安裝方向未驗證：軸的順序與正負假設 REP-103（x 前、y 左、z 上），和 3D 視窗的紅 x／綠 y／藍 z "
+                            "軸標相同。yaw 不轉 3D 模型，只在數字與曲線裡。角速度由 /imu/data 的 rad/s 換算成 °/s；"
+                            "線加速度照 m/s² 顯示，靜止時 z 預期約 +9.81（未驗證）。", "reason", wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(SP["l"])
+        self.state: dict[str, Chip] = {}
+        self.values: dict[str, list[QLabel]] = {}
+        for key, title, topic, unit, axes in self.GROUPS:
+            f, fl = card()
+            h = QHBoxLayout()
+            tt = label(title, "title")
+            tt.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+            h.addWidget(tt)
+            tp = label(f"{topic}・{unit}", "caption")
+            h.addWidget(tp)
+            h.addStretch(1)
+            fl.addLayout(h)
+            self.state[key] = Chip()
+            # fixed box: the age text changes every refresh; a resizing chip relayouts and repaints the whole page
+            self.state[key].setFixedWidth(math.ceil(max(theme.chip_width(t, "info") for t in (
+                "正常・888 Hz（估計）・8888 ms 前", "無資料・888.8 秒沒有更新", "無資料・從未收到"))))
+            fl.addWidget(self.state[key], 0, Qt.AlignmentFlag.AlignLeft)
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(SP["m"])
+            grid.setVerticalSpacing(SP["xs"])
+            vals = []
+            for r, name in enumerate(axes):
+                grid.addWidget(label(name, "secondary"), r, 0)
+                v = QLabel("—")
+                v.setFont(theme.number_font(FS["title"], QFont.Weight.Medium))
+                v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                v.setFixedWidth(v.fontMetrics().horizontalAdvance("−8888.888") + 4)   # no relayout per new value
+                grid.addWidget(v, r, 1, Qt.AlignmentFlag.AlignRight)
+                grid.addWidget(label(unit, "caption"), r, 2)
+                vals.append(v)
+            grid.setColumnStretch(1, 1)
+            fl.addLayout(grid)
+            self.values[key] = vals
+            row.addWidget(f, 1)
+        lay.addLayout(row)
+        charts = QGridLayout()
+        charts.setSpacing(SP["s"])
+        self.att = StripChart("姿態 roll／pitch", "°", [("roll", "roll"), ("pitch", "pitch")])
+        self.yaw = StripChart("航向 yaw", "°", [("yaw", "yaw")], y_range=(-180.0, 180.0))
+        self.gyro = StripChart("角速度", "°/s", [("x", "x"), ("y", "y"), ("z", "z")])
+        self.accel = StripChart("線加速度", "m/s²", [("x", "x"), ("y", "y"), ("z", "z")])
+        for i, c in enumerate((self.att, self.yaw, self.gyro, self.accel)):
+            charts.addWidget(c, i // 2, i % 2)
+        lay.addLayout(charts, 1)
+        lay.addWidget(label("曲線：畫面以 20 Hz 取樣、10 秒；資料中斷就斷線，不內插；yaw 跨 ±180° 時斷開。線加速度 z 約 9.81，"
+                            "x／y 在同一軸上會被壓扁，精確值看上方數字。頻率＝GUI 最近 2 秒收到的筆數（估計）。", "reason",
+                            wrap=True))
+
+
+class AdvancedPage(QWidget):
+    FIELDS = [("position", "位置 p", "rad", -100.0, 100.0, 4), ("velocity", "速度 v", "rad/s", -100.0, 100.0, 3),
+              ("kp", "Kp", "", 0.0, 1000.0, 2), ("kd", "Kd", "", 0.0, 100.0, 2),
+              ("torque_ff", "τ_ff", "Nm", -100.0, 100.0, 3)]
+
+    def __init__(self, joints: list[str], parent=None) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["l"])
+        form, fl = card("Raw MIT 五參數")
+        fl.addWidget(label("五個值都由 driver 驗證（限位、Kp／Kd／速度／力矩上限、回授新鮮度），被拒時顯示原文。"
+                           "位置以每秒最多 15° 從目前位置跟上（不跳）。mode＝RAW_MIT。", "secondary", wrap=True))
+        jrow = QHBoxLayout()
+        jrow.addWidget(label("關節", "section"))
+        self.combo = QComboBox()
+        self.combo.setView(QListView())
+        for j in joints:
+            self.combo.addItem(f"{short(j)}　{joint_zh(j)}", j)
+        jrow.addWidget(self.combo, 1)
+        fl.addLayout(jrow)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(SP["m"])
+        grid.setVerticalSpacing(SP["s"])
+        self.spins: dict[str, QDoubleSpinBox] = {}
+        for r, (key, name, unit, lo, hi, digits) in enumerate(self.FIELDS):
+            grid.addWidget(label(name, "secondary"), r, 0)
+            sb = QDoubleSpinBox()
+            sb.setRange(lo, hi)
+            sb.setDecimals(digits)
+            sb.setSingleStep(10 ** -min(digits, 2))
+            sb.setFont(theme.number_font(FS["body"], QFont.Weight.Normal))
+            sb.setKeyboardTracking(False)
+            grid.addWidget(sb, r, 1)
+            grid.addWidget(label(unit, "caption"), r, 2)
+            self.spins[key] = sb
+        self.spins["kp"].setValue(STIFFNESS["soft"][0])
+        self.spins["kd"].setValue(STIFFNESS["soft"][1])
+        fl.addLayout(grid)
+        self.load_pos = QPushButton("位置帶入目前值")
+        fl.addWidget(self.load_pos, 0, Qt.AlignmentFlag.AlignLeft)
+        self.pos_note = label("", "reason", wrap=True)
+        fl.addWidget(self.pos_note)
+        fl.addWidget(rule())
+        mrow = QHBoxLayout()
+        self.mode = Segmented([("preview", "預覽"), ("live", "即時")], "preview")
+        mrow.addWidget(label("模式", "section"))
+        mrow.addWidget(self.mode, 1)
+        fl.addLayout(mrow)
+        self.confirm = HoldButton("按住 1 秒：讓這顆出力")
+        self.confirm.setMinimumHeight(38)
+        fl.addWidget(self.confirm)
+        self.send = QPushButton("送出並保持（20 Hz）")
+        self.send.setProperty("kind", "primary")
+        self.send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        fl.addWidget(self.send)
+        self.reason = label("", "reason", wrap=True)
+        fl.addWidget(self.reason)
+        fl.addStretch(1)
+        lay.addWidget(form, 1)
+        echo, el = card("命令回顯")
+        self.out_state = Chip()
+        el.addWidget(self.out_state)
+        self.echo = kv_grid(["送出 p", "送出 v", "送出 Kp", "送出 Kd", "送出 τ_ff", "mode",
+                             "driver 暫存 p", "driver 暫存 Kp／Kd", "實際 p", "追蹤誤差", "實際 v", "實際 τ"], el, cols=1)
+        self.flags = label("", "caption", wrap=True)
+        el.addWidget(self.flags)
+        el.addStretch(1)
+        lay.addWidget(echo, 1)
+
+
+class LogPage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["s"])
+        t = label("操作日誌", "title")
+        t.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
+        lay.addWidget(t)
+        self.path = label("", "secondary", wrap=True)
+        self.path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.path)
+        lay.addWidget(label("每天一個 JSON Lines 檔；記進出即時、確認、enable／disable、送出目標、回覆（原文）、被拒、急停、釋放。"
+                            "不記每次 20 Hz 重送。不是證據：整理後由操作員新增到 docs/evidence/。", "reason", wrap=True))
+        self.table = table(["時間", "事件", "關節", "service", "結果", "來源", "訊息"])
+        lay.addWidget(self.table, 1)
+
+
+# ---- main window -----------------------------------------------------------------------------------
+class MainWindow(QMainWindow):
+    event_signal = Signal(object)
+
+    def __init__(self, source: BaseSource, *, oplog: OpLog | None = None, view_factory=build_views) -> None:
+        super().__init__()
+        self.setWindowTitle(f"DEXMART 四足 — 操作介面（{source.label}）")
+        self.setMinimumSize(1280, 720)
+        self.source = source
+        self.oplog = oplog or OpLog(source=source.label)
+        self.controller = LiveController(source.send_enable, source.send_command, source.send_estop,
+                                         self.event_signal.emit)
+        source.set_ticker(self.controller.tick)
+        if source.label == "ROS":
+            source.observer = self.controller.observe   # freshness judged on the executor thread, not on Qt
+        self.event_signal.connect(self._on_event)
+        source.status.connect(self._on_status)
+        source.imu.connect(self._on_imu)
+        source.imu_data.connect(self._on_imu_data)
+        source.diagnostics.connect(self._on_diag)
+        self.status: DriverStatus | None = None
+        self.imu_view: ImuView | None = None
+        self.imu_data: ImuDataView | None = None
+        self.imu_times: deque = deque(maxlen=400)        # receive times, for the rate estimate
+        self.imu_data_times: deque = deque(maxlen=400)
+        self._last_yaw: float | None = None
+        self.diag_rows: list = []
+        self.intervals = deque(maxlen=200)
+        self.stamp_diff: float | None = None
+        self.fb_events: dict[str, deque] = {}
+        self._prev_age: dict[str, float] = {}
+        self.log_rows: deque = deque(maxlen=300)
+        self.page = "pose"
+        try:
+            self.urdf = UrdfModel()
+            self.joints = self.urdf.revolute
+        except Exception as exc:  # the model file itself is unreadable: no preview ranges, other pages still work
+            self.urdf, self.joints = None, []
+            self.urdf_error = f"{type(exc).__name__}: {exc}"
+        self.target = {j: 0.0 for j in self.joints}
+        self.selected: str | None = "FR_calf_joint" if "FR_calf_joint" in self.joints else None
+        self.view_error = None
+        self.assets = self.target_view = None
+        try:
+            if self.urdf is None:
+                raise RuntimeError(self.urdf_error)
+            self.assets, self.target_view = view_factory()
+        except Exception as exc:  # VTK import, EGL/GL, meshes: show it verbatim, keep the window
+            self.view_error = f"{type(exc).__name__}: {exc}"
+        self._target_key = None
+        self._details_held = False
+        self._build()
+        self._shortcuts()
+        self.timer = QTimer(self)
+        self.timer.setInterval(50)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.timeout.connect(self._sample_imu)   # curves sample on the 20 Hz timer only, not on every refresh()
+        self.timer.start()
+        if source.error:
+            self.event_signal.emit({"event": "source_error", "success": False, "origin": "GUI",
+                                    "message": f"ROS 無法啟動：{source.error}"})
+        self.refresh()
+
+    # ---- layout ------------------------------------------------------------------------------------
+    def _build(self) -> None:
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.rail = NavRail()
+        self.rail.changed.connect(self.set_page)
+        outer.addWidget(self.rail)
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        outer.addLayout(col, 1)
+        self.top = TopBar()
+        self.top.release.clicked.connect(lambda: self.release("釋放（按鈕）"))
+        self.top.stop.clicked.connect(self.software_estop)
+        col.addWidget(self.top)
+        self.live_banner = Banner("warning", "warn", "即時模式：拖移目標窗或按「送出」會送命令，每秒最多 15° 跟上。　Esc 釋放　F12 急停",
+                                  "回到預覽")
+        self.live_banner.action.clicked.connect(lambda: self.release("回到預覽"))
+        self.estop_banner = Banner("danger", "lock", "軟體急停已鎖住（不是實體急停）：driver 拒絕 Enable 與命令。確認安全後才重設。")
+        reset = HoldButton("按住 1 秒：重設急停", kind="danger")
+        reset.setMinimumSize(190, 34)
+        reset.confirmed.connect(self.controller.reset_estop)
+        self.estop_banner.set_action(reset)
+        self.log_banner = Banner("warning", "warn", "")
+        for b in (self.live_banner, self.estop_banner, self.log_banner):
+            col.addWidget(b)
+            b.hide()
+        self.pages = QStackedWidget()
+        col.addWidget(self.pages, 1)
+        self.reply = ReplyBar(self.source.label)
+        col.addWidget(self.reply)
+        self.pose_page = self._build_pose()
+        self.table_page = TablePage()
+        self.diag_page = DiagPage()
+        self.diag_page.poll_on.clicked.connect(lambda: self.poll(True))
+        self.diag_page.poll_off.clicked.connect(lambda: self.poll(False))
+        self.adv_page = AdvancedPage(self.joints)
+        self._wire_advanced()
+        self.log_page = LogPage()
+        self.imu_page = ImuPage()
+        self.imu_page.source.set(self.source.label, "neutral")
+        self.page_widgets = {"pose": self.pose_page, "table": self.table_page, "diag": self.diag_page,
+                             "imu": self.imu_page, "advanced": self.adv_page, "log": self.log_page}
+        for w in self.page_widgets.values():
+            self.pages.addWidget(w)
+
+    def _build_pose(self) -> QWidget:
+        page = QWidget()
+        body = QHBoxLayout(page)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        stage = QWidget()
+        sl = QVBoxLayout(stage)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        strip = QFrame()
+        strip.setProperty("bar", "top")
+        tb = QHBoxLayout(strip)
+        tb.setContentsMargins(SP["m"], SP["s"], SP["m"], SP["s"])
+        tb.setSpacing(SP["s"])
+        self.views_seg = Segmented(list(QUICK_VIEWS.items()), "oblique")
+        self.views_seg.changed.connect(self.quick_view)
+        tb.addWidget(self.views_seg)
+        self.reset_btn = QToolButton()
+        self.reset_btn.setText("重置")
+        self.reset_btn.setIcon(theme.icon("reset", T["text_secondary"]))
+        self.reset_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for k, v in (("seg", True), ("first", True), ("last", True)):
+            self.reset_btn.setProperty(k, v)
+        self.reset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.reset_btn.clicked.connect(self.reset_view_and_target)
+        tb.addWidget(self.reset_btn)
+        # also the toolbar's spring: Ignored width, so the reason can never widen the toolbar (8 px slack at 1280)
+        self.reset_reason = label("", "reason")
+        self.reset_reason.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        tb.addWidget(self.reset_reason, 1)
+        self.curve_btn = QToolButton()
+        self.curve_btn.setCheckable(True)
+        self.curve_btn.setText("曲線")
+        self.curve_btn.setIcon(theme.icon("poll", T["text_secondary"], T["accent"]))
+        self.curve_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for k, v in (("seg", True), ("first", True), ("last", True)):
+            self.curve_btn.setProperty(k, v)
+        self.curve_btn.setToolTip("選中關節的位置／速度／力矩與 IMU（10 秒）；留在本頁，即時中也能看")
+        tb.addWidget(self.curve_btn)
+        self.presets = QToolButton()
+        self.presets.setText("目標姿勢")
+        self.presets.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        pm = QMenu(self.presets)
+        pm.addAction("全部目標＝實際", self.reset_target)
+        pm.addAction("站立（數值待定）").setEnabled(False)
+        pm.addAction("趴下（數值待定）").setEnabled(False)
+        self.presets.setMenu(pm)
+        self.presets.setToolTip("只改目標預覽，不送命令")
+        tb.addWidget(self.presets)
+        self.mode_seg = Segmented([("preview", "預覽"), ("live", "即時")], "preview")
+        self.mode_seg.changed.connect(self.mode_clicked)
+        tb.addWidget(self.mode_seg)
+        sl.addWidget(strip)
+        if self.view_error is None:
+            tv = self.target_view
+            sl.addWidget(tv, 1)
+            tv.set_background(T["scene_target_top"], T["scene_target_bottom"])
+            tv.jointClicked.connect(self.select)
+            tv.cameraChanged.connect(self._camera_moved)
+            tv.jointDragged.connect(self._dragged)
+            tv.dragFinished.connect(self._drag_done)
+        else:
+            holder = QWidget()
+            hl = QVBoxLayout(holder)
+            hl.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+            self.degraded = DegradedCard(self.view_error)
+            hl.addWidget(self.degraded)
+            sl.addWidget(holder, 1)
+            for w in (self.views_seg,):
+                w.hide()   # meaningless without 3D (hidden, not disabled: no palette-derived disabled icons)
+        self.curves = CurveDrawer()
+        self.curves.hide()
+        self.curve_btn.toggled.connect(self.curves.setVisible)
+        sl.addWidget(self.curves)
+        body.addWidget(stage, 7)
+        self.inspector = Inspector(self.joints)
+        ins = self.inspector
+        ins.combo.currentIndexChanged.connect(lambda i: self.select(ins.combo.itemData(i)))
+        ins.slider.targetChanged.connect(lambda v: self.selected and self.set_target(self.selected, v))
+        ins.target.edited.connect(self._typed)
+        ins.sync.clicked.connect(self.sync_target)
+        ins.confirm.confirmed.connect(lambda: self.selected and self.controller.confirm_enable(self.selected))
+        ins.send.clicked.connect(self.send_target)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(ins)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel = QFrame()
+        panel.setProperty("bar", "inspector")
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(scroll)
+        panel.setMinimumWidth(330)
+        panel.setMaximumWidth(380)
+        body.addWidget(panel, 3)
+        return page
+
+    def _wire_advanced(self) -> None:
+        a = self.adv_page
+        a.combo.currentIndexChanged.connect(lambda _i: self._adv_load_position())
+        a.load_pos.clicked.connect(self._adv_load_position)
+        a.mode.changed.connect(self.mode_clicked)
+        a.confirm.confirmed.connect(lambda: self.controller.confirm_enable(a.combo.currentData()))
+        a.send.clicked.connect(self._adv_send)
+        idx = a.combo.findData("FR_calf_joint")
+        a.combo.setCurrentIndex(max(idx, 0))
+
+    def _shortcuts(self) -> None:
+        self.keys = GlobalKeys(lambda: self.release("釋放（Esc）"), self.software_estop, self)
+        QApplication.instance().installEventFilter(self.keys)
+
+    # ---- data in -----------------------------------------------------------------------------------
+    def _on_status(self, s: DriverStatus) -> None:
+        if self.status is not None:
+            self.intervals.append(s.received - self.status.received)
+        self.stamp_diff = time.time() - s.stamp
+        for joint, mv in s.motors.items():
+            age = mv.feedback_age
+            prev = self._prev_age.get(joint)
+            if age is not None and prev is not None and age < prev:
+                self.fb_events.setdefault(joint, deque(maxlen=200)).append(s.received)
+            if age is not None:
+                self._prev_age[joint] = age
+        self.status = s
+        if self.source.observer is None:   # the ROS source already fed the controller on its own thread
+            self.controller.observe(s)
+
+    def _on_imu(self, v: ImuView) -> None:
+        if not all(math.isfinite(x) for x in v.rpy_deg):
+            return   # NaN/inf from any publisher counts as not received: it goes stale, never shown or drawn
+        self.imu_view = v
+        self.imu_times.append(v.received)
+
+    def _on_imu_data(self, v: ImuDataView) -> None:
+        if not all(math.isfinite(x) for x in v.gyro_dps + v.accel):
+            return
+        self.imu_data = v
+        self.imu_data_times.append(v.received)
+
+    def _on_diag(self, rows: list) -> None:
+        self.diag_rows = rows
+
+    def _on_event(self, ev: dict) -> None:
+        if not self.oplog.write(ev):   # sticky: the operator must see that records went missing
+            self.log_failed = getattr(self, "log_failed", 0) + 1
+            self.log_banner.setVisible(True)
+            self.log_banner.msg.setText(f"操作日誌寫入失敗，累計 {self.log_failed} 筆沒寫入（GUI 照常運作；"
+                                        f"重開 GUI 才清除）：{self.oplog.error}")
+        self.log_rows.appendleft((time.strftime("%H:%M:%S"), ev))
+        if ev["event"] in ("reply", "refused", "estop", "release", "source_error"):
+            self.reply.show_event(ev)
+        if self.page == "log":
+            self._refresh_log()
+
+    # ---- state helpers -----------------------------------------------------------------------------
+    def now(self) -> float:
+        return time.monotonic()
+
+    def mv(self, joint: str | None):
+        return self.status.motors.get(joint) if self.status is not None and joint else None
+
+    def fresh_status(self) -> bool:
+        return self.controller.status_fresh()
+
+    def actual(self, joint: str) -> float | None:
+        if not self.fresh_status():
+            return None
+        mv = self.mv(joint)
+        if mv is None or not mv.fresh:
+            return None
+        return self.controller.anchors.actual(joint, self.status)
+
+    def preview_range(self, joint: str) -> tuple[float, float]:
+        j = self.urdf.joints[joint]
+        return j.lower, j.upper
+
+    def sendable_range(self, joint: str):
+        mv = self.mv(joint)
+        a = self.controller.anchors.map.get(joint)
+        if mv is None or a is None or self.actual(joint) is None:
+            return None
+        lo, hi = self.preview_range(joint)
+        return raw_delta_range(lo, hi, mv.min_position, mv.max_position, *a)
+
+    # ---- actions (preview) ------------------------------------------------------------------------
+    def select(self, joint) -> None:
+        self.selected = joint
+        for c in self.curves.pos, self.curves.vel, self.curves.tau:
+            c.clear()
+        self.refresh()
+
+    def set_target(self, joint: str, value: float) -> None:
+        """Preview only. Never sends (the commit path is _dragged / send_target / confirm)."""
+        self.target[joint] = clamp(value, *self.preview_range(joint))
+        self.selected = joint
+        self.refresh()
+
+    def _typed(self, rad: float) -> None:
+        if self.selected:
+            self.set_target(self.selected, rad)
+
+    def sync_target(self) -> None:
+        j = self.selected
+        mv = self.mv(j)
+        if not j or mv is None or not mv.fresh or not self.fresh_status() or self.controller.held == j:
+            return
+        a = self.actual(j)
+        if a is None:   # after a gap: re-anchor so that actual := current target (explicit operator action)
+            self.controller.realign(j, self.target[j], mv.position)
+        else:
+            self.target[j] = a
+        self.refresh()
+
+    def reset_target(self) -> None:
+        for j in self.joints:
+            a = self.actual(j)
+            self.target[j] = a if a is not None else self.target[j]
+        self.refresh()
+
+    def reset_view_and_target(self) -> None:
+        """Preview only, never sends: camera back to the oblique view, target = actual where known, else 0 deg.
+
+        Joints without fresh feedback and an anchor go to the URDF zero; the anchor itself is not touched
+        (re-aligning stays the explicit 「目標＝實際」 action). Refused while a joint holds or an Enable is pending.
+        """
+        c = self.controller
+        if c.held or c.pending:
+            return
+        if self.target_view is not None:
+            self.quick_view("oblique")
+        for j in self.joints:
+            a = self.actual(j)
+            self.target[j] = 0.0 if a is None else a
+        self.refresh()
+
+    # ---- actions (explicit triggers into the commit path) -----------------------------------------
+    def _dragged(self, joint: str, q: float) -> None:
+        self.set_target(joint, q)
+        if self.controller.live:
+            self.controller.commit(joint, self.target[joint])
+
+    def _drag_done(self, joint: str) -> None:
+        if self.controller.live:
+            self.controller.commit(joint, self.target[joint], final=True)
+
+    def send_target(self) -> None:
+        if self.selected:
+            self.controller.commit(self.selected, self.target[self.selected], final=True)
+
+    def _adv_send(self) -> None:
+        a = self.adv_page
+        v = {k: sb.value() for k, sb in a.spins.items()}
+        self.controller.commit_raw(a.combo.currentData(), v["position"], v["velocity"], v["kp"], v["kd"], v["torque_ff"])
+
+    def _adv_load_position(self) -> None:
+        a = self.adv_page
+        mv = self.mv(a.combo.currentData())
+        ok = mv is not None and mv.fresh and self.fresh_status()
+        a.spins["position"].setEnabled(ok)
+        if ok:
+            a.spins["position"].setValue(mv.position)
+            a.pos_note.setText(f"位置預設＝目前原始 p（{num(mv.position, 4)} rad）")
+        else:
+            a.pos_note.setText("沒有新鮮回授：位置欄停用，不給預設值（不會用 0.000）。先到診斷頁開安全輪詢。")
+
+    def mode_clicked(self, key: str) -> None:
+        if key == "live" and self.controller.live:
+            self.refresh()   # already live: never reopen the entry dialog over a holding joint
+            return
+        if key == "preview":
+            self.release("回到預覽")
+            return
+        reason = self.controller.why_not_live()
+        if reason:
+            self.event_signal.emit({"event": "refused", "service": "即時模式", "success": False, "origin": "GUI",
+                                    "message": reason})
+            self.refresh()
+            return
+        joint = self.selected if self.page == "pose" else self.adv_page.combo.currentData()
+        act = self.actual(joint) if joint else None
+        tgt = self.target.get(joint) if joint else None
+        dlg = LiveEntryDialog(joint, "—" if act is None else deg(act), "—" if tgt is None else deg(tgt),
+                              "" if act is not None else "這顆目前沒有新鮮回授：出力前先到診斷頁開安全輪詢。", self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.controller.page = self.page
+            if self.controller.enter_live(dlg.gap_mode) is None and dlg.gap_mode == "sync":
+                self.reset_target()
+        self.refresh()
+
+    def release(self, reason: str) -> None:
+        self.controller.release_all(reason)
+        self.refresh()
+
+    def software_estop(self) -> None:
+        self.controller.estop()
+        self.refresh()
+
+    def poll(self, on: bool) -> None:
+        if on and (self.controller.held or self.controller.pending):
+            return
+        self.event_signal.emit({"event": "poll", "service": "/motor/safe_feedback_poll", "success": True,
+                                "origin": "GUI", "message": "開始安全輪詢" if on else "停止安全輪詢"})
+
+        def done(ok: bool, message: str) -> None:
+            self.event_signal.emit({"event": "reply", "service": "/motor/safe_feedback_poll", "success": ok,
+                                    "origin": "driver", "message": message})
+
+        if not self.source.send_poll(on, done):
+            self.event_signal.emit({"event": "reply", "service": "/motor/safe_feedback_poll", "success": False,
+                                    "origin": "GUI", "message": "service 不可用"})
+
+    def set_page(self, key: str) -> None:
+        if key == self.page:
+            return
+        c = self.controller
+        if c.live or c.held or c.pending or c.enabled:
+            self.release(f"換頁（{self.page} → {key}）")
+        self.page = key
+        c.page = key
+        self.rail.buttons[key].setChecked(True)
+        self.pages.setCurrentWidget(self.page_widgets[key])
+        self.top.title.setText({"pose": "姿勢控制", "table": "關節總表", "diag": "時序與匯流排診斷",
+                                "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌"}[key])
+        if key == "pose":
+            c.new_page_entry()
+            self.target = {j: 0.0 for j in self.joints}   # page entry: target = actual (anchor q=0 <-> p)
+        if key == "advanced":
+            self._adv_load_position()
+        if key == "log":
+            self._refresh_log()
+        self.refresh()
+
+    # ---- 3D camera ---------------------------------------------------------------------------------
+    def quick_view(self, name: str) -> None:
+        if self.target_view is None:
+            return
+        self.views_seg.buttons[name].setChecked(True)
+        self.target_view.set_quick_view(name)
+
+    def _camera_moved(self) -> None:
+        if self.target_view._preset is None:   # the toolbar must not keep claiming 「斜前方」 after an orbit/pan/zoom
+            g = self.views_seg.group
+            g.setExclusive(False)
+            for b in self.views_seg.buttons.values():
+                b.setChecked(False)
+            g.setExclusive(True)
+
+    # ---- refresh (20 Hz, coalesced) ----------------------------------------------------------------
+    def refresh(self) -> None:
+        self.controller.gui_heartbeat = self.controller.clock()   # the 20 Hz tick releases if this stops
+        now = self.now()
+        self._refresh_top(now)
+        if self.page == "pose":
+            self._refresh_pose(now)
+        elif self.page == "table":
+            self._refresh_table(now)
+        elif self.page == "diag":
+            self._refresh_diag(now)
+        elif self.page == "advanced":
+            self._refresh_advanced(now)
+        elif self.page == "imu":
+            self._refresh_imu(now)
+
+    def _imu_fresh(self, now: float) -> bool:
+        return self.imu_view is not None and now - self.imu_view.received <= IMU_STALE_S
+
+    def _imu_data_fresh(self, now: float) -> bool:
+        return self.imu_data is not None and now - self.imu_data.received <= IMU_STALE_S
+
+    def _sample_imu(self) -> None:
+        now, p = self.now(), self.imu_page
+        e = self.imu_view.rpy_deg if self._imu_fresh(now) else None
+        d = self.imu_data if self._imu_data_fresh(now) else None
+        if e is not None and self._last_yaw is not None and abs(e[2] - self._last_yaw) > 180.0:
+            p.yaw.add(now, {"yaw": None})   # wrapped through +-180: break the line, no vertical jump
+        self._last_yaw = None if e is None else e[2]
+        p.att.add(now, {"roll": e and e[0], "pitch": e and e[1]})
+        p.yaw.add(now, {"yaw": e and e[2]})
+        p.gyro.add(now, dict(zip("xyz", d.gyro_dps)) if d else {})
+        p.accel.add(now, dict(zip("xyz", d.accel)) if d else {})
+        if self.page == "imu":
+            for c in (p.att, p.yaw, p.gyro, p.accel):
+                c.update()
+
+    def _refresh_top(self, now: float) -> None:
+        top, s, c = self.top, self.status, self.controller
+        fresh = self.fresh_status()
+        mock = self.source.label == "MOCK"
+        conn_ok = fresh and not self.source.error
+        if self.source.error:
+            top.conn.set("ROS 無法啟動", "danger", "plug")
+            top.conn.setToolTip(self.source.error)
+        elif not fresh:
+            age = "無" if s is None else f"{s.age(now):.1f} 秒"
+            top.conn.set(f"離線・無 /motor_status {age}", "stale", "plug")
+        else:
+            iface = f"・{s.interface}" if s.interface else ""
+            top.conn.set(f"{'模擬 driver（MOCK）' if mock else 'ROS'}・backend {s.backend}{iface}", "neutral", "plug")
+        tx_ok = fresh and s.tx_policy in NON_MOVING     # unknown is abnormal, never folded into 「正常」
+        estop_ok = fresh and not s.estop
+        imu_ok = self._imu_fresh(now)
+        if fresh:
+            top.tx.set(f"TX {s.tx_policy}", "neutral" if tx_ok else "warning", None if tx_ok else "warn")
+            top.estop.set("急停已鎖住" if s.estop else "急停未鎖", "danger" if s.estop else "neutral",
+                          "lock" if s.estop else None)
+        else:
+            top.tx.set("TX 未知", "stale")
+            top.estop.set("急停狀態未知", "stale")
+        if c.held:
+            top.mode.set(f"出力中 {slot_joint(c.held)}", "warning", "warn")
+        elif c.live:
+            top.mode.set("即時", "warning", "warn")
+        else:
+            top.mode.set("預覽", "neutral")
+        if imu_ok:
+            top.imu.set("IMU 正常", "neutral", "imu")
+        else:
+            age = "從未收到" if self.imu_view is None else f"{now - self.imu_view.received:.1f} 秒"
+            top.imu.set(f"IMU 無資料 {age}", "stale", "imu")
+        ok = {top.conn: conn_ok, top.tx: tx_ok, top.estop: estop_ok, top.imu: imu_ok}
+        for chip, good in ok.items():
+            chip.setVisible(not good)                   # an abnormal item always has its own chip
+        all_ok = all(ok.values())
+        if any(ok.values()):   # the normal items fold into one quiet chip; MOCK / backend stays on screen
+            where = "MOCK" if mock else (f"backend {s.backend}" if fresh else "ROS")
+            top.system.set(f"{'系統正常' if all_ok else '其餘正常'}・{where}", "neutral", "check" if all_ok else None)
+            top.system.setToolTip("\n".join(f"{chip._text}" for chip, good in ok.items() if good))
+        top.system.setVisible(any(ok.values()))
+        self.live_banner.setVisible(c.live)
+        self.live_banner.msg.setText(
+            ("即時模式：按「送出並保持」會送 Raw MIT 命令，位置每秒最多 15° 跟上。" if self.page == "advanced" else
+             "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 釋放　F12 急停")
+        self.estop_banner.setVisible(fresh and s.estop)
+        live_btn = self.mode_seg.buttons["live"], self.adv_page.mode.buttons["live"]
+        for seg in (self.mode_seg, self.adv_page.mode):
+            seg.buttons["live" if c.live else "preview"].setChecked(True)
+        why = c.why_not_live()
+        for b in live_btn:
+            b.setEnabled(c.live or why is None)
+            b.setToolTip(f"不能進入即時：{why}" if why and not c.live else "進入即時模式（要按住 1 秒確認）")
+
+    def _refresh_pose(self, now: float) -> None:
+        c = self.controller
+        busy = c.held or c.pending
+        why = (f"出力中（{slot_joint(c.held)}）：先按 Esc 釋放" if c.held else
+               f"等待 driver 回覆 {slot_joint(c.pending)} 的 Enable" if c.pending else "")
+        self.reset_btn.setEnabled(not busy)
+        # short visible reason (the toolbar has no room at 1280 px); the tooltip and the top chip carry the rest.
+        # 「目標姿勢」 is a preview action like reset: hidden while busy, which also frees the room for the reason.
+        self.reset_reason.setText("先按 Esc 釋放" if c.held else "等待 Enable 回覆" if c.pending else "")
+        self.reset_reason.setToolTip(why)
+        self.presets.setVisible(not busy)
+        if busy:
+            self.presets.menu().hide()   # opened while still idle: close it too
+        self.reset_btn.setToolTip(why if busy else
+                                  "視角回到斜前方；目標預覽回到實際姿勢（沒有回授的關節回到模型零位 0°）。只改預覽，不送命令。")
+        s = self.status
+        fresh = self.fresh_status()
+        joints = self.joints
+        unknown = {j for j in joints if self.mv(j) is None or self.mv(j).motor_id is None}
+        actual = {j: a for j in joints if (a := self.actual(j)) is not None}
+        unaligned = [j for j in joints if fresh and self.mv(j) is not None and self.mv(j).fresh and j not in actual]
+        stale = {}
+        for j in joints:
+            mv = self.mv(j)
+            if j in unknown:
+                continue
+            if not fresh:
+                stale[j] = s.age(now) if s else 0.0
+            elif not mv.fresh:
+                stale[j] = mv.feedback_age if mv.feedback_age is not None else s.age(now)
+        if self.target_view is not None:
+            self._update_views(now, actual, stale, unknown, unaligned)
+        self._update_inspector(now, actual, stale)
+        if self.curves.isVisible():
+            self._update_curves(now)
+
+    def _update_views(self, now, actual, stale, unknown, unaligned) -> None:
+        tv, c, s = self.target_view, self.controller, self.status
+        fresh = self.fresh_status()
+        tilt = triad = None
+        if self._imu_fresh(now):   # PROVISIONAL: HI14 mounting assumed REP-103 (operator, unverified)
+            roll, pitch = (round(v * 2) / 2 for v in self.imu_view.rpy_deg[:2])   # 0.5 deg steps: fewer renders
+            tilt = (roll, pitch)
+            rot = axis_angle(np.array([1.0, 0, 0]), math.radians(pitch)) @ \
+                axis_angle(np.array([0, -1.0, 0]), math.radians(roll))
+            triad = rot[:3, :3] @ ROBOT_AXES   # IMU roll/pitch only; yaw never rotates it
+        no_motor = [short(j) for j in self.joints if self.mv(j) is not None and self.mv(j).motor_id is None]
+        no_slot = [short(j) for j in self.joints if self.mv(j) is None]
+        notes = []
+        if fresh:   # stale and re-align stay explicit; the static "no motor / no slot" facts fold into one line
+            notes += [(f"{short(j)} 無資料 {sec:.1f} 秒", "stale") for j, sec in sorted(stale.items())]
+            if unaligned:
+                notes.append((f"需重新對齊：{'、'.join(short(j) for j in unaligned)}（按「目標＝實際」）", "caution"))
+            if no_motor or no_slot:
+                notes.append((f"{len(no_motor) + len(no_slot)} 個關節無馬達／無 slot", "neutral",
+                              "\n".join(([f"無馬達：{'、'.join(no_motor)}"] if no_motor else []) +
+                                        ([f"無 slot：{'、'.join(no_slot)}"] if no_slot else []) +
+                                        ["這些關節沒有回授，模型畫成淡灰；目標窗仍可拖（預覽），由 driver 決定接受或拒絕。"])))
+        offline = "" if fresh else (f"離線：沒有 /motor_status {s.age(now):.1f} 秒，實際姿勢未知" if s
+                                    else "離線：還沒收到 /motor_status，實際姿勢未知")
+        corner = (f"Roll {num(tilt[0], 1)}°　Pitch {num(tilt[1], 1)}°", "neutral") if tilt else (
+            "IMU 無資料・機身回正", "stale")
+        imu_tip = ("IMU 姿態（/imu/euler）。軸向 PROVISIONAL：HI14 安裝方向未驗證，假設 REP-103（x 前、y 左、z 上）。"
+                   "yaw 不轉模型。")
+        at_limit = set()
+        sel = self.selected
+        if sel:
+            lo, hi = self.preview_range(sel)
+            if abs(self.target[sel] - lo) < 1e-6 or abs(self.target[sel] - hi) < 1e-6:
+                at_limit.add(sel)
+        badges = ([(f"出力中 {slot_joint(c.held)}・拖移會送命令", "warning")] if c.held else
+                  [("即時・尚未出力", "warning", "拖移前先在右側按住 1 秒確認，讓一顆出力。")] if c.live else
+                  [("預覽・不送命令", "neutral")])
+        badges.append(("原始座標未標定・暫定姿態", "caution",
+                       "原始座標，未標定：關節角＝原始回授 p（direction／zero_offset 未套用，方向可能相反）。\n"
+                       "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
+        key = (tuple(round(v, 5) for v in self.target.values()), sel, tuple(at_limit), c.live, c.held,
+               tuple(sorted(dict(c.rejected).items())), tilt,   # dict(): atomic copy, replies mutate it elsewhere
+               tuple(sorted((j, round(v, 1)) for j, v in stale.items())), tuple(sorted(unknown)),
+               tuple(sorted(unaligned)), tuple(notes), offline, corner)
+        if key != self._target_key:
+            self._target_key = key
+            tv.title = "目標"
+            tv.subtitle = "拖移關節（實際角度在右側面板與曲線）"
+            tv.badges = badges
+            tv.notes = list(reversed(notes))
+            tv.offline_text = offline   # no /motor_status: the whole model fades, as the actual view did
+            tv.corner_text, tv.corner_kind = corner
+            tv.corner_tip = imu_tip
+            tv.triad_caption = "暫定"
+            tv.frame_kind = "warning" if c.live else None
+            tv.rejected = dict(c.rejected)
+            tv.limits = {j: self.preview_range(j) for j in self.joints}
+            tv.triad = triad   # IMU attitude, hidden while stale; the body stays level (target = joint angles only)
+            tv.set_state(selected=sel, at_limit=at_limit, stale=stale, unknown=unknown | set(unaligned))
+            tv.set_pose(self.target)
+
+    def _update_inspector(self, now, actual, stale) -> None:
+        ins, c, sel = self.inspector, self.controller, self.selected
+        ins.combo.blockSignals(True)
+        ins.combo.setCurrentIndex(max(0, ins.combo.findData(sel)))
+        ins.combo.blockSignals(False)
+        ins.empty.setVisible(sel is None)
+        ins.body.setVisible(sel is not None)
+        held = sel is not None and c.held == sel
+        if held != self._details_held:   # 詳細 opens when this joint starts holding and closes on release;
+            self._details_held = held     # in between the operator's own toggle stays
+            ins.set_details(held)
+        if sel is None:
+            return
+        mv = self.mv(sel)
+        if mv is None:
+            facts = "沒有對應的 slot（motors.json 沒有這個 joint_name）"
+        else:
+            facts = f"slot {mv.slot_index}・馬達 ID {'無' if mv.motor_id is None else mv.motor_id}"
+        ins.facts.setText(facts)
+        ins.calib.setVisible(mv is not None and not mv.calibrated)
+        ok = mv is not None and mv.fresh and self.fresh_status()
+        a = actual.get(sel)
+        if mv is None or mv.motor_id is None:
+            ins.actual.set(None, "無回授")
+        elif sel in stale:
+            ins.actual.set(None, f"無資料 {stale[sel]:.1f} 秒", stale=True)
+        elif a is None:
+            ins.actual.set(None, "需重新對齊：按「目標＝實際」", stale=True)
+        else:
+            ins.actual.set(a, "")
+        tgt = self.target[sel]
+        raw = self.controller.anchors.raw(sel, tgt)
+        ins.target.set(tgt, "")
+        ins.target.caption.setText("目標（送出中）" if held else "目標（預覽）")
+        ins.raw["實際原始 p"].setText(num(mv.position, 3, " rad") if ok else "—")
+        ins.raw["目標原始 p"].setText(num(raw, 3, " rad"))
+        ins.delta.setText(f"目標 − 實際　{deg(tgt - a)}" if a is not None else "")
+        lo, hi = self.preview_range(sel)
+        band = self.sendable_range(sel)
+        ins.slider.configure(lo, hi, band, a, tgt, abs(tgt - lo) < 1e-6 or abs(tgt - hi) < 1e-6)
+        ins.range_info.setToolTip(f"灰軌＝模型範圍 {deg(lo)} ～ {deg(hi)}（URDF）" +
+                                  (f"\n藍帶＝可送範圍 {deg(band[0])} ～ {deg(band[1])}（driver 原始限位換算）" if band
+                                   else "\n沒有可送範圍（沒有新鮮回授或錨點）") + "\n▲＝實際　●＝目標（拖動或用 ←／→）")
+        ins.sync.setEnabled(mv is not None and mv.fresh and self.fresh_status() and c.held != sel)
+        ins.sync_note.setText("出力中：先按 Esc 釋放" if c.held == sel else "")
+        ins.sync.setToolTip("出力中不能改錨點：先按 Esc 釋放" if c.held == sel else
+                            "只改預覽：把目標設成目前實際角度；回授中斷過時改為重新對齊")
+        err = ok and (mv.fault or mv.error_code not in (None, 0))   # 0 = "Normal" (motor_model.ERROR_DISPLAY_NAMES)
+        ins.error.setVisible(bool(err))
+        ins.error.setText(f"錯誤碼 {mv.error_code}（{mv.error_text}）{'・fault' if mv.fault else ''}" if err else "")
+        # live output
+        reason = c.why_not(sel)
+        if held:
+            ins.out_state.set("出力中・20 Hz 保持", "warning", "warn")
+        elif c.pending == sel:
+            ins.out_state.set("等待 driver 回覆…", "neutral")
+        elif sel in c.rejected:
+            ins.out_state.set("被拒・只預覽", "danger", "cross")
+        elif c.live:
+            ins.out_state.set("未出力", "neutral")
+        else:
+            ins.out_state.set("預覽", "neutral")
+        ins.confirm.setVisible(c.live and not held)
+        ins.confirm.setText(f"按住 1 秒：讓 {short(sel)} 出力")
+        ins.confirm.setEnabled(reason is None and not held)
+        ins.send.setVisible(c.live)
+        ins.send.setEnabled(held and reason is None)
+        # only what the operator must act on now; the how-to text lives behind the 出力 (i)
+        if not c.live:
+            w = c.why_not_live()
+            text = f"不能進入即時：{w}" if w else ""
+        elif reason:
+            text = reason
+        elif (msg := c.rejected.get(sel)) is not None and not held:
+            text = f"上次被拒（driver 原文）：{msg}"
+        else:
+            text = ""
+        ins.reason.setText(text)
+        ins.reason.setVisible(bool(text))
+        f = c.last_fields if held else None
+        ins.echo["送出 p"].setText(num(f["position"], 4, " rad") if f else "—")
+        ins.echo["送出 v"].setText(num(f["velocity"], 3, " rad/s") if f else "—")
+        ins.echo["Kp／Kd"].setText(f"{f['kp']:g}／{f['kd']:g}" if f else "—")
+        ins.echo["τ_ff"].setText(num(f["torque_ff"], 2, " Nm") if f else "—")
+        ins.echo["driver 暫存 p"].setText(num(mv.target_position, 4, " rad") if mv and mv.mode != DISABLED_MODE
+                                         and self.fresh_status() else "—（沒有暫存命令）")
+        terr = f["position"] - mv.position if f and mv and mv.fresh else None
+        ins.echo["追蹤誤差"].setText(num(terr, 4, " rad") + (f"（{deg(terr)}）" if terr is not None else ""))
+        flags = []
+        if held and c.ramping:
+            flags.append("限速中（≤ 15°/s）")
+        if held and c.at_range_edge:
+            flags.append("目標已夾到 driver 原始限位")
+        ins.flags.setText("　".join(flags))
+        ins.flags.setVisible(bool(flags))
+        ins.fb["速度"].setText(num(mv.velocity, 3, " rad/s") if ok else "—")
+        ins.fb["力矩"].setText(num(mv.torque, 3, " Nm") if ok else "—")
+        ins.fb["MOS 溫度"].setText(str(mv.mos_temp_raw) if ok else "—")
+        ins.fb["馬達溫度"].setText(str(mv.motor_temp_raw) if ok else "—")
+        ins.fb["錯誤碼"].setText(f"{mv.error_code}（{mv.error_text}）" if ok else "—")
+        ins.fb["回授年齡"].setText("—" if mv is None or mv.feedback_age is None else f"{mv.feedback_age * 1000:.0f} ms")
+        ins.state_text.setText(f"driver 狀態：{mv.state}" if mv is not None and self.fresh_status() else "")
+
+    def _update_curves(self, now: float) -> None:
+        c, sel, d = self.controller, self.selected, self.curves
+        mv = self.mv(sel)
+        ok = mv is not None and mv.fresh and self.fresh_status()
+        held = c.held == sel and c.last_fields is not None
+        tgt = self.controller.anchors.raw(sel, self.target[sel]) if sel else None
+        d.pos.add(now, {"actual": mv.position if ok else None, "command": c.last_fields["position"] if held else None,
+                        "target": tgt})
+        d.vel.add(now, {"actual": mv.velocity if ok else None, "command": c.last_fields["velocity"] if held else None})
+        d.tau.add(now, {"actual": mv.torque if ok else None})
+        imu = self.imu_view.rpy_deg if self._imu_fresh(now) else (None, None)
+        d.imu.add(now, {"roll": imu[0], "pitch": imu[1]})
+        for chart in (d.pos, d.vel, d.tau):
+            chart.title = chart.title.split("・")[0] + (f"・{short(sel)}" if sel else "")
+            chart.note = "" if ok else "無資料"
+        d.imu.note = "" if imu[0] is not None else "IMU 無資料"
+        for chart in (d.pos, d.vel, d.tau, d.imu):
+            chart.update()
+
+    def _refresh_table(self, now: float) -> None:
+        t, s = self.table_page.table, self.status
+        fresh = self.fresh_status()
+        rows = sorted(s.motors.values(), key=lambda m: m.slot_index) + list(s.detected) if s else []
+        t.setRowCount(len(rows))
+        self.table_page.note.setText("" if fresh else (f"　離線：沒有 /motor_status {s.age(now):.1f} 秒，數值不顯示" if s
+                                                       else "　還沒收到 /motor_status"))
+        for r, m in enumerate(rows):
+            ok = fresh and m.fresh
+            staged = (f"{MODE_NAMES.get(m.mode, m.mode)} p {num(m.target_position)} Kp {m.target_kp:g} Kd {m.target_kd:g}"
+                      if m.mode != DISABLED_MODE and fresh else "—")
+            set_row(t, r, [
+                m.joint_name if m.slot_index else f"偵測到 ID {m.motor_id}（未指派）",
+                str(m.slot_index or "—"), "—" if m.motor_id is None else str(m.motor_id),
+                m.state if fresh else "未知（離線）",
+                "—" if m.feedback_age is None or not fresh else f"{m.feedback_age * 1000:.0f} ms",
+                num(m.position) if ok else "—", num(m.velocity) if ok else "—", num(m.torque) if ok else "—",
+                str(m.mos_temp_raw) if ok else "—", str(m.motor_temp_raw) if ok else "—",
+                f"{m.error_code} {m.error_text}" if ok else "—",
+                ("是" if m.requested_enable else "否") if fresh else "—", staged], stale=not ok)
+
+    def _refresh_diag(self, now: float) -> None:
+        p, s, c = self.diag_page, self.status, self.controller
+        fresh = self.fresh_status()
+        vals = {}
+        if s and fresh:
+            k = s.counters
+            vals = {"backend": s.backend, "介面": s.interface or "（無）", "TX policy": s.tx_policy,
+                    "TX 授權": "是" if s.tx_authorized else "否", "operstate": s.operstate, "CAN 狀態": s.bus_state,
+                    "bitrate": "未知" if s.bitrate is None else str(s.bitrate),
+                    "RX／TX 頻率": f"{s.rx_rate:.1f}／{s.tx_rate:.1f} Hz", "RX／TX 總數": f"{s.rx_total}／{s.tx_total}",
+                    "bus_error_count": str(k.get("bus_error_count")),
+                    "RX／TX 錯誤": f"{k.get('rx_errors')}／{k.get('tx_errors')}",
+                    "RX／TX 丟棄": f"{k.get('rx_dropped')}／{k.get('tx_dropped')}"}
+        for name, w in p.bus.items():
+            w.setText(vals.get(name, "—"))
+        iv = list(self.intervals)[-100:]
+        p.timing["/motor_status 間隔"].setText(
+            f"中位數 {statistics.median(iv) * 1000:.0f} ms・最大 {max(iv) * 1000:.0f} ms（近 {len(iv)} 筆）" if iv else "—")
+        p.timing["命令實際重送率"].setText(f"{c.resend_hz():.0f} Hz（目標 20；受回覆延遲限制）" if c.held else "—（沒有出力）")
+        p.timing["最後一筆"].setText("從未收到" if s is None else f"{s.age(now) * 1000:.0f} ms 前")
+        p.timing["時間戳差"].setText("—" if self.stamp_diff is None else f"{self.stamp_diff * 1000:+.0f} ms（含時鐘差）")
+        p.timing["IMU 最後一筆"].setText("從未收到" if self.imu_view is None else
+                                       f"{(now - self.imu_view.received) * 1000:.0f} ms 前")
+        lines = []
+        for service, d in sorted(list(self.source.rtt.items())):
+            v = list(d)
+            lines.append(f"{service}　{statistics.median(v) * 1000:.1f}／{max(v) * 1000:.1f} ms／{len(v)} 次")
+        p.rtt.setText("\n".join(lines) or "尚無呼叫")
+        busy = c.held or c.pending
+        for b in (p.poll_on,):
+            b.setEnabled(not busy)
+        p.poll_reason.setText(f"出力中（{slot_joint(busy)}）：安全輪詢停用。先按 Esc 釋放。" if busy else "")
+        p.poll_reason.setVisible(bool(busy))
+        rows = sorted(s.motors.values(), key=lambda m: m.slot_index) if s else []
+        p.motors.setRowCount(len(rows))
+        for r, m in enumerate(rows):
+            j = f"{m.joint_name}_joint"
+            ev = [t for t in self.fb_events.get(j, ()) if t > now - 2.0]
+            ok = fresh and m.fresh
+            set_row(p.motors, r, [m.joint_name, "—" if m.motor_id is None else str(m.motor_id),
+                                  ("是" if m.online else "否") if fresh else "—",
+                                  "—" if m.feedback_age is None or not fresh else f"{m.feedback_age * 1000:.0f} ms",
+                                  f"約 {len(ev) / 2.0:.0f} Hz（估計）" if fresh and m.motor_id is not None else "—",
+                                  m.state if fresh else "未知（離線）"], stale=not ok)
+        kv = [(d["name"], k, v) for d in self.diag_rows for k, v in [("level／message", f"{d['level']}／{d['message']}"),
+                                                                    *d["values"].items()]]
+        p.raw.setRowCount(len(kv))
+        for r, row in enumerate(kv):
+            set_row(p.raw, r, list(row))
+
+    def _refresh_imu(self, now: float) -> None:
+        p = self.imu_page
+        topics = {"euler": (self.imu_view, self.imu_times, self._imu_fresh(now)),
+                  "data": (self.imu_data, self.imu_data_times, self._imu_data_fresh(now))}
+        for key, (view, times, fresh) in topics.items():
+            hz = sum(1 for t in times if t > now - 2.0) / 2.0
+            if fresh:
+                text, kind = f"正常・{hz:.0f} Hz（估計）・{(now - view.received) * 1000:.0f} ms 前", "neutral"
+            else:
+                text, kind = ("無資料・從未收到" if view is None else
+                              f"無資料・{now - view.received:.1f} 秒沒有更新"), "stale"
+            for group in (("euler",) if key == "euler" else ("gyro", "accel")):
+                p.state[group].set(text, kind, None if fresh else "info")
+        e = self.imu_view.rpy_deg if self._imu_fresh(now) else (None, None, None)
+        d = self.imu_data if self._imu_data_fresh(now) else None
+        rows = {"euler": (e, 2), "gyro": (d.gyro_dps if d else (None,) * 3, 2),
+                "accel": (d.accel if d else (None,) * 3, 3)}
+        for group, (vals, digits) in rows.items():
+            for w, v in zip(p.values[group], vals):
+                w.setText(num(v, digits))
+                if w.property("stale") != (v is None):   # restyle only on change: setStyleSheet is slow
+                    w.setProperty("stale", v is None)
+                    w.setStyleSheet(f"color: {T['text' if v is not None else 'stale']}; background: transparent;")
+        p.att.note = p.yaw.note = "" if e[0] is not None else "/imu/euler 無資料"
+        p.gyro.note = p.accel.note = "" if d else "/imu/data 無資料"
+
+    def _refresh_advanced(self, now: float) -> None:
+        a, c = self.adv_page, self.controller
+        joint = a.combo.currentData()
+        mv = self.mv(joint)
+        held = c.held == joint
+        reason = c.why_not(joint) if joint else "沒有關節"
+        a.confirm.setVisible(c.live and not held)
+        a.confirm.setText(f"按住 1 秒：讓 {short(joint)} 出力" if joint else "按住 1 秒：讓這顆出力")
+        a.confirm.setEnabled(reason is None and not held)
+        a.send.setEnabled(c.live and held and reason is None and a.spins["position"].isEnabled())
+        if not c.live:
+            text = "預覽模式：不送命令。切到「即時」後，先按住確認讓這顆出力，再按「送出並保持」。"
+        elif reason:
+            text = reason
+        elif not held:
+            text = "按住上方按鈕 1 秒：送 /motor/enable，成功後從目前位置開始 20 Hz 保持。"
+        else:
+            text = "出力中：改數值後按「送出並保持」。Esc 釋放。"
+        a.reason.setText(text)
+        if held:
+            a.out_state.set(f"出力中 {short(joint)}・20 Hz 保持", "warning", "warn")
+        elif joint in c.rejected:
+            a.out_state.set("被拒・只預覽", "danger", "cross")
+        else:
+            a.out_state.set("未出力" if c.live else "預覽", "neutral" if c.live else "accent")
+        f = c.last_fields if held else None
+        ok = mv is not None and mv.fresh and self.fresh_status()
+        e = a.echo
+        e["送出 p"].setText(num(f["position"], 4, " rad") if f else "—")
+        e["送出 v"].setText(num(f["velocity"], 3, " rad/s") if f else "—")
+        e["送出 Kp"].setText(f"{f['kp']:g}" if f else "—")
+        e["送出 Kd"].setText(f"{f['kd']:g}" if f else "—")
+        e["送出 τ_ff"].setText(num(f["torque_ff"], 3, " Nm") if f else "—")
+        e["mode"].setText(MODE_NAMES.get(f["mode"], "?") if f else "—")
+        e["driver 暫存 p"].setText(num(mv.target_position, 4, " rad") if mv and mv.mode != DISABLED_MODE and
+                                  self.fresh_status() else "—")
+        e["driver 暫存 Kp／Kd"].setText(f"{mv.target_kp:g}／{mv.target_kd:g}" if mv and mv.target_kp is not None and
+                                      self.fresh_status() else "—")
+        e["實際 p"].setText(num(mv.position, 4, " rad") if ok else "—")
+        e["追蹤誤差"].setText(num(f["position"] - mv.position, 4, " rad") if f and ok else "—")
+        e["實際 v"].setText(num(mv.velocity, 3, " rad/s") if ok else "—")
+        e["實際 τ"].setText(num(mv.torque, 3, " Nm") if ok else "—")
+        flags = []
+        if held and c.ramping:
+            flags.append("位置限速中（≤ 15°/s）")
+        if held and c.at_range_edge:
+            flags.append("位置已夾到 driver 原始限位")
+        a.flags.setText("　".join(flags))
+        if not a.spins["position"].isEnabled() and ok:
+            self._adv_load_position()
+        elif a.spins["position"].isEnabled() and not ok:
+            self._adv_load_position()
+
+    def _refresh_log(self) -> None:
+        p = self.log_page
+        p.path.setText(f"檔案：{self.oplog.path}　｜　本次寫入 {self.oplog.count} 筆" +
+                       (f"　｜　寫入失敗：{self.oplog.error}" if self.oplog.error else ""))
+        p.table.setRowCount(len(self.log_rows))
+        for r, (stamp, ev) in enumerate(self.log_rows):
+            set_row(p.table, r, [stamp, ev["event"], ev.get("joint") or "", ev.get("service", ""),
+                                 "" if ev.get("success") is None else ("成功" if ev["success"] else "失敗"),
+                                 ev.get("origin", ""), ev.get("message", "")])
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        if getattr(self, "_closed", False):   # a second Ctrl-C must not shut the source down twice
+            return super().closeEvent(e)
+        self._closed = True
+        QApplication.instance().removeEventFilter(self.keys)
+        self.controller.release_all("關閉視窗")
+        self.timer.stop()
+        self.source.shutdown()
+        super().closeEvent(e)
+
+
+# ---- entry -----------------------------------------------------------------------------------------
+def make_app(dark: bool = False) -> QApplication:
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    app.setPalette(theme.forced_dark_palette() if dark else theme.light_palette())
+    theme.register_qss_images()
+    app.setFont(theme.app_font())
+    app.setStyleSheet(theme.qss())
+    return app
+
+
+def make_source(kind: str) -> BaseSource:
+    if kind == "mock":
+        return SimSource()
+    try:
+        from .ros_bridge import RosSource
+        return RosSource()
+    except Exception as exc:   # no rclpy / dexmart_msgs / ROS context: keep the window, report it verbatim
+        return NullSource(f"{type(exc).__name__}: {exc}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="DEXMART quadruped operator HMI (ROS client; never opens CAN)")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--mock", action="store_true", help="simulated driver, no ROS (MOCK)")
+    src.add_argument("--ros", action="store_true", help="client of the running driver (sourced workspace)")
+    ap.add_argument("--size", default="1366x768")
+    ap.add_argument("--log-dir", type=Path, help="operation log folder (default ~/dexmart_hmi_logs)")
+    args = ap.parse_args(argv)
+    app = make_app()
+    source = make_source("mock" if args.mock else "ros")
+    log = OpLog(args.log_dir, source=source.label) if args.log_dir else OpLog(source=source.label)
+    win = MainWindow(source, oplog=log)
+    w, h = (int(v) for v in args.size.split("x"))
+    win.resize(w, h)
+    win.show()
+    # Ctrl-C, kill, SSH hang-up: close the window so closeEvent sends the Disables (rclpy leaves signals to us)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: QTimer.singleShot(0, win.close))   # close from the event loop, not mid-method
+    wake = QTimer(win)                 # Python signal handlers only run when the interpreter gets control
+    wake.timeout.connect(lambda: None)
+    wake.start(200)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
