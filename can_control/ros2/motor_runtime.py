@@ -303,6 +303,11 @@ class MitMotorRuntime:
                     self._send_special_locked(record.config.motor_id, SpecialCommand.ENTER_MOTOR_MODE)
                 except Exception as exc:
                     self.manager.request_disable(record.config.slot_index)
+                    # The FC may still have reached the drive: best-effort FD, retried by
+                    # _retry_pending_fd_locked if this send fails too (GUI phase-2 review, 2026-10-01).
+                    motor_id = record.config.motor_id
+                    self._last_disabled.discard(motor_id)
+                    self._send_exit_locked(motor_id)   # a failed send lands in _fd_pending (retried)
                     raise MotorRuntimeError(f"Enable request failed: {exc}") from exc
                 self._last_keepalive[record.config.slot_index] = self._clock()
             record.command = MotorCommand()

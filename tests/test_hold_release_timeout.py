@@ -123,3 +123,57 @@ def test_a_pending_fd_is_visible_in_the_metrics_until_it_goes_out():
     _release_and_wait(world, seconds=2.0)
     assert world.rt.metrics().fd_pending_ids == ()
     assert state["left"] == 0
+
+
+def test_failed_fc_send_is_followed_by_fd():
+    """FC send raised inside enable_motor: the FC may have left anyway, so an FD must follow (retried)."""
+
+    import pytest
+
+    from can_control.ros2.motor_runtime import MotorRuntimeError
+
+    world = World()
+    delivered = world.bus.send
+
+    def fc_fails(arbitration_id: int, payload: bytes) -> None:
+        if bytes(payload).endswith(b"\xfc"):
+            raise OSError(105, "No buffer space available")
+        delivered(arbitration_id, payload)
+
+    world.feedback()
+    world.bus.send = fc_fails  # type: ignore[method-assign]
+    world.bus.sent.clear()
+    with pytest.raises(MotorRuntimeError, match="Enable request failed"):
+        world.rt.enable_motor("FR_calf")
+    assert world.requested() is False
+    assert FD in world.payloads()
+
+
+def test_failed_fc_and_failed_fd_are_retried_by_the_scheduler():
+    import pytest
+
+    from can_control.ros2.motor_runtime import MotorRuntimeError
+
+    world = World()
+    world.feedback()
+    delivered = world.bus.send
+    state = {"fd_fail": 1}
+
+    def flaky(arbitration_id: int, payload: bytes) -> None:
+        b = bytes(payload)
+        if b.endswith(b"\xfc"):
+            raise OSError(105, "No buffer space available")
+        if b == FD and state["fd_fail"] > 0:
+            state["fd_fail"] -= 1
+            raise OSError(105, "No buffer space available")
+        delivered(arbitration_id, payload)
+
+    world.bus.send = flaky  # type: ignore[method-assign]
+    world.bus.sent.clear()
+    with pytest.raises(MotorRuntimeError, match="Enable request failed"):
+        world.rt.enable_motor("FR_calf")
+    assert FD not in world.payloads()                   # first FD failed too
+    world.feedback()
+    world.step(0.2)
+    assert FD in world.payloads()
+    assert world.rt.metrics().fd_pending_ids == ()
