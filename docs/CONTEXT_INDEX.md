@@ -23,6 +23,7 @@
 | A 有效規範 | `CLAUDE.md`（+ `CLAUDE_zh-TW.md`） | 專案目的、安全規則、閱讀順序、記憶維護規則 | Claude 的行為規則 |
 | A 有效規範 | `docs/PROJECT_PLAN.md` | 架構、ROS contract、硬體 gates、commissioning 前置條件 | 架構與 gates 的**權威** |
 | A 有效規範 | `docs/HARNESS.md`、`docs/REPO_MAP.md` | 自 `CLAUDE.md` 移出（2026-10-01）：harness／hooks／skills／guard 規則細節；程式碼與文件清冊、測試涵蓋範圍（英文） | 各自負責的細節；安全規則本身仍以 `CLAUDE.md` 為準 |
+| A 有效規範 | `DESIGN.md` | 操作員 GUI 的設計系統摘要（色彩角色、字級、元件、狀態詞彙、安全相關互動、新增畫面流程）；做畫面前先讀 | 摘要；數值以 `can_control/hmi/theme.py` 為準，理由以 `docs/design/` 為準 |
 | B 實作 | `can_control/`、`ros2_ws/src/`、`config/`、`ros2_ws/src/dexmart_bringup/config/system.yaml` | 實際程式與預設值 | 「實作狀態」以程式碼為準，不以文件敘述為準 |
 | C 驗證證據 | `docs/progress/2026-09-24_hardware_ros2_progress.md` | 日期化硬體結果、§9 Verified/Unverified 矩陣、已知問題、阻塞 | 硬體結果的**範圍與條件** |
 | C 驗證證據 | `docs/evidence/`（索引：`docs/evidence/README.md`） | 原始 capture、參數匯出、截圖；**只能新增** | 原始紀錄 |
