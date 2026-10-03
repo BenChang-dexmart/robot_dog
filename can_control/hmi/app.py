@@ -544,7 +544,7 @@ MEMBER_HELP = ("參與＝driver 回報 config 啟用、有安全限位、已標�
 class PoseStrip(QFrame):
     """The fixed key legend of pose mode: dark, unlike the orange single-mode live banner (§18.3)."""
 
-    def __init__(self, source_label: str, parent=None) -> None:
+    def __init__(self, source_label: str, caution: str | None = None, parent=None) -> None:
         super().__init__(parent)
         self.setStyleSheet(f"QFrame {{ background: {T['text']}; border: none; }}"
                            f"QLabel {{ color: {T['on_solid']}; background: transparent; }}")
@@ -565,6 +565,10 @@ class PoseStrip(QFrame):
             t.setFont(theme.app_font(FS["body"], QFont.Weight.Medium))
             lay.addWidget(t)
             lay.addSpacing(SP["l"])
+        if caution:   # real driver allowed by the operator: a standing warning next to the keys
+            warn = QLabel(caution)
+            warn.setFont(theme.app_font(FS["body"], QFont.Weight.DemiBold))
+            lay.addWidget(warn)
         lay.addStretch(1)
         self.action = QPushButton("結束姿勢模式（放力）")
         self.action.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -962,7 +966,7 @@ class MainWindow(QMainWindow):
     event_signal = Signal(object)
 
     def __init__(self, source: BaseSource, *, oplog: OpLog | None = None, view_factory=build_views,
-                 poses_dir: Path = POSES_DIR) -> None:
+                 poses_dir: Path = POSES_DIR, allow_pose_ros: bool = False) -> None:
         super().__init__()
         self.setWindowTitle(f"DEXMART 四足 — 操作介面（{source.label}）")
         self.setMinimumSize(1280, 720)
@@ -972,7 +976,8 @@ class MainWindow(QMainWindow):
                                          self.event_signal.emit)
         # pose mode (§18): its own controller and hold on the same send callbacks; the two modes exclude each other
         self.pose = PoseController(source.send_enable, source.send_command, source.send_estop, self.event_signal.emit,
-                                   source_label=source.label, single=self.controller)
+                                   source_label=source.label, single=self.controller,
+                                   allow_ros=allow_pose_ros)
         self.poses_dir = Path(poses_dir)
         self.loaded_pose = None
         source.set_ticker(self._tick)
@@ -1062,7 +1067,7 @@ class MainWindow(QMainWindow):
         reset.confirmed.connect(self.controller.reset_estop)
         self.estop_banner.set_action(reset)
         self.log_banner = Banner("warning", "warn", "")
-        self.pose_strip = PoseStrip(self.source.label)
+        self.pose_strip = PoseStrip(self.source.label, self.pose.caution())
         self.pose_strip.action.clicked.connect(lambda: self.release("結束姿勢模式"))
         for b in (self.live_banner, self.pose_strip, self.estop_banner, self.log_banner):
             col.addWidget(b)
@@ -1765,7 +1770,7 @@ class MainWindow(QMainWindow):
         if held != self._details_held:   # 詳細 opens when this joint starts holding and closes on release;
             self._details_held = held     # in between the operator's own toggle stays
             ins.set_details(held)
-        gate = self.pose.why_unavailable()
+        gate = self.pose.why_unavailable() or self.pose.caution()
         ins.pose_note.setText(gate or "")
         ins.pose_note.setVisible(bool(gate))
         if sel is None:
@@ -2157,13 +2162,17 @@ def main(argv: list[str] | None = None) -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--mock", action="store_true", help="simulated driver, no ROS (MOCK)")
     src.add_argument("--ros", action="store_true", help="client of the running driver (sourced workspace)")
+    ap.add_argument("--allow-pose-ros", action="store_true",
+                    help="open pose mode to the real driver (needs --ros; Gate C2 is still unresolved, operator's call)")
     ap.add_argument("--size", default="1366x768")
     ap.add_argument("--log-dir", type=Path, help="operation log folder (default ~/dexmart_hmi_logs)")
     args = ap.parse_args(argv)
+    if args.allow_pose_ros and not args.ros:
+        ap.error("--allow-pose-ros needs --ros")
     app = make_app()
     source = make_source("mock" if args.mock else "ros")
     log = OpLog(args.log_dir, source=source.label) if args.log_dir else OpLog(source=source.label)
-    win = MainWindow(source, oplog=log)
+    win = MainWindow(source, oplog=log, allow_pose_ros=args.allow_pose_ros)
     w, h = (int(v) for v in args.size.split("x"))
     win.resize(w, h)
     win.show()

@@ -5,6 +5,8 @@ commit path, which stays unchanged). The 20 Hz re-send is a second CommandHold o
 
 Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions.md):
 - MOCK source only (POSE_SOURCES) until Gate C2 "no FD for 19 s after the last MIT" is solved on the bench;
+  the ROS source opens only with the operator's explicit allow_ros (GUI flag --allow-pose-ros, default off) and
+  then also needs the driver to report the motion policy with tx_authorized on every send and tick (the GUI never sets a TX policy);
   checked on every entry and send path, not only by the GUI button;
 - members: driver slot enabled_in_config, mapping confirmed, safety limits configured, direction/zero_offset
   known (re-checked on every send and every tick); everything
@@ -33,8 +35,13 @@ from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, POSITI
                    TRANSPORT_FAILED, SendFn)
 from .model import DriverStatus, MotorView, slot_joint
 
-POSE_SOURCES = ("MOCK",)    # hard-coded gate: opening pose mode to a real driver is a reviewed code change
-GATE_REASON = "姿勢模式只開放 MOCK：Gate C2「最後一個 MIT 之後 19 秒沒有 FD」還沒在實機解決"
+POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
+ROS_SOURCE = "ROS"
+MOTION_POLICY = "MOTION"   # the driver reports its policy verbatim; the GUI only reads it, never sets it
+GATE_REASON = ("姿勢模式只開放 MOCK：Gate C2「最後一個 MIT 之後 19 秒沒有 FD」還沒在實機解決；"
+               "ROS 要由操作員用 --allow-pose-ros 明確開啟")
+ROS_CAUTION = "ROS 實機・Gate C2 未解除：F12／Disable 可能不會立即放力，以實體急停為準"
+NO_TX_REASON = "driver 的 TX policy 不是出力模式（MOTION）或沒有 TX 授權：不送命令"
 EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
 
 
@@ -65,7 +72,9 @@ def to_q(mv: MotorView, p: float) -> float:
 
 class PoseController:
     def __init__(self, send_enable: SendFn, send_command: SendFn, send_estop: SendFn, emit: Callable[[dict], None],
-                 *, source_label: str, single=None, clock: Callable[[], float] = time.monotonic) -> None:
+                 *, source_label: str, single=None, allow_ros: bool = False,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.allow_ros = allow_ros
         self._send_enable, self._send_estop, self._emit_raw, self.clock = send_enable, send_estop, emit, clock
         self.source_label = source_label
         self.single = single                         # live.LiveController: the two modes exclude each other
@@ -129,7 +138,20 @@ class PoseController:
 
     # ---- gates -----------------------------------------------------------------------------------
     def why_unavailable(self) -> str | None:
-        return None if self.source_label in POSE_SOURCES else GATE_REASON
+        if self.source_label in POSE_SOURCES or (self.allow_ros and self.source_label == ROS_SOURCE):
+            return None
+        return GATE_REASON
+
+    def caution(self) -> str | None:
+        """A standing warning while the real driver is allowed (the gate is open, the blocker is not solved)."""
+        return ROS_CAUTION if self.allow_ros and self.source_label == ROS_SOURCE else None
+
+    def _why_no_tx(self) -> str | None:
+        s = self.status
+        if self.source_label != ROS_SOURCE:
+            return None
+        # tx_authorized is also true under the FD-only policy: only the motion policy may drive a joint
+        return None if s is not None and s.tx_authorized and s.tx_policy == MOTION_POLICY else NO_TX_REASON
 
     def why_not_enter(self) -> str | None:
         if (gate := self.why_unavailable()) is not None:
@@ -152,7 +174,7 @@ class PoseController:
             return "沒有新鮮的 /motor_status：不送命令"
         if self.status.estop:
             return "軟體急停已鎖住"
-        return None
+        return self._why_no_tx()
 
     def why_not_confirm(self) -> str | None:
         if (r := self._why_not_common()) is not None:
@@ -242,6 +264,9 @@ class PoseController:
                 return
             self.enabled.add(joint)
             mv = self.mv(joint)
+            if (why := self._why_no_tx()) is not None:
+                self.release_all(why)
+                return
             if not self.status_fresh() or mv is None or not mv.fresh:
                 self.release_all(f"{slot_joint(joint)} Enable 後沒有新鮮回授：全部放力")
                 return
@@ -324,6 +349,9 @@ class PoseController:
                 return
             if not self.status_fresh():
                 self.release_all("/motor_status 超過 0.5 秒沒有更新")
+                return
+            if busy and (why := self._why_no_tx()) is not None:
+                self.release_all(why)
                 return
             for joint in self.held:
                 mv = self.mv(joint)

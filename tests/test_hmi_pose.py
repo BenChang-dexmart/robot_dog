@@ -7,7 +7,7 @@ import pytest
 
 from can_control.hmi.live import FOLLOW_MAX_RAD_S, POSITION, TICK_S, TRANSPORT_FAILED, LiveController
 from can_control.hmi.model import DriverStatus, MotorView
-from can_control.hmi.pose import GATE_REASON, PoseController, to_p, to_q, why_not_member
+from can_control.hmi.pose import GATE_REASON, MOTION_POLICY, NO_TX_REASON, PoseController, to_p, to_q, why_not_member
 from can_control.hmi.poses import PoseError, list_poses, load_pose, save_pose
 
 # MOCK slots: two members with different speeds and directions, three preview-only joints
@@ -46,15 +46,17 @@ def motor(name, d, p, fresh=True):
 
 
 class Rig:
-    def __init__(self, label="MOCK", auto=True, enable_ok=True, reject=None):
+    def __init__(self, label="MOCK", auto=True, enable_ok=True, reject=None, allow_ros=False):
         self.clock = Clock()
+        self.tx_ok = label == "ROS"                 # a MOCK status says tx_authorized False (SimSource)
+        self.policy = MOTION_POLICY if label == "ROS" else "RX_ONLY"
         self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
         self.auto, self.enable_ok, self.reject = auto, enable_ok, reject
         self.measured = {j: d["p"] for j, d in SLOTS.items()}
         self.lost: set[str] = set()
         self.single = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
         self.c = PoseController(self._enable, self._command, self._estop, self.events.append, source_label=label,
-                                single=self.single, clock=self.clock)
+                                single=self.single, allow_ros=allow_ros, clock=self.clock)
         self.feed()
 
     def _reply(self, cb, ok, msg):
@@ -78,8 +80,8 @@ class Rig:
         return True
 
     def feed(self, estop=False):
-        s = DriverStatus(received=self.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy="RX_ONLY",
-                         tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
+        s = DriverStatus(received=self.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy=self.policy,
+                         tx_authorized=self.tx_ok, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
                          scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
         s.motors = {j: motor(j, d, self.measured[j], j not in self.lost) for j, d in SLOTS.items()}
         self.c.observe(s)
@@ -415,6 +417,47 @@ def test_tick_releases_all_when_a_held_member_stops_qualifying():
         assert "不再符合參與條件" in r.c.last_release
     finally:
         SLOTS["FR_calf_joint"] = SLOTS_SAVED
+
+
+def test_ros_stays_gated_without_the_operator_flag():
+    r = Rig(label="ROS")
+    assert r.c.enter() == GATE_REASON and r.c.caution() is None
+    r = Rig(label="NONE", allow_ros=True)                      # the flag opens ROS only, never an unknown source
+    assert r.c.enter() == GATE_REASON
+
+
+def test_ros_with_flag_needs_driver_tx_authorization():
+    r = Rig(label="ROS", allow_ros=True)
+    assert r.c.caution() is not None and r.c.enter() is None
+    r.tx_ok = False
+    r.feed()
+    assert r.c.confirm_enable() == NO_TX_REASON and r.enables == []
+    r.tx_ok = True
+    r.feed()
+    assert r.c.confirm_enable() is None and set(r.c.held) == set(MEMBERS)
+    assert r.c.send_pose(targets()) is None
+    r.tx_ok = False                                            # authorization lost mid-move: everything is released
+    r.step(1)
+    assert not r.c.active and not r.c.held and r.c.last_release == NO_TX_REASON
+    assert all((j.removesuffix("_joint"), False) in r.enables for j in MEMBERS)   # every member got its Disable
+
+
+def test_ros_fd_only_policy_is_not_enough_to_drive_a_joint():
+    r = Rig(label="ROS", allow_ros=True)
+    assert r.c.enter() is None
+    r.policy = "FD_ONLY"                                       # tx_authorized stays true under the FD-only policy
+    r.feed()
+    assert r.c.confirm_enable() == NO_TX_REASON and r.enables == []
+
+
+def test_ros_tx_lost_while_enable_is_pending_releases_everything():
+    r = Rig(label="ROS", allow_ros=True, auto=False)
+    assert r.c.enter() is None and r.c.confirm_enable() is None and r.c.pending
+    r.tx_ok = False
+    r.feed()
+    for cb, ok, msg in list(r.waiting):                        # the driver's Enable replies arrive late
+        cb(ok, msg)
+    assert not r.c.active and not r.c.held and r.c.last_release == NO_TX_REASON
 
 
 def test_motor_status_from_ros_membership_follows_the_frame_fields():
