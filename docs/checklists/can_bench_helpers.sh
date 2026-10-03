@@ -1,5 +1,5 @@
 # Bench helpers for the operator's own terminal (bash).
-#   cd ~/桌面/Dexmart/中研院機器狗 && source docs/checklists/can_bench_helpers.sh
+#   cd ~/桌面/Dexmart/robot_dog && source docs/checklists/can_bench_helpers.sh
 #
 #   idle [seconds]  Two `ip` snapshots, no TX. OK only if can0 is ERROR-ACTIVE and error-pass did not change.
 #   pf <node-id>    Refuses unless can0 is ERROR-ACTIVE. Runs one `node6_cli preflight` (read-only SDO)
@@ -22,7 +22,7 @@ idle() {
 pf() {
   local id="$1" s f rc
   [ -n "$id" ] || { echo "用法: pf <node-id>"; return 2; }
-  [ -d docs/evidence ] || { echo "請先 cd 到 中研院機器狗/"; return 2; }
+  [ -d docs/evidence ] || { echo "請先 cd 到 robot_dog/"; return 2; }
   s=$(ip -details -statistics link show can0 | awk '/can state/{print $3}')
   [ "$s" = "ERROR-ACTIVE" ] || { echo "STOP: can0 state=$s（不是 ERROR-ACTIVE），不送任何 frame"; return 1; }
   f="docs/evidence/$(date +%F)_preflight_id${id}.jsonl"

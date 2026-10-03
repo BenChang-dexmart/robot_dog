@@ -1,6 +1,6 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-01（§5 第 8 項：操作員列出的未完成大項）；前次 2026-09-30 晚（§2.4–§2.7、§3 Gate A 兩輪）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
+**最後更新：2026-10-02 14:20（§2.10 最後一條：「重置」與 IMU 完成、審查「可以合併」、截圖重拍；§6）；前次 2026-10-01 20:25（§2.10 GUI 第二階段：五輪審查、driver FC 失敗補 FD、測試步驟；§5 第 9 項；§6）；更早 2026-10-01 傍晚（§2.9 GUI 第一階段與 `/doctor`、§4 腿的裝法與 q 定義）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
 
 ## 1. 目前目標
 
@@ -86,6 +86,73 @@
 - **順帶：** 合蓋不休眠已設（`/etc/systemd/logind.conf.d/lid.conf`，`HandleLidSwitch*=ignore`；還原＝刪檔再對 `systemd-logind` 送 HUP）。乾跑建的 vcan0 已刪。
 - **尚未做／已知：** `SHA256SUMS.txt` 的 `m2_can_backend.py`、`mit_panel.py`（及先前改過的檔）雜湊已不符（交付前重產，P-5）；`CLAUDE.md`／`CLAUDE_zh-TW.md` 的測試涵蓋句未補；上述全部**未 commit**（`tests/`＋`fence_stamp.py` 同一批，見 §6）。Gate B 隔天到台架照 §5 第 2 項執行：先重設 can0、確認 ERROR-ACTIVE、確認沒有馬達承重，再 `docs/checklists/ros_gate_b.sh noload`。
 
+### 2.9 GUI 第一階段：設計＋3D 原型（2026-10-01 下午～傍晚；ui-designer 規則由 general-purpose＋Opus 代行、reviewer 兩輪；**全部 mock／離線**，未碰 CAN、未啟動 driver、未用 ROS）
+
+- **產出（未 commit，§6）：** 設計筆記 `docs/design/2026-10-01_hmi_design_note.md`；截圖 `docs/design/screens/`（11 張，版面 A／B、各狀態、彈出元件、關節掃動）；原型 `can_control/hmi/`（`urdf_model.py` URDF 解析＋正向運動學、`robot_view.py` VTK 3D 窗、`theme.py`、`mock_source.py`、`prototype.py`、`build_assets.py`、`assets/cra373/`：17 個減面網格共 3.25 MB、與原檔逐 byte 相同的 `cra373.urdf`、`PROVENANCE.md`；原檔沒動）；測試 `tests/test_hmi_urdf.py`。3D 技術：VTK 離屏渲染（預設 EGL）→ QImage 畫在一般 QWidget，兩窗共用 `vtkCamera`；理由與量測見設計筆記 §5。
+- **檢查（mock／離線）：** `tests/test_hmi_urdf.py` 9 passed；reviewer 第一輪「修正後可合併」（5 個 🟡 已修：非有限值輸入、預覽與可送範圍分開＋斷線作廢錨點、Esc 不再是對話框取消、缺網格直接失敗、`/tmp` 固定路徑），第二輪「可以合併」，剩 🟢（陰影快取無上限、`HoldButton` 任何滑鼠鍵都會觸發且移出不取消、`actual_angle` 會改狀態、parser 三條 raise 路徑沒測）；強制深色調色盤的截圖與淺色逐像素相同。
+- **量測（本機、offscreen、load 7–10）：** 冷載入 6.5–8.6 s、熱載入 1.3–1.9 s；1366 寬拖轉一步中位數 49–52 ms（約 20 fps），1920 寬 47–83 ms。**ui_inputs 要的拖移約 30 fps 在這台負載下沒達到**（agent 低負載量到 30–42 ms）；筆電上 `UNKNOWN`；改善選項列在設計筆記 §5。
+- **操作員決定（第八輪）：** 版面 B 等，全部在 `docs/design/ui_inputs.md` §1 第八輪。
+- **發現：** URDF 零位是膝蓋彎約 85–90°，不是腿拉直；URDF 的 `*_foot` frame 不在腳掌上（膝關節正後方水平 0.154 m，看得到的腳掌網格離它約 0.33 m），IK 不能用它；`config/motors.json` slot 11／12 名稱是 `Joint 11`／`Joint 12`，URDF 的 FL_thigh／FL_calf 沒有 slot；driver 在 E-stop 鎖住時 `/motor/set_command` 回 `mock E-stop is latched`，真實 CAN 且 TX policy 允許動作時也是這句（`panel_safety.validate_motor_command`，讀碼，reviewer 確認）。
+- **未做：** 3D 建不起來時的降級畫面；即時模式、ROS 橋接、20 Hz 保持、「進階」分頁、操作日誌等第二階段項目（§5 第 9 項）。
+- **同日 `/doctor`（操作員要求）：** `.claude/agents/pm.md`、`ui-designer.md` 的 `description` 含「: 」使 YAML 解析失敗，這兩個 agent 從未載入（transcript 有 `Agent type 'pm' not found`），已改為加雙引號（`PROJECT_MEMORY` P-27）；`CLAUDE.md`／`CLAUDE_zh-TW.md` 的 `motor_manager`／`panel_safety` 那一列改正（ROS driver 也用）；上層 `Dexmart/CLAUDE.md` 兩行過時的 CAN 規則改成 09-30 政策；使用者設定停用 github、property-based-testing、spec-to-code-compliance 三個 plugin 與 `prompt-master`，預設權限模式改為 auto（備份 `~/.claude/backups/settings.json.pre-doctor-20261001`）。
+
+### 2.10 GUI 第二階段：實作（2026-10-01 晚；ui-designer agent 實作、主 session 依審查修正；**全部 mock／離線**，未碰 CAN、未啟動 driver、未對真機跑 ROS）
+
+- **狀態（20:25）：** `reviewer`（Opus）五輪審查，第五輪結論 **「可以合併」**；所有 🔴／🟡 已修，第五輪的 🟢 也修了 3 項（剩 1 項：app 顯示沒有測試守住 VELOCITY 修正）。**全部 mock／離線，未 commit。** 操作員要求「全部修好、等我測試功能」：測試步驟 `docs/checklists/2026-10-01_hmi_phase2_test.md`（準備文件，非證據；第 1 節 mock、第 2 節 `FD_ONLY`、第 3 節 `MOTION` 由操作員執行）；啟動腳本 `docs/checklists/hmi_clean.sh [domain] [--ros|--mock]`。
+- **審查與修正（2026-10-01 18:xx–19:58）：**
+  - 第一輪：🔴 進階頁 `raw_extra`（RAW_MIT 的 velocity／torque_ff）在釋放後殘留，重新 Enable 後第一個命令會帶上舊值 → `_enable_result` 每次重設為（0, 軟 Kp, 軟 Kd, 0）。🟡 ×6 已修：ROS executor 執行緒遇 callback 例外不再結束（`spin()` 迴圈）；送出拋例外視為「未送出」，`release_all` 迴圈不中斷（`_try_send`）；Qt 超過 1 秒沒 refresh 且有出力 → 全部釋放（`gui_heartbeat`、`gui_stale_s`）；SIGINT／SIGTERM／SIGHUP → 關窗走 `closeEvent` 送 Disable；Enable 超過 2 秒沒回覆 → Disable；`hold.start` 移進鎖內（避免孤兒 20 Hz 保持）。🟢 已修 3 項（回呼重複、`rejected` 與 `rtt` 讀取競態）；未修：夾限位邊界 1 ulp（目前無槽設 frame，不觸發）、SSH 下實際重送率 = min(20 Hz, 1/RTT)（不要寫成固定 20 Hz）、部分 0.0 佔位值未轉 None（只影響顯示）、日誌失敗橫幅在下一筆成功即消失。Pyright 的 Optional 警告審查判定全為型別雜訊、執行時到不了。
+  - 第二輪：🟡 第一輪加的「Enable 失敗一律補 Disable」會在 driver 明確拒絕時（例如別的 client 已有 target）清掉別人的命令、`MOTION` 下送 FD 讓出力中的關節失去扭力；`FD_ONLY` 下每按一次確認多一個 FD → 改為只在**傳輸失敗**（呼叫拋例外、future 取消；回覆文字加前綴 `傳輸失敗：`，`TRANSPORT_FAILED`）或 2 秒逾時才 Disable。🟢 已修：舊回覆以 `_gen` 比對，不清掉新請求的 pending、不干擾新的保持；訊號 handler 改 `QTimer.singleShot(0, win.close)`，`closeEvent` 防重入；`screens.py` 截圖時 `gui_stale_s=30`。未修：`_try_send` 不保留例外原文（畫面只顯示「service 不可用」）。
+  - 第三輪：確認以上正確、無 import 循環、driver 的 `success=False` 訊息不會以 `傳輸失敗：` 開頭；🟢 傳輸失敗分支補 `_gen` 檢查（已修）。
+  - 第四輪（driver＋GUI 收尾）：driver 端改動 TX path 審查可合併；🟡 VELOCITY 的 `target_position` 改 None 後，三處顯示誤判「沒有暫存命令」→ 改以 `mode != DISABLED` 判斷（已修）。🟢 已修：`last_send_error` 改 `threading.local`、`sent_times` 建立順序、補「FC 與 FD 都失敗 → 排程器重送 FD」測試。
+  - 第五輪：「可以合併」。🟢 已修：檢查面板「driver 暫存 p」補新鮮度檢查；`hmi_clean.sh --mock` 單獨使用時的參數；driver except 分支兩行冗餘（可能把 None 放進 `_fd_pending`）刪除。
+- **driver：FC 送失敗補 FD（20:0x 已修，原「已知限制」；mock／離線）：** `motor_runtime.enable_motor` 送 FC 拋例外時，除了 `request_disable`，現在也 `_last_disabled.discard` 後 `_send_exit_locked` 送 FD；FD 也失敗就進 `_fd_pending`，由 `_retry_pending_fd_locked` 重送（只送 FD、跳過重新 Enable 的馬達）。只在 socketcan＋`MOTION` 走得到（其他 policy 在更前面就拒絕）。測試 `tests/test_hold_release_timeout.py` 新增 2 個（第一個在 HEAD 上確認會失敗）。fence 測試全綠、fence stamp 20:21:15 重寫。真實匯流排上 FC 送失敗的時序與驅動器是否收到那個 FC：`UNKNOWN`／`UNVERIFIED`。
+- **設計筆記：** `docs/design/2026-10-01_hmi_phase2_note.md`（單一提交路徑規則、版面、狀態表、文字來源、0.0→None 轉換、執行緒設計、§12 待決問題、§13 驗證、§14 未驗證）。
+- **新增（`can_control/hmi/`）：** `live.py`（唯一提交路徑 `LiveController`，不依賴 Qt／ROS，20 Hz 保持重用 `command_hold.CommandHold`）、`model.py`（`MotorStatus` 的 0.0 佔位值轉 None）、`ros_bridge.py`（ROS 客戶端，斜坡與重送跑在 executor 執行緒）、`sim_source.py`（模擬 driver，MOCK）、`oplog.py`（`~/dexmart_hmi_logs/` 每日 JSON Lines）、`charts.py`（QPainter 曲線）、`widgets.py`（自 `prototype.py` 搬出；`HoldButton` 改為只認左鍵、移出取消）、`app.py`（主視窗，版面 B，五頁：姿勢／總表／診斷／進階／日誌；3D 失敗降級畫面）、`screens.py`（offscreen 截圖）。改：`prototype.py`、`theme.py`、`__init__.py`（皆本工作線未追蹤檔）。測試：`tests/test_hmi_live.py`、`tests/test_hmi_oplog.py`、`tests/test_hmi_app.py`。截圖：`docs/design/screens/p2_*.png`（17 張；2026-10-02 已全部重拍為 24 張，見本節最後一條）。driver、TX path、`config/`、`docs/evidence/`、`.claude/`、`gui.py` 未動（agent 回報；審查會核對）。
+- **安全行為（agent 回報，未經審查）：** 拉桿、輸入框、「目標＝實際」、預設姿勢只改預覽；會送命令的只有即時模式下三個動作（目標窗拖移、「送出目標」、進階頁「送出並保持」）；首次出力要按住 1 秒＝送 Enable；一次只一顆出力；Enable 後第一個命令＝目前位置，之後 ≤15°/s 且 ≤ driver 回報的 `max_velocity`，有原始限位時夾在限位內；Esc、F12、換頁、關窗、`/motor_status` 超過 0.5 秒未更新、回授中斷、命令被拒 → 停保持並明確送 Disable；Esc／F12 改用應用程式層事件過濾器（模態對話框開著也有效）。
+- **檢查（mock／離線）：** 20:21 最終：shell `python3`（venv）→ **272 passed、3 skipped**；sourced workspace＋`/usr/bin/python3` → **284 passed**。19:58 那次 sourced 環境曾有一次 1 failed（負載約 10，沒記下是哪個測試，推測是已知不穩定的 `tests/test_ros_nodes_mock.py`，**未證實**），之後連續 4 次全綠。**端到端 mock（20:0x）：** `ros2 launch dexmart_bringup system.launch.py backend:=mock`（`ROS_DOMAIN_ID=91`）＋ HMI 的 `RosSource`／`LiveController` 腳本（scratchpad，不入庫）：`/motor_status` 收到、FR_calf Enable 成功、第一個命令＝目前位置、斜坡跟上、Esc → `/motor/enable(false)` 收到 driver 回覆；這是 mock driver，不是硬體。`hmi_clean.sh --mock` 以 offscreen 啟動、SIGINT 後 1 秒內正常結束（rc 0）；本機負載約 9 時視窗建立超過 10 秒，那之前按 Ctrl-C 會在建構中以 KeyboardInterrupt 結束（尚未出力，無影響）。實作階段（agent）：截圖讀回檢查並修三輪；修正後**沒有重拍截圖**（只改行為、沒改版面）。
+- **`UNVERIFIED`：** 沒連真 driver（`ros_bridge.py` 只測過組 request 與轉換訊息，沒起節點、沒實際呼叫 service；關窗 0.5 秒寬限送 Disable 未驗證）；降級畫面只用注入例外測，原生崩潰（如 X `BadAccess`）接不住；幀率與載入時間沿用第一階段數字；筆電 EGL／字型／DPR、SSH 隧道延遲 `UNKNOWN`；真實視窗（非 offscreen）的滑鼠鍵盤未測。
+- **啟動指令：** `docs/checklists/hmi_clean.sh 78 --ros`（或 `--mock`）；仿 `ros_gui_clean.sh` 清 snap 環境變數、`ROS_LOCALHOST_ONLY=1`、`/usr/bin/python3 -m can_control.hmi.app`。`--mock` 已 offscreen 啟動過；`--ros` 對真 driver、實際有顯示器的視窗：`UNVERIFIED`。沒有 console entry。
+- **已知行為：** 釋放後 driver 送 FD，閒置驅動器不再回授（§3），畫面變「無資料」再變「需重新對齊」；要再出力需先開安全輪詢、再按「目標＝實際」。設計上當正常狀態。
+- **待操作員決定（設計筆記 §12；目前依現行做法）：** (1) 一次一顆：出力中拖另一顆得到 GUI 拒絕而非 driver 原文，可否；(2) 安全輪詢開關放診斷頁、出力中停用，可否；(3) 進階頁位置也走 15°/s 斜坡，研究用是否改原樣送出；(4) Esc 後回預覽、需重進即時，可否；(5) `/motor_status` 0.5 秒未更新即全部釋放，門檻是否調；(6) 中、硬兩檔 Kp／Kd 數值（目前停用）；(7) 日誌寫入失敗時只顯示橫幅，是否改為禁止進即時。
+- **未做：** 探測頁、對應頁（P-23）、語言切換、IK 拖足端。
+- **「重置」與 IMU（2026-10-01 晚開始、2026-10-02 完成；**全部 mock／離線**，未碰 CAN、未啟動 driver、未用 ROS 節點；未 commit）：** 規格＝設計筆記 §15，實作結果與偏差＝§15.5。接手時程式大致已寫好：當初記的「`model.py` 用 `math` 但未 import」在接手時已經修好（有 import），pyflakes 沒有未定義名稱。這次修補與新增：
+  - 重置：連動時目標窗也標記預設視角；重新連動會讓分段鈕重新亮起；停用原因分成「先按 Esc 釋放」（出力中）和「等待 Enable 回覆」兩種，完整原因放 tooltip；原因標籤改成工具列的彈性空間，出力中／等待時隱藏「目標姿勢」選單，因為 1280 寬時工具列原本溢出，視角鈕被擠成「···」、右側面板被裁。
+  - IMU：NaN／inf 整筆丟棄；yaw 曲線固定 ±180°；大範圍刻度改用整數。
+  - 截圖腳本：reset 場景補 `pump_fresh`；新增 `ensure_held`，因為截圖阻塞 Qt 超過 0.5 s，控制器會照設計全部釋放；新增 1280×720 出力中截圖。
+  - 測試：`tests/test_hmi_app.py` +9、新檔 `tests/test_hmi_imu.py` 3 項；5 個 mutation 都會讓測試失敗。
+  - **審查：** `reviewer`（Opus）四輪。第一輪「需要修改」：3 🟡（NaN 會讓 refresh 中斷、yaw 沒有固定 ±180、GUI 層 IMU 行為沒有測試）、2 🟢。第二～四輪「可以合併」（第三、四輪審截圖後的版面修正與 `screens.py`）；第一、三、四輪的 🟢 已修，第二輪的 🟢（HI14 yaw 範圍可能是 0～360）登記為 `UNKNOWN`，待實機確認。審查確認：重置不會走到 `LiveController` 的任何提交路徑，也不會寫入錨點；IMU 路徑沒有任何送出；`live.py` 沒有改動。
+  - **檢查（2026-10-02 14:1x，mock／離線）：** shell `python3`（venv）→ **284 passed、3 skipped**；sourced workspace＋`/usr/bin/python3` → **296 passed**。offscreen 截圖 24 張：`docs/design/screens/p2_*.png`，新增 7 張 IMU／重置截圖，其餘 17 張同名重拍。強制深色比對 8 個場景全為 `None`；截圖已讀回檢查。
+  - **桌面：** 14:1x 用 `docs/checklists/hmi_clean.sh --mock` 在本機桌面啟動（原生 Wayland，process 在跑、log 無錯誤）。畫面是否正常顯示要操作員目視：我在 Wayland 下無法截桌面，這是 `OBSERVED` 待確認，不是驗證。
+  - **`UNVERIFIED`／`UNKNOWN`：**
+    - HI14 安裝軸向（PROVISIONAL，假設 REP-103）與 yaw 輸出範圍（0～360 或 ±180：`UNKNOWN`）。
+    - 接 ROS 時 IMU 頁的頻率與年齡。mock 只有約 8–16 Hz，因為模擬 driver 跟畫面共用 Qt 執行緒，是 mock 的限制。
+    - 真實視窗（非 offscreen）的滑鼠拖視角後分段鈕狀態，以及鍵盤操作。
+    - 筆電上的版面：字型與 DPR 不同時，工具列彈性空間是否足夠。
+  - **待操作員確認（不阻擋）：** 目標窗的機身不傾斜、只畫同一個 IMU 軸標（§15.3）。
+  - 測試步驟已補進 `docs/checklists/2026-10-01_hmi_phase2_test.md`：第 1 節 12–16 項、第 2 節第 8 步。
+  - **範圍外未動：** `docs/PROJECT_MEMORY.md`、`docs/CONTEXT_INDEX.md`、driver、TX path、`config/`、`docs/evidence/`、`.claude/`。
+- **姿勢頁精簡（2026-10-02 下午；**全部 mock／離線**；未 commit）：** 操作員回饋「有點單調跟雜亂」，選擇四項全改、淺色加強層次、先改姿勢頁。3D 質感、動畫、流程導引條有討論，操作員決定不做。由 `ui-designer` 實作；中途被停一次，之後接續，最後由主 session 收尾。內容見設計筆記 §16。改動前、已審查的版本備份在 session scratchpad 的 `hmi_backup_pre_declutter/`（暫存，不是永久位置）。`live.py` 沒改。檢查：venv 295 passed／3 skipped；sourced＋`/usr/bin/python3` 307 passed；深色比對 9 個場景都是 `None`。`reviewer`（Opus）「可以合併」：送出路徑、按住確認與送出的啟用條件和舊版逐字相同；異常項目都各自有晶片。4 個 🟢：1280 寬最壞情況的頂列測試補檢查連線／TX／急停三顆，已修。另外 3 項沒修，記為待操作員決定：driver 狀態原文、MOS／馬達溫度、可送範圍數字，現在要展開「詳細」或滑過 ⓘ 才看得到。截圖已量化存入 `docs/design/screens/p2_*.png`，同名覆蓋。桌面：`hmi_clean.sh --mock` 已啟動，畫面待操作員目視確認（`OBSERVED`）。
+- **拿掉「實際」3D 窗（2026-10-02 傍晚；**mock／離線**；未 commit）：** 操作員要求。姿勢頁只剩目標窗，「連動／獨立」刪除；原本實際窗上的警示（離線、資料過期、需重新對齊、未標定／暫定、無馬達摘要、Roll／Pitch、IMU 軸標）全部搬到目標窗，見設計筆記 §17。備份在 scratchpad `hmi_backup_pre_single_view/`。檢查：venv 295 passed／3 skipped；sourced 307 passed；截圖讀回。`reviewer`（Opus）第一輪「需要修改」：🔴 目標窗收到 `unknown` 之後，會擋住無馬達／無 slot 關節的拖曳，違反操作員 10-01「照常可拖、由 driver 拒絕」的決定；另有 3 個 🟡。已修：淡化只改外觀，`RobotView` 在可拖窗不擋拖曳、選取與「被拒」標籤照常顯示；新增測試，mutation 會失敗。第二輪「可以合併」。檢查：venv 296 passed／3 skipped；sourced 308 passed。前一次 sourced 跑有 1 failed／307 passed，測試名稱沒記到，當時負載約 4、桌面 GUI 也在跑，重跑全過；是否與改動無關**未證實**。截圖 28 張已重拍並量化存入 `docs/design/screens/`（同名覆蓋），深色比對全為 `None`。桌面已用新版重開，畫面待操作員目視。第一階段筆記 `2026-10-01_hmi_design_note.md` 裡描述「實際窗」的段落是歷史紀錄，以 phase-2 筆記 §17 為準。
+
+### 2.11 驗收師 agent（2026-10-02 晚；只建檔，尚未實際呼叫過；未 commit）
+
+- 操作員要求一個「專案驗收師」。決定：範圍包含任務收尾把關和交付驗收兩種；驗收標準先建一份清單；agent 唯讀，但可以自己重跑離線測試與 offscreen 截圖；只在操作員要求時呼叫，結果只放在對話裡。
+- 新增 `.claude/agents/acceptance.md`（Opus、high）。清單草稿 `docs/acceptance/acceptance_checklist.md`：§A 任務把關 9 項、§B 交付 12 項、§C 待操作員確認。`docs/HARNESS.md` 已補 agent 說明。
+- **驗收範圍（操作員 2026-10-02 確認）：** 清單對應 10 月中交接，不是舊提案的 M1。馬達實機這次只驗 6 號。中研院交付項目選了 D1（URDF 交付）、D2（通訊介面定義）、D4（GUI 控制 12 顆馬達擺姿勢）、D5（馬達建模參數）。感測器（LiDAR、相機）不納入。工作區找不到中研院正式的驗收文件，§D 是從舊提案 M1 裡選出來的。
+- **新缺口：** D4 要求 GUI 能讓 12 顆一起擺姿勢，但目前 GUI 一次只讓一顆出力，這部分**未實作**。依安全規則，多顆一起致能之前，每顆都要先完成 commissioning。
+- **操作員回覆（2026-10-02 晚）：**
+  - D4：還沒有詳細規劃，可以先討論；現階段目標是姿勢，動作行為放到之後的階段。
+  - D1：交最新版 URDF，由操作員確認是哪一版。
+  - D2：採用完整的 ROS 2 架構。
+  - D5：這次不處理，之後統一調整，已移出這次交付。
+  - B7：延遲還沒研究過，這次先量測並記錄，門檻之後再定。
+- **D4 姿勢模式方向（操作員 2026-10-02 兩輪問答）：** 用 3D 拖出姿勢並存成具名姿勢；12 顆同步限速移動；依 commissioning 狀態自動開放；新增「姿勢模式」，跟單顆模式互斥；姿勢模式下 Esc＝停住保持、F12＝全部釋放；硬度先用「軟」；姿勢檔放 `config/poses/`；角度以 URDF 關節角記錄，只有已標定的關節能送出。完整內容與衍生相依見 `docs/design/2026-10-02_pose_mode_decisions.md`（尚未設計細節、尚未實作）。
+- **第 2、3 項已決定（2026-10-02 晚）：**
+  - Esc＝停住保持，凍結在最後送出的命令位置，畫面固定標示「Esc＝停住　F12＝放力（會倒）」。**姿勢模式上實機前，必須先在 6 號重現並解決 Gate C2 那次「19 秒沒有 FD」**；在那之前只跑 mock。
+  - 狀態中斷：懸空階段沿用「全部放力」。「斷線不倒」要改 driver，落地站立前再討論。
+  - 查到的事實：driver 自己會在命令或回授 0.35 s 沒更新時失能並送 FD。
+- **待辦：** `direction`／`zero_offset` 從哪裡來（driver 回報要改 IDL）；Gate C2 那次「19 秒沒有 FD」的硬體重現（由操作員以 `MOTION` 執行）；D2 介面文件。agent 要重新啟動 `claude`（從 `robot_dog/` 啟動）之後才會載入，載入前沒有實際跑過。
+
 ## 3. 已驗證事項與未驗證項目
 
 **硬體（2026-09-24，非近期 session，主要位置 progress §9）：** HI14 獨立 RX-only Gate A `VERIFIED`（`can0`、500 kbps、馬達拔除）；Motor 6 Raw MIT 通訊、FC、FD、50 Hz 週期命令 `VERIFIED`（人工 bench，**不是** ROS 2 driver）；60 RPM 位置相依運動為 `OBSERVED`。範圍限制與其餘項目（含 `UNVERIFIED`／`UNKNOWN`／`BLOCKED`）以 progress §9 為準，本檔不複製。
@@ -132,10 +199,24 @@
 - **（已處理，見 §2.8：drain timer 改過、mock 量測 IMU 約降一半；IPC 數字仍 `UNKNOWN`）節點 CPU 用量（2026-09-30 晚，mock launch，開發筆電 4 核、load ≈ 5、有其他工作同時跑）：** IMU 節點約 67–78% 單核、馬達節點約 36–55%；topic 頻率仍達標（50 Hz、約 93 Hz）。機制推測（讀碼）：IMU 的 2 ms drain timer 加 100 Hz mock timer，socketcan 模式下 mock timer 消失、500 Hz drain timer 仍在；IPC 上的數字 `UNKNOWN`。Gate A 前先在 IPC 量一次（`ps -o %cpu`）；尚未修。
 - **Enable／第一個指令的時序（2026-09-30 晚已決定 A1 並離線實作；硬體 `UNVERIFIED`）：** 原疑慮（09-30 下午，讀碼 L0）：`enable_motor` 同時要求「輪詢已停止」與「回授 ≤ 0.35 秒」，FC 之後閒置馬達沒有任何幀維持回授，第一個指令必被拒為 `motor feedback is stale`（GUI 的 Enable 與 Hold 是兩個按鈕，人手超過 0.35 秒）。現況見 §2.6：driver 原子接手加 FC keep-alive（fake transport 加模擬時鐘重現並測過），0.35 秒與新鮮度檢查未放寬。仍 `UNKNOWN`：驅動器是否自行串流回授、對重送 FC 的反應（原廠文件未載明）。Gate B 末段停輪詢後看 `feedback_age_sec` 可回答前者；後者只能在 Gate C 看。
 - `bus_fault_policy`（操作員 2026-09-30 決定分階段）：台架單顆／單 bus 用 `isolate`（預設）；整機吊掛或站立測試改 `all_stop`（啟動參數）。壞掉那條 bus 送不出 FD，其馬達會不會自行失能取決於驅動器端命令逾時行為，`UNKNOWN`（待問 Dexmart）。`config/motors.json` 沒有 `bus` 值；前 bus 若只有 FR＋FL 的 3 顆、後 bus 6 顆，是**推論，未確認**。
-- 零點與方向（2026-09-30 討論，非硬體驗證）：零點姿勢＝腿接近拉直、垂直向下；calf q>0＝伸（已定）；hip／thigh 的 q>0 約定**量完再定**。工程師表示參數之後還會調、零點粗略即可（粗略值只進提案檔並標 `PROVISIONAL`，不進 `config/motors.json`）。**待驗證假設（操作員口述）：** 對角腿伸縮 q 變化方向相同（FL＝RR、FR＝RL）；與 ID 2／8、ID 3／6 的既有觀察不衝突，但無直接檢驗；若也適用 hip，用 ID 1 對 10、ID 4 對 7 檢驗。未進推算工具。
+- 零點與方向（2026-09-30 討論，非硬體驗證）：零點姿勢＝腿接近拉直、垂直向下；calf q>0＝伸（已定）；hip／thigh 的 q>0 約定**量完再定**。工程師表示參數之後還會調、零點粗略即可（粗略值只進提案檔並標 `PROVISIONAL`，不進 `config/motors.json`）。**待驗證假設（操作員口述）：** 對角腿伸縮 q 變化方向相同（FL＝RR、FR＝RL）；與 ID 2／8、ID 3／6 的既有觀察不衝突，但無直接檢驗；若也適用 hip，用 ID 1 對 10、ID 4 對 7 檢驗。未進推算工具。**2026-10-01 取代（操作員口述，未驗證）：** 前後腳裝法一樣、不鏡像；6 號 p 增加＝腳往後、p 減少＝腳往前。這與上面的對角假設、§3 的「ID 6 收＝p 增加」及 ID 3／6 前後相反的觀察、提案檔 ID 6 方向 −1 都衝突（「收／伸」的說法可能不一致），**下次台架要重量 ID 3／6 的方向，用「腳往前／往後」記錄**（`docs/PROJECT_MEMORY.md` §5）。關節角 q 的定義改為跟 URDF 一致（零位＝URDF 零位，膝蓋彎約 85–90°），取代「零點姿勢＝腿接近拉直」（`docs/design/ui_inputs.md` 第八輪）。
 - 交付前待補：見 `docs/HANDOVER_GUIDE_zh-TW.md`；文件衝突見 `docs/CONTEXT_INDEX.md` 第 5 節。
 
 ## 5. 下一步
+
+**操作員 2026-10-02 晚定的順序：**
+1. 用 GUI 拖曳，實機控制單顆 6 號（`docs/checklists/2026-10-01_hmi_phase2_test.md` 第 3 節；`MOTION` 由操作員執行）。
+2. 6 號過了之後，接 1、2、3 號（RR 腿），做一條腿的完整測試。
+
+第 2 步的前提：
+- slot 1–3 目前都是 `enabled_in_config` false、`mapping_confirmed` false、限位 null，driver 會拒絕所有命令。要先把 10-01 FD_ONLY 掃描得到的行程內縮成限位，並確認對應與方向，再經操作員核准寫入 `config/motors.json`。
+- ID 3 的方向有衝突（見 §4）。
+- 三顆同時出力屬於姿勢模式，**還沒實作**，而且依決定，上實機前要先解決「19 秒沒有 FD」的問題。目前的 GUI 可以一顆一顆測。
+- **限位做法 A（操作員 2026-10-02）：** 以台架實測為準，把 URDF 限位改成實測行程往內縮餘量，馬達限位用同一組。對照提案見 `docs/design/2026-10-02_urdf_limits_from_bench_proposal.md`。
+  - 重要發現：09-29 的「視覺零點」跟 URDF 零位不是同一個姿勢（URDF 零位是膝蓋約彎 90°；ID 3 的視覺零點幾乎在伸到最長的那一端），零點要照 URDF 零位重新量。
+  - 推算的方向：ID 1 −1、ID 2 +1、ID 3 +1。ID 6 有方向衝突。
+  - 待定：安全餘量（建議 5°）、要改哪一份 URDF。
+
 
 優先順序由操作員決定；下次開始時先確認要做哪一項，不要從最新計畫檔推定。
 
@@ -146,11 +227,26 @@
 5. 安裝並評估 `rmw_zenoh`（apt 有 `ros-lyrical-rmw-zenoh-cpp` 0.10.6；未安裝、未測）。
 6. **操作員待辦（權限與安全層）：** 開新 session 確認狀態列（CAN LIVE）、SessionStart 訊息與 `/hooks` 內容；`settings.local.json` 清理與過時 guard 測試已在 §2.5 處理。舊的 harness 遷移計畫 `docs/superpowers/plans/2026-09-28-project-harness-migration.md`（25 個 checkbox 皆未勾選）沒有照做，2026-09-30 改用 §2.5 的改版；是否封存由操作員決定。
 7. **正式交付前：** 更新 `docs/HANDOVER_GUIDE_zh-TW.md` 的 Git 歷史敘述與測試位置，重新產生 `SHA256SUMS.txt`。
-8. **操作員列出的未完成大項（2026-10-01，口述）：** (1) ROS 2 實機控制 6 號馬達（即 Gate C slot 6，第 2 項；操作員執行）；(2) 馬達零位校準（第 3–4 項；ID 6 零點目前只有 `DERIVED_UNVERIFIED` 提案值）；(3) GUI 重新設計（範圍與需求 `TBD`；現況見 §2.2 GUI 一條）；(4) 馬達與 IMU 的資料更新同步（要同步的是時間戳、發布頻率或其他，`TBD`，需操作員定義；架構上兩個節點各自以主機 RX 時間戳記錄，`docs/PROJECT_PLAN.md` Architecture）。(3)、(4) 尚無設計或實作。
+8. **操作員列出的未完成大項（2026-10-01，口述）：** (1) ROS 2 實機控制 6 號馬達（即 Gate C slot 6，第 2 項；操作員執行）；(2) 馬達零位校準（第 3–4 項；ID 6 零點目前只有 `DERIVED_UNVERIFIED` 提案值）；(3) GUI 重新設計（範圍與需求 `TBD`；現況見 §2.2 GUI 一條）；(4) 馬達與 IMU 的資料更新同步（要同步的是時間戳、發布頻率或其他，`TBD`，需操作員定義；架構上兩個節點各自以主機 RX 時間戳記錄，`docs/PROJECT_PLAN.md` Architecture）。(3)、(4) 尚無設計或實作。**（2026-10-01 傍晚：(3) 第一階段設計＋原型完成，mock／離線，見 §2.9；需求與決定在 `docs/design/ui_inputs.md` 第八輪。）**
+9. **GUI 第一階段之後（2026-10-01 傍晚，操作員已同意方向）：** (a) GUI 第二階段：ROS 橋接、即時模式（只對 slot 6 送命令、硬度「軟」Kp 2.9／Kd 1）、20 Hz 保持（`command_hold.py`）、「進階」分頁（Raw MIT 五參數）、12 關節總表、即時曲線、時序與匯流排診斷、命令回顯、操作日誌（`~/dexmart_hmi_logs/` JSON Lines）、3D 建不起來時的降級畫面；(b) 另開 driver 小任務：`/motor_status` 回報 `direction`／`zero_offset`／是否已標定（改 IDL），以及拿掉 `mock E-stop is latched` 的「mock」——兩者都改 driver，經 reviewer；(c) 台架：用「腳往前／往後」重量 ID 3、ID 6 的方向（§4 衝突）；(d) 初步驗收（拖 FR 腳、6 號跟著轉）由操作員在自己的終端機以 `MOTION` 啟動 driver，同時錄 `candump`（含錯誤幀）、操作日誌與截圖。**（2026-10-01 20:25：(a) 已實作、五輪審查「可以合併」、driver 端 FC 失敗補 FD 已修，全部 mock／離線，見 §2.10；下一步＝操作員照 `docs/checklists/2026-10-01_hmi_phase2_test.md` 測試功能（第 3 節 `MOTION` 即 (d)），回答 §2.10 的 7 個待決問題，之後依要求 commit。(b) 的 IDL 回報與 E-stop 文字已於 2026-10-03 完成，見 §6。）**
 
 ## 6. 未提交狀態與整合注意事項
 
+- **2026-10-02 晚 commit（分支 `bench-2026-10-01`，未 push）：** `9b94d14` driver（`enable_motor` 在 FC 送失敗時補送 FD，加 2 個測試）；`a178a32` HMI（`can_control/hmi/` 含 `assets/cra373/`、`tests/test_hmi_*.py`、HMI 設計筆記、截圖、`ui_inputs.md`、HMI 測試步驟、`hmi_clean.sh`）。**還沒 commit：** `docs/HANDOFF.md`、`docs/PROJECT_MEMORY.md`、`docs/CONTEXT_INDEX.md`、`CLAUDE.md`／`CLAUDE_zh-TW.md`、`.claude/agents/`（`pm.md`、`ui-designer.md` 修改，`acceptance.md` 新增）、`docs/HARNESS.md`、`docs/REPO_MAP.md`、`docs/acceptance/`、`docs/design/2026-10-02_*.md`、`docs/checklists/2026-10-02_bench_day_plan.md`；這些晚於這兩個 commit 改過的檔也一樣（例如 `2026-10-01_hmi_phase2_test.md`）。
+- **`/motor_status` 標定欄位與 E-stop 文字（2026-10-03；mock／離線；未 commit）：** `MotorStatus.idl` 尾端新增 `frame_active`、`direction`（int8，未設＝0）、`zero_offset`、`mapping_confirmed`；`motor_node._motor_status` 填入；`panel_safety.py`、`motor_manager.py`（兩處）、`sim_source.py`、`mock_source.py` 的 `mock E-stop is latched` 改為 `software E-stop is latched`（與 `motor_runtime.py` 一致）。測試 `tests/test_ros_nodes_mock.py` +1、E-stop 測試加驗 set_command 回覆文字。`reviewer`（Opus）「可以合併」。**IDL 已改，要 `colcon build` 才生效；本機 `ros2_ws/build` 是舊目錄名 `中研院機器狗` 建的，CMakeCache 路徑不符會失敗，我改建到 session scratchpad 驗證，操作員要用的 workspace 需自行清掉 `build/`、`install/` 重建（未動）。** **GUI 已讀新欄位（2026-10-03；mock／離線；`reviewer` 已審、🟡 已修）：** `motor_from_msg` 讀四個欄位，`MotorView.frame_active`／`calibrated` 來自 `frame_active`，未啟用時 `direction`／`zero_offset` 為 `None`；`pose.py` 的 `to_p`／`to_q` 在 `frame_active` 時恆等（避免轉第二次：direction −1、zero_offset 0.5、q 0.2 若再轉會送 0.3，正確 raw 是 0.3）；單顆模式在 `frame_active` 時隱藏「原始座標，未標定」chip（3D 視圖的「原始座標未標定」badge 未依 `frame_active` 切換，偏保守）。driver 的 joint q 與 URDF q 是否一致仍 `UNKNOWN`（零位定義見 §5 限位做法 A）。姿勢模式仍只開放 MOCK（`POSE_SOURCES`），ROS 路徑還卡「Gate C2 19 秒沒有 FD」台架重現。
+- **姿勢模式 mock 版完成（2026-10-03；全部 mock／離線；未 commit）：** 設計見設計筆記 §18、決定見 `docs/design/2026-10-02_pose_mode_decisions.md`。`reviewer` 兩輪：第一輪「需要修改」（🔴 進入後沒有把目標設成實際，第一次送出會往舊預覽值移動；🟡 確認後不再檢查參與條件、缺 `mapping_confirmed`），已修並加測試，mutation 會失敗；第二輪「可以合併」。檢查：venv 342 passed／4 skipped；sourced 355 passed；截圖 40 張存入 `docs/design/screens/`，深色比對全為 `None`。`live.py` 只多 5 行（互斥掛鉤）。**只在 MOCK 開放；連 ROS 時停用**（`/motor_status` 沒有標定與 `mapping_confirmed`，IDL 要改；Gate C2 的 19 秒問題未解）。MOCK 標定值是虛構的。reviewer 留的 🟢 沒修：參與關節進入時沒有回授就沿用舊目標、pending 一開始含全部成員（多送 Disable，方向安全）。
+- **（舊紀錄，已被上一條取代）暫停（2026-10-02 晚，操作員關 session）：** 姿勢模式 mock 版的 `ui-designer` 在截圖第二輪時被停下。**程式是半成品、未經主 session 測試、未審。**
+  - 改到的檔案：`can_control/hmi/app.py`、`live.py`（**提交路徑**，必須審）、`model.py`、`screens.py`、`sim_source.py`、`docs/design/2026-10-01_hmi_phase2_note.md`。
+  - 新增的檔案：`can_control/hmi/pose.py`、`poses.py`、`tests/test_hmi_pose.py`、`tests/test_hmi_pose_app.py`。
+  - 基準是 commit `a178a32`：`git diff a178a32 -- can_control/hmi` 就是姿勢模式的全部改動。
+  - 要撤掉：`git checkout a178a32 -- can_control/hmi docs/design/2026-10-01_hmi_phase2_note.md`，再刪掉上面 4 個新檔。這會丟掉改動，先確認再做。
+  - 下一步：跑兩個環境的測試，讀回截圖（scratchpad 的 `pose_shots/` 是暫存，關 session 後可能不在），送 `reviewer`，特別看 `live.py` 的 diff。
+- **（原紀錄）進行中（2026-10-02 晚）：** 姿勢模式 mock 版由 `ui-designer` 實作中（只限 MOCK；ROS 下停用，要等「19 秒沒有 FD」的問題解決），完成後要送 `reviewer`。台架日步驟：`docs/checklists/2026-10-02_bench_day_plan.md`，分 6 號拖曳、19 秒問題重現（用 `pkill -KILL` 強制結束 GUI，看 0.35 s 內有沒有 FD）、RR 腿零點／方向／擋塊量測、RR 腿逐顆出力。
+
 - **2026-10-01 已 commit（分支 `bench-2026-10-01`，從 `master` 切出，未 push、未合併回 `master`）：** harness＋fence（`e876c23`）、driver＋離線測試（`6f37632`）、GUI（`358d87d`）、`config/motors.json`（`6a9f916`）、文件（下一個 commit）、證據（最後一個 commit；`2026-10-01_ros_gate_c3_*` 當時還在錄，之後另 commit）。**沒有 commit：** `scratch/`、`docs/機器狗馬達數據/`（與 evidence 內 PELB 重複）、上層 `Dexmart/` 的 `CLAUDE.md`／`README.md` 與四足無關的資料夾。下面幾條「全部未 commit」的敘述是 commit 之前寫的，已過時。
+- **2026-10-01 傍晚之後未 commit（§2.9）：** 新增 `can_control/hmi/`（**要連 `assets/cra373/` 一起 stage**，否則 `tests/test_hmi_urdf.py` 會照設計失敗；`__pycache__/` 不要）、`tests/test_hmi_urdf.py`、`docs/design/2026-10-01_hmi_design_note.md`、`docs/design/screens/`；修改 `docs/design/ui_inputs.md`、`docs/HANDOFF.md`、`docs/PROJECT_MEMORY.md`、`CLAUDE.md`、`CLAUDE_zh-TW.md`、`.claude/agents/pm.md`、`.claude/agents/ui-designer.md`。上層 `Dexmart/CLAUDE.md`（不在 git）也改了兩行。
+- **2026-10-02 追加未 commit（§2.10 最後一條）：** `can_control/hmi/`（`app.py`、`charts.py`、`screens.py` 等，皆未追蹤檔）、`tests/test_hmi_app.py`、新檔 `tests/test_hmi_imu.py`、`docs/design/2026-10-01_hmi_phase2_note.md`（§7 更正、§15.5）、`docs/design/screens/p2_*.png`（24 張）、`docs/checklists/2026-10-01_hmi_phase2_test.md`。跟 §2.10 的 HMI 同一批 commit。
+- **2026-10-01 晚追加未 commit（§2.10）：** `can_control/hmi/` 新增 9 檔、改 3 檔；`tests/test_hmi_app.py`、`test_hmi_live.py`、`test_hmi_oplog.py`；`tests/test_hold_release_timeout.py`（加 2 個測試）；`can_control/ros2/motor_runtime.py`（`enable_motor` 的 except 分支，TX path）；`docs/design/2026-10-01_hmi_phase2_note.md`、`docs/design/screens/p2_*.png`；`docs/checklists/hmi_clean.sh`、`docs/checklists/2026-10-01_hmi_phase2_test.md`。`motor_runtime.py` 建議跟 HMI 分開 commit（driver 一批）。等操作員要求再 commit。
 
 - 全部未 commit：`config/motors.json`、docs、程式、`tests/`、`.claude/hooks/`；`~/claude-harness` 是另一個本機 git repo，也有未 commit 變更。只 stage 明確路徑，不在 `Dexmart/` 用 `git add .`／`-A`；未經要求不 push。`tests/` 用 `git add tests/*.py tests/conftest.py`（不要 `tests/`，避免 `__pycache__`；`tests/fixtures/gate_a_mock/` 是空目錄）。
 - Harness 改版（§2.5）未 commit：`.claude/hooks/can_guard.py`、`test_can_guard.py`、`test_can_guard_paths.py`、`session_context.py`、`.claude/settings.json`、`can_control/fence_stamp.py`、`tests/conftest.py`、`tests/test_tx_policy_fence.py`。`scratch/guard_stage/`（部署暫存與舊版備份）不要 commit；`~/claude-harness-v2` 不是 git repo。

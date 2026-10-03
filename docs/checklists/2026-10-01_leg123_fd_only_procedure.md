@@ -13,7 +13,7 @@
 ## 2. 重設 `can0`（確認 ERROR-ACTIVE）
 
 ```bash
-cd ~/桌面/Dexmart/中研院機器狗
+cd ~/桌面/Dexmart/robot_dog
 sudo ip link set can0 down && sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 ip -details link show can0 | grep -E "can state|bitrate"      # 要 ERROR-ACTIVE、1000000
 /usr/bin/python3 -c "from can_control import fence_stamp; print(fence_stamp.stamp_status())"   # 要 True
@@ -22,7 +22,7 @@ ip -details link show can0 | grep -E "can state|bitrate"      # 要 ERROR-ACTIVE
 ## 3. 終端機 A：錄 CAN（先開，含錯誤幀）
 
 ```bash
-cd ~/桌面/Dexmart/中研院機器狗
+cd ~/桌面/Dexmart/robot_dog
 D=docs/evidence/$(date +%F)_ros_leg123_fd_only_$(date +%H%M%S)_logs && mkdir "$D" && echo "$D"
 candump -L 'can0,0:0,#FFFFFFFF' | tee "$D/candump_can0.log" > /dev/null
 ```
@@ -30,7 +30,7 @@ candump -L 'can0,0:0,#FFFFFFFF' | tee "$D/candump_can0.log" > /dev/null
 ## 4. 終端機 B：啟動 driver（`FD_ONLY`，GUI 另開）
 
 ```bash
-cd ~/桌面/Dexmart/中研院機器狗
+cd ~/桌面/Dexmart/robot_dog
 D=$(ls -dt docs/evidence/*_ros_leg123_fd_only_*_logs | head -1); echo "$D"
 source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=1
@@ -43,7 +43,7 @@ ros2 launch dexmart_bringup system.launch.py motor_backend:=socketcan imu_backen
 ## 5. 終端機 C：開 GUI
 
 ```bash
-cd ~/桌面/Dexmart/中研院機器狗
+cd ~/桌面/Dexmart/robot_dog
 docs/checklists/ros_gui_clean.sh
 ```
 

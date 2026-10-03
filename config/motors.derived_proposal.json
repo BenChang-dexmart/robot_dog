@@ -2,7 +2,7 @@
   "generated_by": "can_control.joint_frame_derivation (offline; no CAN, no ROS)",
   "category": "DERIVED from manual bench evidence; NOT hardware verified",
   "not_written_to": "config/motors.json (enabled_in_config is the real enable gate)",
-  "zero_source": "/home/ben.chang@dexmart.local/桌面/Dexmart/中研院機器狗/docs/evidence/2026-09-29_id123_bench_logs/provisional_zero_codes_2026-09-29.json",
+  "zero_source": "/home/ben.chang@dexmart.local/桌面/Dexmart/robot_dog/docs/evidence/2026-09-29_id123_bench_logs/provisional_zero_codes_2026-09-29.json",
   "convention": "q = direction*(p - zero_offset_rad); calf q>0 = extend; hip/thigh convention undefined",
   "how_to_promote": "For each joint: FD-only hand scan (motors not energised) to confirm sign and zero, then the operator copies direction/zero_offset_rad into config/motors.json by hand; mapping_confirmed and enabled_in_config stay separate decisions.",
   "standing_blockers": [

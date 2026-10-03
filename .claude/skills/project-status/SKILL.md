@@ -12,7 +12,7 @@ estimate, a probability, a percentage or a guessed date.
 
 ## 1. Collect facts (deterministic)
 
-Run from `中研院機器狗/` (the script finds the project from its own path):
+Run from `robot_dog/` (the script finds the project from its own path):
 
 ```bash
 python3 .claude/skills/project-status/collect_status.py

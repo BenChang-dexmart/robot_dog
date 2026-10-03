@@ -8,7 +8,7 @@
 
 | 事實 | 來源 | 備註 |
 |---|---|---|
-| git 根目錄是 `Dexmart/`，專案檔在 `中研院機器狗/` 底下；remote `origin` = `github.com/BenChang-dexmart/robot-dog` | `git remote -v`（2026-09-28）；使用者 2026-09-28 決定「先不動」、不重整結構 | 易變：remote 與可見性使用前重新確認 |
+| git 根目錄是 `Dexmart/`，專案檔在 `robot_dog/` 底下；remote `origin` = `github.com/BenChang-dexmart/robot-dog` | `git remote -v`（2026-09-28）；使用者 2026-09-28 決定「先不動」、不重整結構 | 易變：remote 與可見性使用前重新確認 |
 | 本機是硬體基準測試機，真實 CAN 馬達可能接在匯流排上 | 使用者確認 2026-09-28（`CLAUDE.md`） | 每次仍以 SessionStart 回報與操作員說法為準 |
 | `docs/PROJECT_PLAN.md` 是架構與 gates 的權威；`docs/archive/task_list.md` 不是 | `CLAUDE.md`；`docs/archive/README.md` | |
 | `dexmart_msgs` 用 `.idl`，因為 Lyrical `.msg/.srv` 轉接器在非 ASCII 路徑下損壞 | `README.md`、`docs/PROJECT_PLAN.md`（記錄環境：ROS 2 Lyrical、Python 3.14） | 易變：ROS 升級後需重新確認 |
@@ -53,13 +53,14 @@
 | 2026-09-30 | `/motor/set_mapping` 維持「指派即 `mapping_confirmed=true`」，不改 IDL | 操作員決定；GUI 對應頁的指派動作本身就是實體驗證步驟。與 `docs/HANDOFF.md` §2.4 第二題（直接寫進檔案的 true）不同，後者仍待答 | 操作員 2026-09-30 晚 |
 | 2026-09-30 | 兩個 ROS 節點的參數在啟動讀取後全部鎖成唯讀（`set_descriptor(read_only=True)`，描述子要帶目前 type） | 參數只在 `__init__` 讀一次，`ros2 param set` 之前會回報成功但完全無效；尤其 runtime 把 `motor_tx_policy` 改成 RX_ONLY 不會停 TX，誤導方向不安全 | 同上；`tests/test_ros_nodes_mock.py`（離線） |
 | 2026-09-30 | Claude 權限政策：只有可能讓馬達運轉或出力的訊號限操作員（`MOTION`、FC、MIT 命令、零點、SDO 寫入、NMT／SYNC／PDO）；讀、聽、FD 與 SDO 讀取（`cansend`／`canplayer` 逐 frame 白名單）、CAN 介面設定（只限 CAN 介面，匯流排被 DEXMART driver 持有時不改）、`RX_ONLY`／`FD_ONLY` 的 ROS driver（Gate A／B）不必詢問；編輯安全關鍵檔不問，改由 fence stamp（TX 路徑沒通過圍欄測試就不准 socketcan launch）與 Gate 報告附 diff 把關；停用 Semgrep Guardian plugin；狀態列用 harness 版（CAN LIVE）；新帳號採 auto 模式、不開沙箱 | 操作員要 Claude 自動做事、只驗收成果；危險只在「會轉」；程式碼層 TX 圍籬加 stamp 讓沒測過的 TX 路徑到不了硬體；沙箱看不到 `can0` | 操作員 2026-09-30 對話；`.claude/hooks/can_guard.py`、`~/claude-harness-v2/`（同日部署） |
+| 2026-10-01 | 關節角 q 的定義跟 URDF（`CRA373_isaacsim/cra373.urdf`）一致：零位＝URDF 零位（膝蓋彎約 85–90°），小腿正＝伸（腳往後）、大腿正＝往後、髖正＝往機器狗右側（左右同角度不對稱） | 3D 模型與馬達用同一套角度，GUI 不必另加每關節固定偏移；腿拉直的姿勢可能超出 URDF 限位（小腿上限 +62°，拉直約需 +92°，計算值）。代價：標定時要量出對應 URDF 零位的原始值，方法 `TBD` | 操作員 2026-10-01 表單回答；`docs/design/ui_inputs.md` 第八輪；設計筆記 §9 |
 | 2026-09-30 | `config/motors.json` 槽 6 的限位（−1.02／0.29／1.0／3.0／20／2）、`enabled_in_config: true`、`mapping_confirmed: true` 全部保留，由操作員核准（2026-09-30 深夜）；`JOINT_LIMIT_SOURCE_UNRESOLVED` 維持「縮小，未解除」 | 原本是未經核准的寫入（F7 報告 B5）；操作員選擇保留而非改回 false 或 HEAD。核准的是寫入，不是驗證：限位只來自 09-29 當次上電的手動行程內縮、ID 6＝`FR_calf` 仍是口述，Gate 驗證前槽 6 不算 commissioned（`CLAUDE.md` MUST） | 操作員在 session 表單回答，2026-09-30 深夜；`docs/HANDOFF.md` §2.1、§2.4 |
 
 ## 4. 可重現的陷阱
 
 | # | 陷阱 | 如何確認／來源 | 因應 |
 |---|---|---|---|
-| P-1 | 從 `Dexmart/` 啟動 `claude`：專案 `CLAUDE.md` 與 `.claude/` hooks 不會在啟動時載入 | 2026-09-28 那個 session 從 `Dexmart/` 啟動，啟動內容只有使用者層 `CLAUDE.md` 與自動記憶（觀察）；hooks 載入規則依 `CLAUDE.md` | 從 `中研院機器狗/` 啟動；`Dexmart/CLAUDE.md` 只是提醒，不取代專案入口與 hooks |
+| P-1 | 從 `Dexmart/` 啟動 `claude`：專案 `CLAUDE.md` 與 `.claude/` hooks 不會在啟動時載入 | 2026-09-28 那個 session 從 `Dexmart/` 啟動，啟動內容只有使用者層 `CLAUDE.md` 與自動記憶（觀察）；hooks 載入規則依 `CLAUDE.md` | 從 `robot_dog/` 啟動；`Dexmart/CLAUDE.md` 只是提醒，不取代專案入口與 hooks |
 | P-2 | 文件引用程式碼行號（如 `:670-672`）會隨修改漂移 | 2026-09-28 核對當日仍正確，但無機制保證 | 文件改引用符號名稱（`_send_locked`）；引用行號時附日期 |
 | P-3 | 「READ-ONLY SDO」不等於匯流排上沒有 TX（SDO upload request 是 TX） | `docs/evidence/README.md` | 描述證據時分清 read-only 參數與 bus TX |
 | P-4 | 回授 error code 0 不代表伺服已致能；frame 計數增加不代表有動作 | progress §4、§5、§10 | 不以這兩者推論「馬達動了／已致能」 |
@@ -72,7 +73,7 @@
 | P-11 | 前後同側小腿的馬達位置符號相反（ID 3 p 增加＝伸、ID 6 p 增加＝收），不能把後腳的 `direction`／零點直接複製到前腳 | `docs/evidence/2026-09-29_id123_bench_limits_and_nudge.md` §1、`2026-09-29_id6_bench_joint_limits.md` §1 | 用 `can_control/joint_frame_derivation.py` 推算並保留 `UNKNOWN_NEEDS_BENCH`；hip／thigh 的前後關係至今沒有量測 |
 | P-12 | 過轉（超過機構行程）的後果不是理論風險，且各顆外殼材質不同、後果差很大：ID 9（RL_calf）**塑膠外殼**過轉裂開、**連接的金屬腳機構件也彎曲變形**（馬達本身仍可正常動作，機構完整性未確認）；ID 6（FR_calf）**金屬外殼**同樣卡住只會咖咖聲、不裂不彎。其餘馬達外殼材質未知 | 2026-09-29 深夜操作員在另一台機器用 UART＋A_HMI 對 ID 9 做動作測試時實際發生（人工觀察，硬體損壞）；commit `eae9a38`；`docs/HANDOFF.md` §4 | 阻塞條件不因換機器／換工具（ROS 2、`node6_cli`、A_HMI 皆同）而失效；個別 commissioning 前不假設外殼材質或機構強度，逐顆確認；彎曲的機構件用於後續組裝前先確認是否更換／校正。（本列原為 P-10，2026-09-30 的未 commit 整理曾把它覆寫成 mock 逾時的陷阱；本次還原並重新編號） |
 | P-13 | auto 模式分類器以 `[Self-Modification]` 拒絕 Claude 部署自己的 harness（`.claude/` hooks、設定） | 2026-09-30 實際發生；操作員明確要求後重試才通過 | harness 變更由 Claude 準備、操作員明確要求後才部署；被拒絕時不換工具、不拆指令重試 |
-| P-14 | `.claude/settings.local.json` 從 git 根目錄（`Dexmart/`）載入，從 `中研院機器狗/` 啟動也會生效（Claude Code ≥ 2.1.211） | 官方 permissions 文件原文（2026-09-30 讀）；當時該檔含 `Bash(gh auth *)`、`Read(//home/…/**)` 等過寬 allow | 保持 `Dexmart/.claude/settings.local.json` 精簡（2026-09-30 已清理） |
+| P-14 | `.claude/settings.local.json` 從 git 根目錄（`Dexmart/`）載入，從 `robot_dog/` 啟動也會生效（Claude Code ≥ 2.1.211） | 官方 permissions 文件原文（2026-09-30 讀）；當時該檔含 `Bash(gh auth *)`、`Read(//home/…/**)` 等過寬 allow | 保持 `Dexmart/.claude/settings.local.json` 精簡（2026-09-30 已清理） |
 | P-15 | WebFetch 的摘要會編造官方文件內容 | 2026-09-30：hooks 頁的 WebFetch 摘要寫「hook 的 allow 會蓋過 deny 規則」「分類器會學習」，與原文相反 | 查 Claude Code 行為用 `curl -sL <頁面>.md` 讀原文再 grep |
 | P-16 | 用 `importlib` 依路徑載入含 `@dataclass` 的模組卻沒放進 `sys.modules`，Python 3.14 在 dataclass 處理時 `AttributeError` | 2026-09-30 開發 guard 時實際發生（離線） | hook 用一般 class，或載入前先放進 `sys.modules` |
 | P-17 | Semgrep Guardian plugin 未登入時，PreToolUse 擋 Edit；Write 可過，但每次寫檔後 PostToolUse 報錯 | 2026-09-30 本機觀察 | 已停用（`enabledPlugins` 設 false）；需要掃描改用本機 semgrep |
@@ -85,6 +86,11 @@
 | P-24 | GUI 的 Apply 只送一次，0.35 s 後 driver 逾時失能（人手來不及補勾 Hold）；勾 Hold 的當下就用欄位值開始 20 Hz 重送，不需先 Apply。Raw MIT 目標欄過去預設 0.000（離目前位置很遠），單次命令曾讓腿往 0 移 0.12 rad | 2026-10-01 Gate C：第一個 MIT 幀 `p_des`＝0.0，0.363 s 後 FD | 正確順序：Enable → Raw MIT（現在會自動填目前位置）→ 勾 Hold → 改目標再 Apply；小 Kp 遇到靜摩擦（約 0.5–0.9 Nm）會有死區，步長要大於 摩擦÷Kp，且 Kp×誤差不受 `max_torque` 限制，所以 Kp 逐步加 |
 | P-25 | ID 6 行程內的阻力區（p −0.82～−0.45）與 Gate C 看到的 0.5–0.9 Nm 靜摩擦，操作員說是**馬達連桿彎曲頂到**，不是驅動器或馬達本身的特性 | 2026-10-01 操作員口述（未量測、未驗證；是 ID 6 這條腿的連桿或別條，`UNKNOWN`） | 阻力數字、09-29 的限位（−1.02／0.29 來自手動行程，含這個干涉）與摩擦估值都不能當驅動器參數；不要用拉高 Kp 去穿過機構干涉；要量馬達本身需脫開連桿；`JOINT_LIMIT_SOURCE_UNRESOLVED` 狀態不因此改變 |
 | P-26 | 馬達**上電瞬間**會在匯流排上造成 stuff error，接收錯誤計數 REC 衝到 255，`can0` 進 ERROR-PASSIVE；driver 啟動時看到 passive 就把 TX 鎖住（`motor TX interlocked`），Discover／Safe Poll 全灰。另一種情況：馬達沒上電時送 FD 會沒有 ACK，TEC 升到 128 也進 ERROR-PASSIVE，每按一次 Discover 都會再推 | 2026-10-01 11:17（無 ACK，錯誤幀 `20000024#0030000000008000`）與 11:28–11:32（上電錯誤幀 `2000000C#00300400000000FF`，boot-up `701#00`–`703#00`）；與 09-30 Gate A 重跑一致 | 順序：馬達全部上電、穩定後再重設 `can0`（`ip link set can0 down`／`type can bitrate 1000000`／`up`，沒有 driver 持有介面時）→ 確認 ERROR-ACTIVE → 才啟動 driver；之後不要讓馬達再斷電上電。可先零 TX 用 `candump` 聽 boot-up（`70n#00`）確認接線。馬達沒上電時不要按 Discover |
+| P-27 | agent 定義檔（`.claude/agents/*.md`）的 `description:` 值裡有「: 」（冒號加空白）時 YAML 解析失敗，Claude Code 靜默不載入該 agent，呼叫時才出現 `Agent type 'pm' not found` | 2026-10-01 `/doctor`：`pm.md`、`ui-designer.md` 都中，ui-designer 從建立起就沒載入過 | 值含冒號、`#` 或引號時整段用雙引號包起來；新增或修改 agent 後用 YAML 解析一次 frontmatter（例：`yaml.safe_load`）再交付 |
+| P-28 | `pkill -f '<pattern>'` 會殺掉自己的 shell：pattern 出現在 `bash -c` 的命令文字（含背景工作的腳本）裡就會自我比對 | 2026-09-30 本機 Claude session 實際發生（來源：Claude memory `bench-machine-claude-session-pitfalls`，今天未重現） | 用括號 pattern，如 `pkill -f '[d]exmart_motor_driver --ros-args'`，或用 PID 殺 |
+| P-29 | 在非互動 `bash -c` 內背景執行 `ros2 launch … &` 會忽略 SIGINT：`kill -INT $LP; wait $LP` 會卡住，改送 SIGTERM 則留下孤兒 driver 行程（殘留 launch 會汙染預設 ROS domain，見 P-20） | 2026-09-30 本機三輪 Gate A 的做法（來源同 P-28，今天未重現） | `timeout -s INT <秒數> ros2 launch … &` 再 `wait`，結束後用 `pgrep -f '[d]exmart_(motor\|imu)_driver --ros-args'` 掃行程確認清乾淨 |
+| P-30 | `candump -e` 與 `-L` 不相容；gs_usb 轉接器不回報 BERR-REPORTING 也沒有 berr-counter，錯誤幀是看 REC/TEC 的唯一管道 | 2026-09-30 本機觀察（來源同 P-28；錯誤幀格式的實例見 P-26） | 記錄錯誤幀用 `candump -L 'can0,0:0,#FFFFFFFF'`；candleLight 風格錯誤幀的 TEC 在 data[6]、REC 在 data[7]（此為 memory 記載，未對照原始碼確認） |
+| P-31 | GUI（ROS client）在 Enable 失敗後「保險起見」送 `/motor/enable(false)` 並不安全：driver 明確拒絕時馬達本來就沒 enable，這個 Disable 會清掉同關節別的 client 的 target，`MOTION` 下還送 FD 讓出力中的關節失去扭力；`FD_ONLY` 下每按一次確認都多一個 FD | 2026-10-01 GUI 第二階段 reviewer 第二輪（讀碼：`motor_runtime.enable_motor`、`motor_manager.request_disable`，mock／離線） | 只在傳輸失敗（呼叫拋例外、future 取消）或回覆逾時才補 Disable（`can_control/hmi/live.py` `TRANSPORT_FAILED`）。driver 送 FC 拋例外的那條路徑由 driver 自己補 FD（2026-10-01 20:0x 修，`motor_runtime.enable_motor`，mock／離線；HANDOFF §2.10），GUI 不必比對 driver 文字 |
 
 ## 5. 被取代的結論（保留追溯）
 
@@ -110,4 +116,7 @@
 | 槽 6 的限位與 `enabled_in_config`／`mapping_confirmed: true` 寫入「沒有核准紀錄，`motors.json` 不先 commit」（F7 報告 B5；`docs/HANDOFF.md` §2.1） | 操作員核准全部保留；`motors.json` 可 commit（仍只在操作員要求時）；核准不等於 Gate 驗證 | 操作員 2026-09-30 深夜；本檔 §3 同日列 |
 | `JOINT_LIMIT_SOURCE_UNRESOLVED`＝「Motor 6 在某些位置卡住／喀聲，來源與安全範圍未知；不做更多動作測試、不提高速度／Kd／力矩」（2026-09-24 progress §6；`CLAUDE.md` MUST，至 commit `eae9a38`） | **縮小，未消失：** 2026-09-29 人工 bench 量到 ID 6 手動行程約 [−1.07, +0.34] rad（原始碼、零點未知），slot 6 的安全限位由其內縮而來，所以「安全範圍未知」這半句已由當次量測取代；**卡住的來源（機構擋塊或驅動器側限制）仍 `UNKNOWN`**，兩端是否為擋塊未確認。2026-09-29／30 的未 commit 整理曾把這個名稱從 `CLAUDE.md` MUST、`README.md`、`HANDOFF.md`、本檔 P-10 與 2026-09-24 progress 報告（整段 §6 與矩陣列）刪除而沒有登記；2026-09-30 晚已把 progress 報告還原到 HEAD，其餘文件改為「名稱保留、狀態縮小」，MUST 規則不再單獨列它（一般規則「不驗證就不動」已涵蓋）。操作員 2026-09-30 深夜確認維持「縮小，未解除」，不是宣告解除 | `docs/evidence/2026-09-29_id6_bench_joint_limits.md` §1–2；本次整理 2026-09-30 |
 | 「驅動器是否對每一幀都回授、回授時機」只有原廠 UNKNOWN，Enable keep-alive 依假設設計（本檔 §3，2026-09-30） | 2026-09-30 18:02 ROS Gate A 重跑（硬體、RX_ONLY、零 TX）：ID 6 上電只送一個 CANopen boot-up `706#00`，之後約 60 秒沒有任何幀 → **閒置驅動器不主動回授、無 heartbeat（OBSERVED，單顆單次）**；keep-alive 的前提成立，keep-alive 本身仍 `UNVERIFIED`。另：`can0` ERROR-PASSIVE 為 REC 飽和 255／TEC 0，driver 互鎖會擋 Gate B，前置為重設介面 | `docs/evidence/2026-09-30_ros_gate_a_rx_only_rerun_1802.md` |
+| `/motor/set_command` 在 E-stop 鎖住時回 `mock E-stop is latched`（`docs/design/2026-10-01_hmi_design_note.md` §10-5、Q12；`docs/HANDOFF.md` §2.9） | 改為 `software E-stop is latched`（`panel_safety.py`、`motor_manager.py`），與 `motor_runtime.py` 一致；`/motor_status` 同日加 `frame_active`／`direction`／`zero_offset`／`mapping_confirmed`，取代「MotorStatus 無標定欄位、GUI 一律顯示未標定」的前提（GUI 尚未讀取） | 改字是因為真 CAN 也會出現這句；2026-10-03，mock／離線，`reviewer` 審過；`docs/HANDOFF.md` §6 |
+| 零點姿勢＝「站著」（腿接近拉直、垂直向下）（§3，2026-09-30） | 關節角 q 的定義跟 URDF 一致，零位＝URDF 零位（膝蓋彎約 85–90°）；站姿仍可當量測姿勢，但要換算到 URDF 零位（方法 `TBD`） | 操作員 2026-10-01；§3 同日列 |
+| 對角腿伸縮 q 變化方向相同（FL＝RR、FR＝RL）（`docs/HANDOFF.md` §4，操作員口述 2026-09-30，待驗證假設） | 操作員口述：前後腳裝法一樣、不鏡像；6 號 p 增加＝腳往後、p 減少＝腳往前（**未驗證**）。依 URDF（小腿正＝腳往後）推論 6 號方向＝+1。與 `docs/HANDOFF.md` §3「ID 6 收＝p 增加」、ID 3／6 前後相反的觀察、`config/motors.derived_proposal.json` 的 ID 6 方向 −1 衝突，原因 `UNKNOWN`（「收／伸」的說法可能不一致）；下次台架用「腳往前／往後」重量 ID 3、6 | 操作員 2026-10-01 表單回答；`docs/design/ui_inputs.md` 第八輪 |
 | ID 6 行程內的阻力區（p −0.82～−0.45）與 Gate C 看到的 0.5–0.9 Nm 靜摩擦是 ID 6 的特性（P-25 原為「連桿彎曲頂到」） | 2026-10-01 操作員口述：**ID 6 的連桿已修好，可正常、無異常阻力地動**。所以 09-29 的阻力剖面、手動限位 −1.02／0.29、Gate C 的死區與追蹤精度結論，都是**連桿彎曲狀態**下的量測，不能代表修好後的 ID 6；修好後需重新量行程並重做 Gate C（未做，`UNVERIFIED`）。`config/motors.json` slot 6 的限位仍是舊值，是否過保守或過鬆 `UNKNOWN` | 操作員口述 2026-10-01（未量測）；P-25 保留不刪 |

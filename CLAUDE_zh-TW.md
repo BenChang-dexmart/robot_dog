@@ -8,7 +8,7 @@
 
 ## 從這裡開始（情境恢復）
 
-請從本目錄（`中研院機器狗/`）啟動 `claude`，不要從上層 `Dexmart/` 啟動——見 Harness 一節的啟動目錄限制。開始任務時依序閱讀，其餘文件需要時才讀：
+請從本目錄（`robot_dog/`）啟動 `claude`，不要從上層 `Dexmart/` 啟動——見 Harness 一節的啟動目錄限制。開始任務時依序閱讀，其餘文件需要時才讀：
 
 1. 本檔——安全規則與地圖。
 2. `docs/CONTEXT_INDEX.md`——哪個問題該讀哪份文件、哪些是權威／歷史，以及已登記的文件衝突。
@@ -45,28 +45,14 @@
 
 ## Harness（`.claude/`）
 
-| 檔案 | 角色 |
-|---|---|
-| `.claude/settings.json` | 註冊 hooks；對一律不允許的工具保留備援 `deny` 規則（`cangen`、`cangw`、`can_player`、`can_bridge`）；安全指令的 `allow` 規則（`colcon build`、`candump`、`ip -br link`、`pytest`）。 |
-| `.claude/hooks/can_guard.py` | Bash/Edit/Write/NotebookEdit 的 PreToolUse 防護，實作上述安全規則。**deny**：任何形式的 `MOTION`、`special enable`、白名單（FD／SDO 讀取）以外的 `cansend`／`canplayer` frame、無法檢查 frame 的 CAN 工具、會發送的程式碼、非 CAN 網路變更；DEXMART driver 持有匯流排時（鎖檔在 `$XDG_RUNTIME_DIR` 或 `/tmp`）的 CAN 介面／模組變更與 `/motor/enable`、`/motor/set_command`、`/motor/set_mapping`、`/motor_commands`、`ros2 bag play`；沒有有效 fence stamp 的 socketcan 馬達 launch；修改既有證據；手寫 fence stamp。**ask**：修改 Claude Code harness 本身（`.claude/` 設定、hooks、skills，`~/.claude` 設定，`~/claude-harness*`）。會讀取指令直接指名的腳本與 `python -m` 模組；相對路徑依 payload 的 `cwd` 解析並跟隨 symlink；here-document 的內容視為資料，除非是交給 shell 執行。絕不回傳 allow。內部錯誤一律 ask（fail closed）。稽核 log：`~/.local/state/dexmart/guard.jsonl`。 |
-| `.claude/hooks/session_context.py` | SessionStart：回報 CAN 介面、DEXMART 匯流排持有者與 fence stamp 狀態。 |
-| `can_control/fence_stamp.py`、`tests/test_tx_policy_fence.py`、`tests/conftest.py` | TX 圍籬測試。包含全部圍籬測試且全數通過的一次執行，會對 TX 路徑檔案寫入 stamp（`~/.local/state/dexmart/fence_stamp.json`）；socketcan 馬達 launch 需要它。前提是 driver 執行的就是這些原始檔（`colcon build --symlink-install` 之後即是如此）。 |
-| `.claude/hooks/test_can_guard.py`、`test_can_guard_paths.py` | `python3 -m pytest .claude/hooks -q`——修改 guard 後必跑。 |
-
-Skills（`claude` 啟動時載入；guard 會在修改它們前先 ask）：
-- `can-trace-analysis`（`.claude/skills/`，在本 repo）——離線分析已錄好的擷取（`candump -L` log、`docs/evidence/` JSONL）。絕不擷取或發送。
-- `dexmart-can`（`~/.claude/skills/`，只在本機）——由原廠 PDF 整理的創盟驅動器 CAN 協定參考：OMX MIT frame、CANopen SDO/PDO/NMT、驅動參數與物件索引。
-- `ros2-engineering-skills`（第三方，https://github.com/dbwls99706/ros2-engineering-skills，Apache-2.0）——通用 ROS 2 工程指引：launch、QoS/DDS、colcon/ament、lifecycle、ros2_control、測試。僅供參考，絕不凌駕安全規則或 CAN guard。2026-09-30 以純知識版（v1.6.1）裝在 `~/.claude/skills/`，刻意不裝上游的 plugin hook；不要再另外啟用 `ros2-engineering` plugin。它的驗證器需要 PyYAML，系統 `python3` 沒有。
-- `qt-ui-design`（Qt Company，BSD-3-Clause 或商業授權）與 `hmi-design-full`（timhok，MIT）——GUI 工作與 `ui-designer` agent 用的 UI/UX 與操作員 HMI 設計規則。第三方、僅供參考，以純知識版放在 `.claude/skills/`，固定 commit，審查紀錄在各自的 `SOURCE.md`（2026-10-01 安裝），不自動更新。UI 輸入與現成 URDF 的事實：`docs/design/ui_inputs.md`。
+`.claude/hooks/can_guard.py` 是實作安全規則的 PreToolUse 防護（永不回 allow；任何內部錯誤 → ask；稽核紀錄 `~/.local/state/dexmart/guard.jsonl`）。全域的 `~/claude-harness-v2` 在任何目錄都執行同一份 guard。hook、skill 與 TX 圍籬檔案清單、guard 完整的 deny／ask 清單與 guard 測試：`docs/HARNESS.md`（英文）。
 
 已知限制——harness 是防護層，不是安全系統本身：
-- 它看得到指令文字，以及指令直接指名的腳本與 `python -m` 模組；不追 import，也看不到產生的程式碼。
-- 本檔與 `.claude/settings.json` 只有在本目錄啟動 `claude` 時才會載入（上層 `Dexmart/` 或子目錄都不會）。全域 harness `~/claude-harness-v2`（2026-09-30 以其 `install.py` 裝進 `~/.claude`；`--uninstall` 可還原）會在任何目錄執行同一個 guard。`.claude/settings.local.json` 從 git 根目錄（`Dexmart/`）載入。
-- auto 模式下 hook 回 `ask` 一定跳提示（分類器仍可否決，但不能靜默核准）。分類器也會讀本檔，並拒絕 Claude 自行修改 harness（`[Self-Modification]`），除非操作員明確要求。
-- 若 hook 本身無法執行（例如沒有 `python3`），Claude Code 會照常執行，只剩備援 `deny` 規則。
-- 真正的安全邊界是程式碼層的 TX 圍籬（預設 `RX_ONLY`；`FD_ONLY` 只放行 FD）、fence stamp 與實體緊急停止。
-- 舊帳號（`~/.claude-personal`）仍使用 `~/claude-harness` 與 Bash 沙箱；那個沙箱看不到 `can0`，所以硬體工作在新帳號（`~/.claude`、auto 模式、不開沙箱）進行。兩者都不在本 repo，不要假設其他機器也有。
-- `.claude/hooks/test_can_guard*.py` 只測試 guard 的決策邏輯，不是專案測試套件，也不代表 ROS runtime 的任何結果。
+- 本檔與 `.claude/settings.json` 只有在本目錄啟動 `claude` 時才會載入（上層 `Dexmart/` 或子目錄不會）；`.claude/settings.local.json` 從 git 根目錄（`Dexmart/`）載入。
+- guard 看得到指令文字，以及指令直接指名的腳本與 `python -m` 模組；不追 import，也看不到產生出來的程式碼。若 hook 本身無法執行，只剩備援 `deny` 規則。
+- 修改 harness（`.claude/`、`~/.claude` 設定、`~/claude-harness*`）一定跳提示；auto 模式的分類器會拒絕 Claude 自己修改 harness（`[Self-Modification]`），除非操作員明確要求。
+- 真正的安全邊界是程式碼層的 TX 圍籬（預設 `RX_ONLY`；`FD_ONLY` 只放行 FD）、fence stamp 與實體 E-stop。
+- 其他限制（舊帳號沙箱、guard 測試不涵蓋什麼）：`docs/HARNESS.md`。
 
 ## 硬體狀態
 
@@ -91,31 +77,10 @@ ROS callback 只做驗證與暫存期望狀態；時序由排程器掌控。`Soc
 
 ### 關鍵檔案
 
-| 路徑 | 角色 |
-|---|---|
-| `can_control/ros2/motor_runtime.py` | 馬達 runtime；**TX 策略圍籬**在 `MitMotorRuntime._send_locked`（RX_ONLY 擋掉所有 TX；FD_ONLY 只放行 `FF FF FF FF FF FF FF FD`）；預設策略（`RX_ONLY`）在 `MitMotorRuntime.__init__` 設定。已 Enable 但沒有命令的馬達由 `_keepalive_locked` 重送 FC 當 keep-alive（≤ `enable_keepalive_hz`，只在 MOTION；驅動器反應 `UNVERIFIED`，見 `docs/PROJECT_PLAN.md`）。 |
-| `can_control/ros2/multibus_runtime.py` | `MultiBusMotorRuntime`：每條 CAN 匯流排一個 `MitMotorRuntime`（依 `MotorConfig.bus`），E-stop／reset／shutdown 廣播到每條 bus，`bus_fault_policy`（預設 `isolate`，或 `all_stop`）。目前只有離線／mock；哪顆馬達在哪條 bus 為 `UNKNOWN`。 |
-| `can_control/ros2/command_hold.py` | GUI 端以 20 Hz 重送已暫存的命令（driver 會停用命令超過 `command_timeout_sec`（0.35 秒）沒更新的馬達）。被拒絕或服務中斷就釋放保持，不會自動恢復。 |
-| `can_control/joint_frame_derivation.py`、`can_control/stand_sequence.py` | 離線：把推算出的**提案**關節座標系寫入 `config/motors.derived_proposal.json`（不寫 `motors.json`；不明的維持 `UNKNOWN_NEEDS_BENCH`）；協調姿勢變更用的斜坡規劃器。 |
-| `can_control/ros2/motor_node.py` | 馬達 ROS 邊界；`backend` 參數預設 `mock`；`motor_can_interface`（單一 bus）或 `motor_can_interfaces`（`front=can0,rear=can1`），不可同時設。 |
-| `can_control/ros2/imu_node.py`、`imu_runtime.py` | HI14 ROS 驅動。 |
-| `can_control/ros2/gui.py` | 正式 ROS GUI（`dexmart_ros_gui`）。 |
-| `can_control/mit_codec.py` | 純離線 MIT codec（`encode_mit_command`、`pack_special_command`、`decode_feedback`）。 |
-| `can_control/imu_canopen.py` | 唯讀 HI14 TPDO1–4 解碼器。 |
-| `can_control/socketcan_transport.py` | SocketCAN transport（python-can）。 |
-| `can_control/gs_usb_transport.py` | gs_usb 轉接器的 python-can transport。 |
-| `can_control/interface_status.py` | 唯讀 SocketCAN 介面檢查。 |
-| `can_control/mit_panel.py` | Direct Debug GUI（`dexmart_direct_gui`），MOCK 與 FD-only 模式；繞過 ROS。 |
-| `can_control/m2_can_backend.py` | 刻意只能送 FD 的 SocketCAN worker（Direct Debug 用）。 |
-| `can_control/motor_manager.py`、`motor_model.py`、`panel_safety.py` | Direct Debug 的 12 槽登錄表、狀態模型、fail-closed 操作員互鎖。 |
-| `can_control/node6_cli.py` | Node 6 工具：`decode`（離線）、`listen`（RX）、`preflight`（唯讀 SDO 讀取——會送出請求；`--confirm-node-id` 接受 1–15，裝置識別不符預設中止，需明確加 `--allow-unknown-identity`）、`special enable/disable`（僅限 Node 6）。 |
-| `can_control/sdo_preflight.py`、`drive_ranges.py` | Node 6 SDO 盤點 → MIT 量化範圍。 |
-| `config/motors.json` | 12 個槽，命名 `{腿}_{關節}`。欄位語意（`enabled_in_config` 才是實際的啟用閘；每顆的 `mit_p_max`／`mit_v_max`／`mit_t_max` 量化範圍，null＝未讀 → 拒絕 Enable 與指令；`direction`／`zero_offset` 必須成對，限位維持原始座標；選填 `bus`）規定在 `docs/PROJECT_PLAN.md`「Motor configuration」。目前哪些槽已填：`docs/HANDOFF.md` §4。絕不把推算或猜測的值寫進這裡；提案放 `config/motors.derived_proposal.json`。 |
-| `ros2_ws/src/dexmart_msgs/` | 原生 ROS IDL 訊息／服務。 |
-| `ros2_ws/src/dexmart_bringup/` | `launch/system.launch.py`、`config/system.yaml`。 |
-| `ros2_ws/src/can_control` | 指向專案根目錄的 symlink。 |
+完整檔案表：`docs/REPO_MAP.md`（英文）。其中兩個承載安全規則：
 
-`dexmart_msgs` 刻意使用 `.idl` 原始檔：Lyrical 的 `.msg/.srv` 轉接器在 `桌面/…/中研院機器狗` 這類非 ASCII 路徑下會弄壞路徑。
+- `can_control/ros2/motor_runtime.py`——**TX 策略圍籬**在 `MitMotorRuntime._send_locked`（`RX_ONLY` 擋下所有 TX；`FD_ONLY` 只放行 `FF FF FF FF FF FF FF FD`）；預設策略（`RX_ONLY`）在 `MitMotorRuntime.__init__` 設定。
+- `config/motors.json`——12 個槽，命名 `{腿}_{關節}`；`enabled_in_config` 才是實際的啟用閘。不要寫入推算或猜測的值；提案放 `config/motors.derived_proposal.json`。欄位語意：`docs/PROJECT_PLAN.md`「Motor configuration」；目前填了哪些槽：`docs/HANDOFF.md` §4。
 
 ## 建置與執行
 
@@ -138,14 +103,7 @@ Launch 參數：`backend`（mock）、`motor_backend`／`imu_backend`（預設�
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q   # 此變數避免 ROS 的 pytest 外掛因缺少 `yaml` 而失敗
 ```
 
-涵蓋 TX 圍籬、每顆 MIT 量化範圍、命令保持與 0.35 秒逾時、Enable keep-alive、排程器逐槽隔離、多 bus 路由與 E-stop、關節座標換算、推算工具、斜坡規劃器、MIT codec、Direct Debug 的 FD-only 圍籬、HI14 解碼器。這些是 mock／離線結果，不是硬體驗證；mock backend 不會執行排程器，所以逾時只能用假 transport 測。`tests/test_ros_nodes_mock.py` 在行程內起兩個節點（mock backend），只在 sourced workspace 加 `/usr/bin/python3` 下執行；這台機器的 shell `python3` 是缺 `em` 的 venv，在那裡會整檔 skip（`docs/PROJECT_MEMORY.md` P-18）。從專案根目錄裸跑 `pytest` 由 `setup.cfg` 限制在 `tests/`（`ros2_ws/src/can_control` 是 symlink 迴圈，P-19）。最新的通過數與日期記錄在 `docs/HANDOFF.md` §3，不在本檔。
-
-Motor 6 回歸向量（離線檢查，不碰 CAN）：
-
-```bash
-python3 -c "from can_control.mit_codec import encode_mit_command; print(encode_mit_command(0.0, 1.0, 0.0, 1.0, 0.0).hex(' ').upper())"
-# 7F FF 81 F0 00 33 37 FF   (p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0)
-```
+這些是 mock／離線結果，不是硬體驗證；mock backend 不會執行排程器，所以逾時只能用假 transport 測。`tests/test_ros_nodes_mock.py` 只在 sourced workspace 加 `/usr/bin/python3` 下執行（這台機器的 shell `python3` 是缺 `em` 的 venv；`docs/PROJECT_MEMORY.md` P-18）。從專案根目錄裸跑 `pytest` 由 `setup.cfg` 限制在 `tests/`（P-19）。測試涵蓋範圍與 Motor 6 回歸向量：`docs/REPO_MAP.md`；最新通過數與日期：`docs/HANDOFF.md` §3，不在本檔。
 
 ## ROS 介面
 
@@ -171,17 +129,7 @@ python3 -c "from can_control.mit_codec import encode_mit_command; print(encode_m
 
 ## 文件地圖
 
-依問題路由見 `docs/CONTEXT_INDEX.md`；本清單只是檔案清冊。
-
-- `README.md`——實作摘要與證據邊界。
-- `docs/PROJECT_PLAN.md`——**權威**計畫、安全邊界、閘門。
-- `docs/CONTEXT_INDEX.md`、`docs/HANDOFF.md`、`docs/PROJECT_MEMORY.md`——情境路由、當前狀態、長期記憶。
-- `docs/motor_can_params.md`——每顆馬達經 CAN 讀到的驅動器參數（登記表；原始 JSONL 留在 `docs/evidence/`）。
-- `docs/HANDOVER_GUIDE_zh-TW.md`——交付接收機關前的待辦項目（繁中）。
-- `docs/progress/`——日期進度報告。`docs/evidence/`——原始擷取與截圖（只能新增）。`docs/reviews/`——日期審查報告（離線）。
-- `docs/todolist.md`、`docs/checklists/`——操作員待辦與台架準備清單；不是證據。
-- `docs/archive/`——歷史、非權威資料（任務清單、bring-up 檢查表）。`docs/superpowers/plans/`——計畫，不等於已實作。
-- `Robot dog tech file/`——原廠 PDF：DEXMART CANopen v8、OMX MIT Mode v7、PJI106 規格書、HI14 規格書。
+依問題路由見 `docs/CONTEXT_INDEX.md`；檔案清冊（程式碼與文件）見 `docs/REPO_MAP.md`；權威計畫：`docs/PROJECT_PLAN.md`。
 
 ## 撰寫慣例
 
@@ -201,6 +149,8 @@ python3 -c "from can_control.mit_codec import encode_mit_command; print(encode_m
 | 該讀哪份文件；文件衝突 | `docs/CONTEXT_INDEX.md` |
 | 目前目標、下一步、已跑檢查、未提交狀態 | `docs/HANDOFF.md` |
 | 偏好、決策與理由、陷阱、被取代的結論 | `docs/PROJECT_MEMORY.md` |
+| Harness 檔案、hooks、skills、guard 規則細節 | `docs/HARNESS.md` |
+| 程式碼與文件清冊、測試涵蓋範圍 | `docs/REPO_MAP.md` |
 
 **何時更新：**
 - **開始任務：** 依「從這裡開始」的順序閱讀。若 `docs/HANDOFF.md` 寫目標待確認，請問操作員；不要從最新的計畫檔推定。

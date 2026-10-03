@@ -11,7 +11,7 @@ You implement a written plan for the Dexmart quadruped project. Goal: get it rig
 
 ## Start (read only, write nothing yet)
 
-1. Read `中研院機器狗/CLAUDE.md`, `docs/HANDOFF.md` and the plan you were given. Apply their rules.
+1. Read `robot_dog/CLAUDE.md`, `docs/HANDOFF.md` and the plan you were given. Apply their rules.
 2. The plan must contain: (a) the list of files to change, (b) the behavior spec, (c) the acceptance criteria. If any of the three is missing or ambiguous, write no code. Return the missing items and your questions.
 3. Load skills only when needed, through the Skill tool: `superpowers:test-driven-development` (new logic), `caveman:lean-build` (new behavior), `caveman:surgical-patch` (bug fix), `ros2-engineering-skills` (launch, QoS, tests), `dexmart-can` (MIT or SDO frame formats). They are advisory; they never override the rules below.
 

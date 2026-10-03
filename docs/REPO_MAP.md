@@ -1,0 +1,56 @@
+# Repository map
+
+Moved out of `CLAUDE.md` on 2026-10-01 to keep it short. Cite code by symbol name, not line number.
+
+## Key files
+
+| Path | Role |
+|---|---|
+| `can_control/ros2/motor_runtime.py` | Motor runtime; **TX policy fence** in `MitMotorRuntime._send_locked` (RX_ONLY blocks all TX; FD_ONLY passes only `FF FF FF FF FF FF FF FD`); the default policy (`RX_ONLY`) is set in `MitMotorRuntime.__init__`. An enabled motor with no staged command gets an FC keep-alive from `_keepalive_locked` (≤ `enable_keepalive_hz`, MOTION only; drive response `UNVERIFIED`, see `docs/PROJECT_PLAN.md`). |
+| `can_control/ros2/multibus_runtime.py` | `MultiBusMotorRuntime`: one `MitMotorRuntime` per CAN bus (`MotorConfig.bus`), E-stop/reset/shutdown fan out to every bus, `bus_fault_policy` (`isolate` default, or `all_stop`). Offline/mock only so far; which motor sits on which bus is `UNKNOWN`. |
+| `can_control/ros2/command_hold.py` | GUI-side 20 Hz re-send of a staged command (the driver disables a motor whose command is older than `command_timeout_sec`, 0.35 s). A rejection or a lost service releases the hold; it never auto-resumes. |
+| `can_control/joint_frame_derivation.py`, `can_control/stand_sequence.py` | Offline: derive a PROPOSED joint frame into `config/motors.derived_proposal.json` (never `motors.json`; unknown stays `UNKNOWN_NEEDS_BENCH`); ramp planner for a coordinated pose change. |
+| `can_control/ros2/motor_node.py` | Motor ROS boundary; `backend` parameter defaults to `mock`; `motor_can_interface` (one bus) or `motor_can_interfaces` (`front=can0,rear=can1`), not both. |
+| `can_control/ros2/imu_node.py`, `imu_runtime.py` | HI14 ROS driver. |
+| `can_control/ros2/gui.py` | Production ROS-aware GUI (`dexmart_ros_gui`). |
+| `can_control/mit_codec.py` | Pure offline MIT codec (`encode_mit_command`, `pack_special_command`, `decode_feedback`). |
+| `can_control/imu_canopen.py` | Read-only HI14 TPDO1–4 decoder. |
+| `can_control/socketcan_transport.py` | SocketCAN transport (python-can). |
+| `can_control/gs_usb_transport.py` | python-can transport for gs_usb adapters. |
+| `can_control/interface_status.py` | Read-only SocketCAN interface inspection. |
+| `can_control/mit_panel.py` | Direct Debug GUI (`dexmart_direct_gui`), MOCK and FD-only modes; bypasses ROS. |
+| `can_control/m2_can_backend.py` | SocketCAN worker with a deliberately FD-only transmit surface (Direct Debug). |
+| `can_control/motor_manager.py`, `motor_model.py`, `panel_safety.py` | 12-slot registry, state models and fail-closed command validation (`panel_safety.validate_motor_command`), shared by Direct Debug **and** the ROS driver (`MitMotorRuntime` → `MotorManager.request_enable` / `apply_command`). |
+| `can_control/node6_cli.py` | Node 6 tool: `decode` (offline), `listen` (RX), `preflight` (read-only SDO reads — transmits requests; `--confirm-node-id` accepts 1–15, default drive identity check aborts unless `--allow-unknown-identity`), `special enable/disable` (Node 6 only). |
+| `can_control/sdo_preflight.py`, `drive_ranges.py` | Node 6 SDO inventory → MIT quantization ranges. |
+| `config/motors.json` | 12 slots named `{leg}_{joint}`. Field semantics (`enabled_in_config` is the real gate; `mit_p_max`/`mit_v_max`/`mit_t_max` per-drive ranges, null = unread → Enable and commands refused; `direction`/`zero_offset` set together, limits stay raw; optional `bus`) are specified in `docs/PROJECT_PLAN.md` "Motor configuration". Which slots are filled today: `docs/HANDOFF.md` §4. Never write derived or guessed values here; proposals go to `config/motors.derived_proposal.json`. |
+| `ros2_ws/src/dexmart_msgs/` | Native ROS IDL msgs/srvs. |
+| `ros2_ws/src/dexmart_bringup/` | `launch/system.launch.py`, `config/system.yaml`. |
+| `ros2_ws/src/can_control` | Symlink to the project root. |
+
+`dexmart_msgs` uses `.idl` sources on purpose: the Lyrical `.msg/.srv` adapter corrupts paths under non-ASCII directories such as `桌面/…/中研院機器狗`.
+
+## Offline test coverage
+
+They cover the TX fence, per-drive MIT ranges, the command hold and 0.35 s timeout, the Enable keep-alive, scheduler fault isolation, multi-bus routing/E-stop, the joint frame, the derivation tool, the ramp planner, the MIT codec, the Direct Debug FD-only fence and the HI14 decoder.
+
+Motor 6 regression vector (offline check, no CAN):
+
+```bash
+python3 -c "from can_control.mit_codec import encode_mit_command; print(encode_mit_command(0.0, 1.0, 0.0, 1.0, 0.0).hex(' ').upper())"
+# 7F FF 81 F0 00 33 37 FF   (p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0)
+```
+
+## Documentation inventory
+
+Routing by question lives in `docs/CONTEXT_INDEX.md`; this list is only the file inventory (moved out of `CLAUDE.md` 2026-10-01).
+
+- `README.md` — implementation summary and evidence boundary.
+- `docs/PROJECT_PLAN.md` — **authoritative** plan, safety boundary, gates.
+- `docs/CONTEXT_INDEX.md`, `docs/HANDOFF.md`, `docs/PROJECT_MEMORY.md` — context routing, current state, long-term memory.
+- `docs/motor_can_params.md` — per-motor drive parameters read over CAN (registry; the raw JSONL stays in `docs/evidence/`).
+- `docs/HANDOVER_GUIDE_zh-TW.md` — pre-delivery items for the receiving agency (繁中).
+- `docs/progress/` — dated progress reports. `docs/evidence/` — raw captures and screenshots (append-only). `docs/reviews/` — dated review reports (offline).
+- `docs/todolist.md`, `docs/checklists/` — operator to-do and bench preparation sheets; not evidence.
+- `docs/archive/` — historical, non-authoritative (task list, bring-up checklists). `docs/superpowers/plans/` — plans, not implementations.
+- `Robot dog tech file/` — vendor PDFs: DEXMART CANopen v8, OMX MIT Mode v7, PJI106 datasheet, HI14 datasheets.

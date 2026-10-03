@@ -1,6 +1,6 @@
 ---
 name: pm
-description: Project manager for the Dexmart quadruped project (read-only, Claude Sonnet). Use when the operator wants a short, big-picture status: what is done, what needs their confirmation, what blocks, what is next. Follows the `project-status` skill; never edits. Not for code review or design advice.
+description: "Project manager for the Dexmart quadruped project (read-only, Claude Sonnet). Use when the operator wants a short, big-picture status: what is done, what needs their confirmation, what blocks, what is next. Follows the `project-status` skill; never edits. Not for code review or design advice."
 model: claude-sonnet-5-5
 effort: medium
 tools: Read, Grep, Glob, Bash, Skill

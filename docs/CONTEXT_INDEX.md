@@ -10,8 +10,8 @@
 |---|---|---|
 | 使用者層 `~/.claude-personal/CLAUDE.md` | 每次 | 2026-09-28 session 啟動內容（觀察） |
 | 自動記憶索引 `~/.claude-personal/projects/-home-ben-chang-dexmart-local----Dexmart/memory/MEMORY.md` | 每次；僅為機器本地的輔助索引 | 同上（觀察）；不在 repo 內 |
-| 專案 `CLAUDE.md`（英文） | **從 `中研院機器狗/` 啟動時**。從 `Dexmart/` 啟動時，2026-09-28 那個 session 的啟動內容**沒有**它（觀察）；`Dexmart/CLAUDE.md` 只是指標 | `CLAUDE.md` 與 `Dexmart/CLAUDE.md` |
-| 專案 `.claude/settings.json`（hooks、allow/deny） | 依 `CLAUDE.md`：只在從 `中研院機器狗/` 啟動時載入；本次 session 未從該目錄啟動，**未實測** | `CLAUDE.md`「Harness」一節 |
+| 專案 `CLAUDE.md`（英文） | **從 `robot_dog/` 啟動時**。從 `Dexmart/` 啟動時，2026-09-28 那個 session 的啟動內容**沒有**它（觀察）；`Dexmart/CLAUDE.md` 只是指標 | `CLAUDE.md` 與 `Dexmart/CLAUDE.md` |
+| 專案 `.claude/settings.json`（hooks、allow/deny） | 依 `CLAUDE.md`：只在從 `robot_dog/` 啟動時載入；本次 session 未從該目錄啟動，**未實測** | `CLAUDE.md`「Harness」一節 |
 | `docs/` 底下所有文件 | **不會自動載入**，需要時才讀 | — |
 
 `CLAUDE_zh-TW.md` 只是給人讀的翻譯，不會被載入。
@@ -22,6 +22,7 @@
 |---|---|---|---|
 | A 有效規範 | `CLAUDE.md`（+ `CLAUDE_zh-TW.md`） | 專案目的、安全規則、閱讀順序、記憶維護規則 | Claude 的行為規則 |
 | A 有效規範 | `docs/PROJECT_PLAN.md` | 架構、ROS contract、硬體 gates、commissioning 前置條件 | 架構與 gates 的**權威** |
+| A 有效規範 | `docs/HARNESS.md`、`docs/REPO_MAP.md` | 自 `CLAUDE.md` 移出（2026-10-01）：harness／hooks／skills／guard 規則細節；程式碼與文件清冊、測試涵蓋範圍（英文） | 各自負責的細節；安全規則本身仍以 `CLAUDE.md` 為準 |
 | B 實作 | `can_control/`、`ros2_ws/src/`、`config/`、`ros2_ws/src/dexmart_bringup/config/system.yaml` | 實際程式與預設值 | 「實作狀態」以程式碼為準，不以文件敘述為準 |
 | C 驗證證據 | `docs/progress/2026-09-24_hardware_ros2_progress.md` | 日期化硬體結果、§9 Verified/Unverified 矩陣、已知問題、阻塞 | 硬體結果的**範圍與條件** |
 | C 驗證證據 | `docs/evidence/`（索引：`docs/evidence/README.md`） | 原始 capture、參數匯出、截圖；**只能新增** | 原始紀錄 |
