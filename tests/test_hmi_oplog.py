@@ -11,12 +11,12 @@ from can_control.hmi.oplog import OpLog
 
 def test_oplog_writes_one_json_line_per_event(tmp_path):
     log = OpLog(tmp_path / "logs", source="MOCK", now=lambda: 1_790_000_000.123)
-    assert log.write({"event": "reply", "t": 5.0, "joint": "FR_calf", "message": "mock E-stop is latched"})
+    assert log.write({"event": "reply", "t": 5.0, "joint": "FR_calf", "message": "software E-stop is latched"})
     assert log.write({"event": "estop", "message": "軟體急停"})
     lines = log.path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and log.path.name.endswith(".jsonl")
     first = json.loads(lines[0])
-    assert first["message"] == "mock E-stop is latched" and first["source"] == "MOCK" and "t" not in first
+    assert first["message"] == "software E-stop is latched" and first["source"] == "MOCK" and "t" not in first
     assert json.loads(lines[1])["message"] == "軟體急停"
 
 
@@ -35,7 +35,8 @@ def _motor(**over):
              feedback_age_sec=0.0, position_delta_rad=0.0, position_rad=0.0, velocity_rad_s=0.0, torque_nm=0.0,
              mos_temp_raw=0, motor_temp_raw=0, error_code=0, error_text="Unknown", fault_latched=False,
              requested_enable=False, actual_enable_known=False, actual_enabled=False, mode=0, target_position=0.0,
-             target_velocity=0.0, target_kp=0.0, target_kd=0.0, target_torque_ff=0.0)
+             target_velocity=0.0, target_kp=0.0, target_kd=0.0, target_torque_ff=0.0,
+             mapping_confirmed=False, frame_active=False, direction=0, zero_offset=0.0)
     m.update(over)
     return SimpleNamespace(**m)
 

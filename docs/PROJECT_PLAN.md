@@ -60,7 +60,7 @@ ros2_ws/src/
 | ROS name | Type | Meaning |
 |---|---|---|
 | `/joint_states` | `sensor_msgs/msg/JointState` | Only fresh assigned feedback is published; no fabricated real-mode values. |
-| `/motor_status` | `dexmart_msgs/msg/MotorStatusArray` | All 12 configured slots, detected IDs, requested state, freshness, faults, limits and CAN health. Servo state remains unknown. |
+| `/motor_status` | `dexmart_msgs/msg/MotorStatusArray` | All 12 configured slots, detected IDs, requested state, freshness, faults, limits and CAN health. Servo state remains unknown. Per slot `frame_active`/`direction`/`zero_offset`/`mapping_confirmed`: when `frame_active` is true, position, limits, targets, velocity and torque in the message are already joint coordinates (`q = direction*(p_raw - zero_offset)`) and `/motor/set_command` takes joint coordinates too; a client must not convert again. Unset frame: `frame_active` false, `direction` 0, `zero_offset` 0.0, values are raw. |
 | `/motor_commands` | `dexmart_msgs/msg/MotorCommandArray` | Desired commands; every entry is checked below ROS at the motor safety boundary. |
 | `/imu/data` | `sensor_msgs/msg/Imu` | Acceleration mg→m/s², angular velocity deg/s→rad/s, quaternion WXYZ→ROS XYZW. |
 | `/imu/euler` | `geometry_msgs/msg/Vector3Stamped` | Debug Euler XYZ in degrees. |

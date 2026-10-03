@@ -7,7 +7,7 @@ import pytest
 
 from can_control.hmi.live import FOLLOW_MAX_RAD_S, POSITION, TICK_S, TRANSPORT_FAILED, LiveController
 from can_control.hmi.model import DriverStatus, MotorView
-from can_control.hmi.pose import GATE_REASON, PoseController, to_p, why_not_member
+from can_control.hmi.pose import GATE_REASON, PoseController, to_p, to_q, why_not_member
 from can_control.hmi.poses import PoseError, list_poses, load_pose, save_pose
 
 # MOCK slots: two members with different speeds and directions, three preview-only joints
@@ -41,6 +41,7 @@ def motor(name, d, p, fresh=True):
     if d["cal"]:
         mv.direction, mv.zero_offset = d["cal"]
         mv.calibrated = True
+        mv.frame_active = bool(d.get("frame"))   # driver already reports joint q: nothing converts again
     return mv
 
 
@@ -119,7 +120,7 @@ def test_membership_reasons_in_fixed_order():
 
 
 def test_ros_status_without_calibration_has_no_member():
-    """MotorStatus carries no direction/zero_offset: a fully configured slot is still preview only."""
+    """A slot without an active driver frame (no direction/zero_offset) is preview only."""
     d = dict(SLOTS["FR_calf_joint"], cal=None)
     assert why_not_member(motor("FR_calf_joint", d, -0.4)) == "未標定"
 
@@ -416,15 +417,58 @@ def test_tick_releases_all_when_a_held_member_stops_qualifying():
         SLOTS["FR_calf_joint"] = SLOTS_SAVED
 
 
-def test_real_motor_status_from_ros_is_never_a_member():
-    """The ROS path: a fully configured MotorStatus through status_from_msg still has no calibration/mapping."""
+def test_motor_status_from_ros_membership_follows_the_frame_fields():
+    """The ROS path: only an active, mapping-confirmed driver frame qualifies; no double conversion."""
     msg_mod = pytest.importorskip("dexmart_msgs.msg")          # sourced workspace only; no node is started
     from can_control.hmi.model import status_from_msg
-    m = msg_mod.MotorStatus(slot_index=6, joint_name="FR_calf", motor_id=6, assigned=True, enabled_in_config=True,
-                            online=True, feedback_valid=True, position_rad=-0.4, safety_limits_configured=True,
-                            min_position=-1.02, max_position=0.29, max_velocity=1.0, max_kp=20.0, max_kd=2.0,
-                            max_torque=3.0)
-    s = status_from_msg(msg_mod.MotorStatusArray(backend="socketcan", tx_policy="MOTION", motors=[m]), received=0.0)
-    mv = s.motors["FR_calf_joint"]
+
+    def view(**kw):
+        m = msg_mod.MotorStatus(slot_index=6, joint_name="FR_calf", motor_id=6, assigned=True, enabled_in_config=True,
+                                online=True, feedback_valid=True, position_rad=-0.4, safety_limits_configured=True,
+                                min_position=-1.02, max_position=0.29, max_velocity=1.0, max_kp=20.0, max_kd=2.0,
+                                max_torque=3.0, **kw)
+        arr = msg_mod.MotorStatusArray(backend="socketcan", tx_policy="RX_ONLY", motors=[m])
+        return status_from_msg(arr, received=0.0).motors["FR_calf_joint"]
+
+    mv = view()
     assert why_not_member(mv) == "對應未確認"
-    assert not mv.calibrated and mv.direction is None and mv.zero_offset is None   # the IDL still has none of these
+    assert not mv.calibrated and mv.direction is None and mv.zero_offset is None
+    mv = view(mapping_confirmed=True)                           # frame inactive: raw coordinates, not calibrated
+    assert why_not_member(mv) == "未標定" and not mv.frame_active
+    mv = view(mapping_confirmed=True, frame_active=True, direction=-1, zero_offset=0.5)
+    assert why_not_member(mv) is None and mv.frame_active and (mv.direction, mv.zero_offset) == (-1, 0.5)
+    assert to_p(mv, 0.2) == 0.2 and to_q(mv, 0.2) == 0.2       # driver already applied direction/zero_offset
+
+
+def test_active_driver_frame_is_never_converted_again(monkeypatch):
+    for j, zero in (("FR_calf_joint", 0.5), ("RR_hip_joint", 0.1)):
+        monkeypatch.setitem(SLOTS, j, dict(SLOTS[j], frame=True, cal=(-1, zero)))   # p below is already joint q
+    r = Rig().hold_all()
+    t = targets(fr_calf_deg=10.0, rr_hip_deg=-10.0)
+    assert r.c.send_pose(t) is None
+    r.step(int(r.c.duration / TICK_S) + 3)
+    for j in MEMBERS:
+        assert r.sent(j)[-1]["position"] == pytest.approx(t[j], abs=1e-5)
+        assert r.c.actual_q(j) == r.c.mv(j).position
+
+
+def test_motor_from_msg_frame_fields_without_ros():
+    from types import SimpleNamespace
+
+    from can_control.hmi.model import motor_from_msg
+    base = dict(feedback_valid=False, safety_limits_configured=False, mode=0, slot_index=6, joint_name="FR_calf",
+                assigned=True, motor_id=6, enabled_in_config=True, state="ONLINE", online=True, feedback_stale=False,
+                feedback_age_sec=0.0, requested_enable=False, fault_latched=False)
+    inactive = motor_from_msg(SimpleNamespace(**base, mapping_confirmed=True, frame_active=False, direction=0,
+                                              zero_offset=0.0))
+    assert inactive.mapping_confirmed and not inactive.calibrated and inactive.direction is None
+    active = motor_from_msg(SimpleNamespace(**base, mapping_confirmed=True, frame_active=True, direction=-1,
+                                            zero_offset=0.5))
+    assert active.calibrated and active.frame_active and (active.direction, active.zero_offset) == (-1, 0.5)
+
+
+def test_mock_frame_still_converts_once():
+    mv = motor("FR_calf_joint", SLOTS["FR_calf_joint"], 0.0)
+    assert not mv.frame_active
+    assert to_p(mv, 0.2) == mv.zero_offset + mv.direction * 0.2
+    assert to_q(mv, to_p(mv, 0.2)) == pytest.approx(0.2)

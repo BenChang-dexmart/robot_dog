@@ -247,7 +247,7 @@ class SimSource(BaseSource):
             return self._reply("/motor/set_command", cb, False, f"{joint} is UNASSIGNED / NOT PRESENT")
         st = self.state[joint]
         checks = [
-            (self.estop, "mock E-stop is latched"),
+            (self.estop, "software E-stop is latched"),
             (not s.get("enabled_in_config"), "motor slot is disabled in config"),
             (not st["online"], "motor is offline"),
             (not st["enabled"], "Enable is not requested"),

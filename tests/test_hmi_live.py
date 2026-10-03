@@ -337,6 +337,7 @@ def test_velocity_mode_target_position_is_none_but_staged():
                         feedback_stale=False, feedback_age_sec=0.01, requested_enable=True, fault_latched=False,
                         error_code=0, error_text="", position_rad=0.1, position_delta_rad=0.0, velocity_rad_s=0.0,
                         torque_nm=0.0, mos_temp_raw=30, motor_temp_raw=30, target_position=0.0, target_velocity=0.5,
-                        target_kp=0.0, target_kd=1.0, target_torque_ff=0.0)
+                        target_kp=0.0, target_kd=1.0, target_torque_ff=0.0,
+                        mapping_confirmed=False, frame_active=False, direction=0, zero_offset=0.0)
     v = motor_from_msg(m)
     assert v.target_position is None and v.mode == 2 and v.target_velocity == 0.5

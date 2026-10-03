@@ -56,13 +56,15 @@ class MotorView:
     target_kp: float | None = None
     target_kd: float | None = None
     target_torque_ff: float | None = None
-    calibrated: bool = False         # MotorStatus has no direction/zero_offset: always shown uncalibrated
-    # URDF q -> the p that /motor_status reports and /motor/set_command accepts: p = zero_offset + direction*q.
-    # MotorStatus has neither: None from ROS (fail closed); only the MOCK source fills them (pose mode, §18).
+    calibrated: bool = False         # ROS: MotorStatus.frame_active; MOCK: copied from motors.json
+    # MOCK source: URDF q -> the p that /motor_status reports and /motor/set_command accepts: p = zero_offset + direction*q.
+    # ROS: frame_active is true when the driver already applied direction/zero_offset, so position, limits and
+    # targets are joint coordinates and /motor/set_command takes them too; pose.to_p/to_q are then the identity
+    # and direction/zero_offset are display-only. None while the driver frame is inactive (fail closed).
+    frame_active: bool = False
     direction: int | None = None
     zero_offset: float | None = None
-    # MotorStatus has no mapping_confirmed either: False from ROS (fail closed); the MOCK source copies motors.json.
-    mapping_confirmed: bool = False
+    mapping_confirmed: bool = False  # ROS: MotorStatus.mapping_confirmed (False = fail closed); MOCK copies motors.json
 
     @property
     def fresh(self) -> bool:
@@ -133,7 +135,11 @@ def motor_from_msg(m) -> MotorView:
         torque=float(m.torque_nm) if fb else None,
         mos_temp_raw=int(m.mos_temp_raw) if fb else None,
         motor_temp_raw=int(m.motor_temp_raw) if fb else None,
+        mapping_confirmed=bool(m.mapping_confirmed),
     )
+    if m.frame_active:
+        view.calibrated = view.frame_active = True
+        view.direction, view.zero_offset = int(m.direction), float(m.zero_offset)
     if limits:
         for name in LIMIT_FIELDS:
             setattr(view, name, float(getattr(m, name)))

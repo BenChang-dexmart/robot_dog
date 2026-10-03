@@ -35,7 +35,7 @@ REPLY_SAMPLES = {
                  "any backend, any TX policy, any feedback state"),
     "fl_thigh": ("/motor/set_command", "FL_thigh", False, "unknown or ambiguous joint_name 'FL_thigh'",
                  "MitMotorRuntime._record_by_joint; any backend, any TX policy"),
-    "estop_cmd": ("/motor/set_command", "FR_calf", False, "mock E-stop is latched",
+    "estop_cmd": ("/motor/set_command", "FR_calf", False, "software E-stop is latched",
                   "panel_safety.validate_motor_command; mock backend, or socketcan with a motion-capable TX "
                   "policy and a transmit-ready bus (other policies return the policy text first)"),
     "estop_enable": ("/motor/enable", "FR_calf", False, "software E-stop is latched",

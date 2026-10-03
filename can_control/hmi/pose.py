@@ -8,7 +8,8 @@ Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions
   checked on every entry and send path, not only by the GUI button;
 - members: driver slot enabled_in_config, mapping confirmed, safety limits configured, direction/zero_offset
   known (re-checked on every send and every tick); everything
-  else is preview only. /motor_status reports no calibration, so from ROS nobody qualifies (fail closed);
+  else is preview only. From ROS, motor_from_msg reads MotorStatus.frame_active/direction/zero_offset/
+  mapping_confirmed; a driver slot without an active frame does not qualify (fail closed);
 - one 1 s hold-to-confirm Enables the members; each joint's first command is its current position;
 - a send is a synchronized ramp: one progress fraction for all joints, duration set by the slowest one,
   per-joint speed <= min(15 deg/s, max_velocity), goals clamped to the driver's raw limits, soft Kp/Kd;
@@ -16,7 +17,8 @@ Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions
   Disable per joint; stale status, feedback loss, a rejection, a frozen GUI, page change and window close
   release everything with an explicit Disable (suspended-leg stage; Gate C2 saw no FD for 19 s).
 Coordinates: q is the URDF joint angle; p = zero_offset + direction * q is the coordinate /motor_status reports
-and /motor/set_command accepts (identity driver frame today, see §18.2 for the open IDL question).
+and /motor/set_command accepts, valid only while the driver frame is inactive (MOCK). With MotorStatus.frame_active
+(MotorView.frame_active) the driver already reports/accepts joint q: to_p/to_q are the identity, never convert twice.
 """
 
 from __future__ import annotations
@@ -54,11 +56,11 @@ def why_not_member(mv: MotorView | None) -> str | None:
 
 
 def to_p(mv: MotorView, q: float) -> float:
-    return mv.zero_offset + mv.direction * q
+    return q if mv.frame_active else mv.zero_offset + mv.direction * q
 
 
 def to_q(mv: MotorView, p: float) -> float:
-    return mv.direction * (p - mv.zero_offset)
+    return p if mv.frame_active else mv.direction * (p - mv.zero_offset)
 
 
 class PoseController:

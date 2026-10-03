@@ -73,6 +73,18 @@ module dexmart_msgs {
       double target_kd;
 
       double target_torque_ff;
+
+      // Joint frame (config/motors.json). frame_active true: position, limits, target and velocity/torque
+      // in this message are ALREADY joint coordinates q = direction * (p_raw - zero_offset); a client must
+      // not convert them again. false: they are raw p, direction is 0 and zero_offset is 0.0 (unset).
+      boolean frame_active;
+
+      int8 direction;
+
+      double zero_offset;
+
+      // Slot mapping verified by the operator (config mapping_confirmed).
+      boolean mapping_confirmed;
     };
   };
 };

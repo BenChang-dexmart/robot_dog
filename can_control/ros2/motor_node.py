@@ -590,6 +590,11 @@ class MotorDriverNode(Node):
         result.target_kp = command.kp
         result.target_kd = command.kd
         result.target_torque_ff = config.signed(command.torque_ff)
+        # Unset frame: direction 0 / zero_offset 0.0 and frame_active False (the values above are raw p).
+        result.frame_active = config.frame_active
+        result.direction = 0 if config.direction is None else config.direction
+        result.zero_offset = 0.0 if config.zero_offset is None else config.zero_offset
+        result.mapping_confirmed = config.mapping_confirmed
         return result
 
     def _detected_status(self, motor_id: int, state) -> MotorStatus:

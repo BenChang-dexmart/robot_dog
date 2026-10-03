@@ -538,7 +538,7 @@ POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各�
              "Esc＝停住：凍結在最後送出的位置，繼續出力。F12＝軟體急停＋每顆 Disable：放力，腿會掉。")
 MEMBER_HELP = ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
                "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n"
-               "MOCK 的標定是虛構值；/motor_status 不回報標定，接 ROS 時沒有關節參與。")
+               "MOCK 的標定是虛構值；接 ROS 時姿勢模式關閉（Gate C2 還沒在實機解決）。")
 
 
 class PoseStrip(QFrame):
@@ -1776,7 +1776,8 @@ class MainWindow(QMainWindow):
         else:
             facts = f"slot {mv.slot_index}・馬達 ID {'無' if mv.motor_id is None else mv.motor_id}"
         ins.facts.setText(facts)
-        ins.calib.setVisible(mv is not None)   # single mode never applies a calibration (MOCK has one, §18.2)
+        # single mode never applies a calibration (MOCK has one, §18.2); a driver frame_active status is already joint q
+        ins.calib.setVisible(mv is not None and not mv.frame_active)
         ok = mv is not None and mv.fresh and self.fresh_status()
         a = actual.get(sel)
         if mv is None or mv.motor_id is None:

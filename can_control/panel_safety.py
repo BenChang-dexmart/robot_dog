@@ -118,7 +118,7 @@ def validate_motor_command(
     if command.mode is ControlMode.DISABLED:
         return
     if estop_latched:
-        raise PanelSafetyError("mock E-stop is latched")
+        raise PanelSafetyError("software E-stop is latched")
     if not config.enabled_in_config:
         raise PanelSafetyError("motor slot is disabled in config")
     if config.motor_id is None:

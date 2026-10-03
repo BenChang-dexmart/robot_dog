@@ -194,7 +194,7 @@ class MotorManager:
             return record.command
         self._require_online_supported(record)
         if record.state.fault_latched or self.estop_latched:
-            raise MotorManagerError("fault or mock E-stop is latched")
+            raise MotorManagerError("fault or software E-stop is latched")
         position = record.state.position_rad
         if position is None:
             raise MotorManagerError("current position feedback is required to select a mode")
@@ -227,7 +227,7 @@ class MotorManager:
         if record.state.fault_latched or record.state.error_code != 0:
             raise MotorManagerError("motor fault is latched")
         if self.estop_latched:
-            raise MotorManagerError("mock E-stop is latched")
+            raise MotorManagerError("software E-stop is latched")
         record.state.requested_enable = True
 
     def request_disable(self, slot_index: int) -> None:

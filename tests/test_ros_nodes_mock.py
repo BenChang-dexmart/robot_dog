@@ -99,8 +99,11 @@ def harness(tmp_path_factory):
         mapping_confirmed=True, mit_p_max=3.2, mit_v_max=65.0, mit_t_max=60.0,
     )
     slot3 = MotorConfig(slot_index=3, joint_name="RR_calf", motor_id=3, mit_p_max=3.2, mit_v_max=65.0,
-                        mit_t_max=60.0)
-    configs = [slot6 if c.slot_index == 6 else slot3 if c.slot_index == 3 else c for c in default_motor_configs()]
+                        mit_t_max=60.0, direction=-1, zero_offset=0.5, mapping_confirmed=False)
+    # mapping confirmed but not enabled: keeps mapping_confirmed distinguishable from enabled_in_config
+    slot2 = MotorConfig(slot_index=2, joint_name="RR_thigh", mapping_confirmed=True)  # unassigned: no feedback
+    configs = [slot6 if c.slot_index == 6 else slot3 if c.slot_index == 3 else slot2 if c.slot_index == 2 else c
+               for c in default_motor_configs()]
     path = tmp_path_factory.mktemp("cfg") / "motors.json"
     save_motor_configs(path, configs)
     assert json.loads(path.read_text())[5]["enabled_in_config"] is True
@@ -120,6 +123,23 @@ def test_mock_nodes_publish_only_assigned_slots_and_label_the_backend(harness):
     assert {m.joint_name for m in latest.motors if m.online} == {"FR_calf", "RR_calf"}
 
 
+def test_motor_status_reports_joint_frame_and_mapping(harness):
+    assert _wait_for(lambda: harness.status)
+    by_name = {m.joint_name: m for m in harness.status[-1].motors}
+    # slot 3 has a frame: frame_active, direction and zero_offset as configured, mapping unconfirmed
+    rr = by_name["RR_calf"]
+    assert (rr.frame_active, rr.direction, rr.zero_offset, rr.mapping_confirmed) == (True, -1, 0.5, False)
+    # slot 6 has none: unset reads as frame_active False, direction 0, zero_offset 0.0; mapping confirmed
+    fr = by_name["FR_calf"]
+    assert (fr.frame_active, fr.direction, fr.zero_offset, fr.mapping_confirmed) == (False, 0, 0.0, True)
+    thigh = by_name["RR_thigh"]
+    assert thigh.mapping_confirmed and not thigh.enabled_in_config
+    # an unassigned slot reports nothing configured
+    other = next(m for m in harness.status[-1].motors
+                 if m.joint_name not in ("FR_calf", "RR_calf", "RR_thigh"))
+    assert (other.frame_active, other.direction, other.mapping_confirmed) == (False, 0, False)
+
+
 def test_enable_and_command_round_trip_in_mock(harness):
     ok = harness.call(harness.enable, SetMotorEnable.Request(joint_name="FR_calf", enable=True))
     assert ok.success, ok.message
@@ -137,6 +157,11 @@ def test_software_estop_latches_and_resets_in_mock(harness):
     stop = harness.call(harness.estop, SetEStop.Request(stop=True))
     assert stop.success and "no physical CAN frame" in stop.message
     assert _wait_for(lambda: harness.status and harness.status[-1].estop_latched)
+    refused = harness.call(harness.command, SetMotorCommand.Request(command=MotorCommand(
+        joint_name="FR_calf", mode=MotorCommand.POSITION, position=-0.5, velocity=0.0, kp=5.0, kd=0.5,
+        torque_ff=0.0)))
+    # the same text on a real bus, so it must not say "mock"
+    assert not refused.success and "E-stop is latched" in refused.message and "mock" not in refused.message
     reset = harness.call(harness.estop, SetEStop.Request(stop=False))
     assert reset.success
     assert _wait_for(lambda: harness.status and not harness.status[-1].estop_latched)
