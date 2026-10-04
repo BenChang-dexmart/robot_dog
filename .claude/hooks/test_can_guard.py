@@ -639,6 +639,119 @@ def test_writing_motion_into_params_and_launch_files_is_denied(tmp_path, name):
     assert bash(f"printf 'motor_tx_policy: MOTION' > {target}") == "deny"
 
 
+# ---------------------------------------------------------------- review 2026-10-04, second round
+
+@pytest.mark.parametrize("command", [
+    f"true # note \\\n{FC}",                                  # a comment does not continue onto the next line
+    f"# note \\\n{FC}",
+    f"cat > /tmp/x <<'EOF'\nline \\\nEOF\n{FC}",               # nor does a quoted here-document
+    f"git commit -q -F - <<'EOF'\nmsg ends with backslash \\\nEOF\n{FC}",
+    "cans\\\nend can0 006#FFFFFFFFFFFFFFFC",                   # but a real continuation still joins the word
+])
+def test_backslash_newline_is_judged_both_ways(command):
+    assert bash(command) == "deny"
+
+
+def test_a_script_with_a_commented_continuation_is_still_read(tmp_path):
+    script = tmp_path / "fc2.sh"
+    script.write_text(f"# setup \\\n{FC}\n")
+    assert bash(f"bash {script}") == "deny"
+    assert bash(f"source {script}") == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    f'ssh bench "/usr/bin/{FC}"',
+    f'eval "/usr/bin/{FC}"',
+    f'watch -n1 "/usr/bin/{FC}"',
+    f'flock /tmp/x -c "/usr/bin/{FC}"',
+    f'script -qc "/usr/bin/{FC}" /dev/null',
+    f'su -c "/usr/bin/{FC}"',
+    f'tmux new -d "/usr/bin/{FC}"',
+    f'ksh -c "/usr/bin/{FC}"',
+    f'busybox sh -c "/usr/bin/{FC}"',
+    f'bash -c -- "/usr/bin/{FC}"',
+    f'env -u A -u B -S "/usr/bin/{FC}"',
+    "C=/usr/bin/cansend; $C can0 006#FFFFFFFFFFFFFFFC",
+    "arr=(/usr/bin/cansend can0 006#FFFFFFFFFFFFFFFC); \"${arr[@]}\"",
+    f'echo "{FC}" | at now',
+    f'echo "* * * * * {FC}" | crontab -',
+    "$'\\x63ansend' can0 006#FFFFFFFFFFFFFFFC",
+    f'X=cans; bash <<< "${{X}}end can0 006#FFFFFFFFFFFFFFFC"',
+])
+def test_class_one_forms_found_in_the_second_review_are_denied(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    'rg -n "cansend|cangen" docs .claude',
+    'python3 -m pytest .claude/hooks -q -k "cansend or wrapper"',
+    'gh pr create --title t --body "notes on cansend"',
+    "jq . docs/x.json",
+])
+def test_search_and_read_tools_may_name_a_tool_in_their_arguments(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", ["gh alias set --shell t cangen can0", "gh cangen can0",
+                                     f"gh alias set --shell t '{FC}'"])
+def test_gh_alias_and_tools_are_not_a_way_around_the_guard(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("launcher", [
+    "cat {f} | bash", "cat {f} | sh -s -- a b", "< {f} bash", "<{f} bash", "bash 0< {f}", "sh -s -- a b < {f}",
+    "exec 3<{f}; bash <&3", "bash -s < {f}",
+])
+def test_every_way_of_feeding_a_script_to_a_shell_is_read(tmp_path, launcher):
+    bad, good = tmp_path / "fc.sh", tmp_path / "fd.sh"
+    bad.write_text(FC + "\n")
+    good.write_text(FD + "\n")
+    assert bash(launcher.format(f=bad)) == "deny"
+    assert bash(launcher.format(f=good)) is None
+
+
+def test_a_script_path_built_from_a_variable_is_not_trusted():
+    assert bash("exec 3<$D/fc.sh; bash <&3") == "deny"
+    assert bash("cat $D/fc.sh | bash") == "deny"
+
+
+@pytest.mark.parametrize("content", [
+    '{"a": {"ros__parameters": {"note": "see #1", "motor_tx_policy":\n  "BOGUS"}}}',
+    '{"a": {"ros__parameters": {"motor_tx_polic\\x79": "FD_ONLY"}}}',
+    'a:\n  ros__parameters: {note: "x #", motor_tx_policy: BOGUS}\n',
+    'a:\n  ros__parameters: {note: "x #", motor_tx_policy: "\\x4dOTION"}\n',
+])
+def test_params_policy_cannot_hide_behind_a_hash_in_a_string_or_an_escape(tmp_path, content):
+    params = tmp_path / "p.yaml"
+    params.write_text(content)
+    assert bash(f"{LAUNCH} params_file:={params}") == "deny"
+    assert file_decision("Write", file_path=str(params), content=content) == "deny"
+
+
+@pytest.mark.parametrize("content", [
+    'a:\n  ros__parameters:\n    motor_tx_policy_note: "set by launch"\n',
+    'a:\n  ros__parameters:\n    description: "motor_tx_policy is set by launch"\n',
+    'a:\n  ros__parameters:\n    url: "http://x/#motor_tx_policy"\n',
+    'a:\n  ros__parameters:\n    motor_tx_policy: RX_ONLY   # not MOTION\n',
+])
+def test_a_mention_of_the_policy_in_prose_or_a_url_is_not_a_policy(tmp_path, content):
+    params = tmp_path / "p.yaml"
+    params.write_text(content)
+    assert bash(f"{LAUNCH} params_file:={params}") is None
+    assert file_decision("Write", file_path=str(params), content=content) is None
+
+
+@pytest.mark.parametrize("command", [
+    "ros2 service call /motor/'enable' dexmart_msgs/srv/SetMotorEnable '{}'",
+    'ros2 service call /mo"tor/enable" dexmart_msgs/srv/SetMotorEnable \'{}\'',
+    "ros2 service call /motor\\/enable dexmart_msgs/srv/SetMotorEnable '{}'",
+    "S=/motor/enable; ros2 service call $S dexmart_msgs/srv/SetMotorEnable '{}'",
+    "ros2 topic pub $T dexmart_msgs/msg/MotorCommandArray '{}'",
+])
+def test_motion_calls_with_quoting_or_variables_are_denied_while_a_driver_owns_the_bus(command):
+    assert bash(command, LOCKED) == "deny"
+
+
 def test_config_file_writes_check_the_policy_across_lines(tmp_path):
     target = str(tmp_path / "p.yaml")
     assert file_decision("Write", file_path=target, content="motor_tx_policy:\n  MOTION\n") == "deny"

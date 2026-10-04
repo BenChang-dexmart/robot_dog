@@ -52,7 +52,7 @@ TX_TOOL_WORD = re.compile(r"(?<![\w.-])(?:" + "|".join(sorted(TX_TOOLS)) + r")(?
 TX_TOOL_LITERAL = re.compile(r"['\"](?:" + "|".join(sorted(TX_TOOLS)) + r")['\"]")
 MENTION_ONLY_TOOLS = {  # commands that name a tool without running it
     "which", "type", "whereis", "command", "man", "info", "apropos", "whatis", "dpkg", "dpkg-query", "apt", "apt-get",
-    "apt-cache", "ls", "stat", "file", "readlink", "realpath", "git", "gh", "echo", "printf", "grep", "egrep", "fgrep",
+    "apt-cache", "ls", "stat", "file", "readlink", "realpath", "git", "echo", "printf", "grep", "egrep", "fgrep",
 }
 PY_CAN_TX_MODULES = {"can.player", "can.bridge"}
 CAN_MODULES = {
@@ -87,12 +87,16 @@ MOTION_CALL = re.compile(r"\bros2\s+service\s+call\b[^;&|\n]*?(?<!\w)/?motor/(?:
                          r"|\bros2\s+topic\s+pub\b[^;&|\n]*?(?<!\w)/?motor_commands\b|\bros2\s+bag\s+play\b")
 # The motor_tx_policy value in a params file must be literally RX_ONLY or FD_ONLY: a value on the next line, a YAML
 # anchor/alias/tag or an escape sequence is refused instead of being parsed.
-POLICY_KEY = re.compile(r"motor_tx_policy")
+POLICY_KEY = re.compile(r"""(?<!\w)['"]?motor_tx_policy['"]?\s*[:=]""")  # a key, not a mention in prose or a URL
 POLICY_VALUE = re.compile(r"""[\s:='"]*([^\s,}\]#'"]*)""")
 SAFE_POLICIES = {"RX_ONLY", "FD_ONLY"}
-COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+HEX_ESCAPE = re.compile(r"\\[xXuU0-7]")  # \x79, y, \171: a key or value spelled with an escape is not parsed
 # A CAN transmit tool named inside a string, variable or assignment (not as a path or a bare command word).
 STRICT_TX_WORD = re.compile(r"(?<![\w./-])(?:" + "|".join(sorted(TX_TOOLS)) + r")(?![\w-])")
+TOKEN_SPLIT = re.compile(r"""[\s;|&()=\"'`$<>{}\\]+""")
+ANSI_C_ESCAPE = re.compile(r"\$'[^']*\\[xXuU0-7]")  # $'\x63ansend': the shell builds the command name from escapes
+STDIN_READERS = {"at", "batch", "crontab"}  # take commands from stdin like `| bash`
+STDIN_REDIRECT = re.compile(r"(?<!<)<(?![<(&])\s*([^\s<>&|;()]+)")  # `< F`, `0< F`, `3<F`; not `<<`, `<(`, `<&`
 SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec, ...
 PY_INLINE = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n]*?(\s-c\b|<<)", re.S)
 CAN_API = re.compile(r"AF_CAN|CAN_RAW|PF_CAN|CAN_BCM|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(?:Bus|ThreadSafeBus|interface)\b"
@@ -353,9 +357,14 @@ def segment_words(segment: str) -> list[str]:
     while segment.endswith(")") and segment.count(")") > segment.count("("):
         segment = segment[:-1].rstrip()
     try:
-        return shlex.split(segment)
+        words = shlex.split(segment)
     except ValueError:
-        return segment.split()
+        words = segment.split()
+    while words and re.match(r"^\d*<$", words[0]) and len(words) > 1:  # `< F bash`: the redirect leads the command
+        words = words[2:]
+    while words and re.match(r"^\d*<[^<&(]", words[0]):  # `<F bash`
+        words = words[1:]
+    return words
 
 
 def nested_commands(raw: list[str]) -> list[str]:
@@ -365,13 +374,18 @@ def nested_commands(raw: list[str]) -> list[str]:
     if words and Path(words[0]).name in SHELLS:
         for i, word in enumerate(words[1:], 1):
             if SHELL_C_FLAG.match(word):
-                if i + 1 < len(words):
-                    found.append(words[i + 1])
+                rest = [w for w in words[i + 1:] if w != "--"]
+                if rest:
+                    found.append(rest[0])
                 break
-    for i, word in enumerate(raw[:4]):
+        if "<<<" in words[1:]:  # here-string: the text is a command string for this shell
+            index = words.index("<<<", 1)
+            if index + 1 < len(words):
+                found.append(words[index + 1])
+    for i, word in enumerate(raw[:6]):
         if Path(word).name != "env":
             continue
-        for j in range(i + 1, min(i + 4, len(raw))):
+        for j in range(i + 1, min(i + 14, len(raw))):
             arg = raw[j]
             if arg in ("-S", "--split-string") and j + 1 < len(raw):
                 found.append(raw[j + 1])
@@ -419,10 +433,32 @@ def opaque_tx_words(command: str, depth: int = 0) -> list[str]:
         nested = nested_commands(raw)
         for string in nested:
             found += opaque_tx_words(string, depth + 1)
-        if words and Path(words[0]).name in MENTION_ONLY_TOOLS:
+        if words and opaque_exempt(words):
             continue
-        found += [w for w in raw if w not in nested and w not in TX_TOOLS and STRICT_TX_WORD.search(w)]
+        skip = {raw[i + 1] for i, w in enumerate(raw[:-1]) if w == "-k"} if "pytest" in raw else set()  # test names
+        found += [w for w in raw if w not in nested and w not in skip and names_tx_tool(w)]
     return found
+
+
+def names_tx_tool(word: str) -> bool:
+    """A word that is not just a bare tool name or path but contains one: a command string, `VAR=cansend`,
+    `arr=(/usr/bin/cansend ...)`, `$'cansend'`."""
+    if word in TX_TOOLS or STRICT_TX_WORD.search(word):
+        return word not in TX_TOOLS
+    tokens = [t for t in TOKEN_SPLIT.split(word) if t]
+    if tokens == [word]:
+        return False  # one token: a plain path or argument; unit_hits checks a tool name used as a word
+    return any(Path(t).name in TX_TOOLS for t in tokens)
+
+
+def opaque_exempt(words: list[str]) -> bool:
+    """Commands whose arguments only name a tool: search and read tools, `gh` outside alias/extension."""
+    tool = Path(words[0]).name
+    if tool in MENTION_ONLY_TOOLS:
+        return True
+    if tool in {"rg", "jq"} and not any(w.startswith("--pre") for w in words):
+        return True
+    return tool == "gh" and not {"alias", "extension"} & set(words)
 
 
 def resolve(raw: str, cwd: Path) -> Path:
@@ -839,9 +875,29 @@ def params_files(units: list[list[str]]) -> list[str]:
     return found
 
 
+def strip_comments(text: str) -> str:
+    """Remove `# ...` comments (YAML, Python): a `#` starts one only outside quotes, at a line start or after a space."""
+    lines = []
+    for line in text.split("\n"):
+        quote = None
+        for i, char in enumerate(line):
+            if quote:
+                quote = None if char == quote else quote
+            elif char in "'\"":
+                quote = char
+            elif char == "#" and (i == 0 or line[i - 1] in " \t"):
+                line = line[:i]
+                break
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def policy_problem(content: str) -> str | None:
-    """The first motor_tx_policy value in a YAML/JSON params file that is not literally RX_ONLY or FD_ONLY."""
-    clean = COMMENT.sub("", content)
+    """The first motor_tx_policy value in a YAML/JSON params file that is not literally RX_ONLY or FD_ONLY; also an
+    escape sequence (`\\x79`) anywhere, since a key or value spelled that way is not parsed here."""
+    clean = strip_comments(content)
+    if HEX_ESCAPE.search(clean):
+        return "(escape sequence)"
     for key in POLICY_KEY.finditer(clean):
         found = POLICY_VALUE.match(clean, key.end())
         value = found.group(1) if found else ""
@@ -852,14 +908,14 @@ def policy_problem(content: str) -> str | None:
 
 def sets_motion_in_config(forms: list[Path], text: str) -> bool:
     """Writing motor_tx_policy MOTION into a config or launch file (Gate C)."""
-    if MOTION_IN_CONFIG.search(text):
+    if MOTION_IN_CONFIG.search(strip_comments(text)):  # a comment cannot set the policy
         return True
     paths = [f.as_posix() for f in forms]
     if any(p.endswith((".yaml", ".yml", ".json", ".params")) for p in paths) and policy_problem(text) is not None:
         return True
     # a launch file of its own: the key and MOTION may sit on different lines (xml attributes, python dicts)
     return any(p.endswith((".launch.xml", ".launch.py")) and not p.endswith(PROJECT_LAUNCH) for p in paths) \
-        and bool(MOTION_ML.search(COMMENT.sub("", text)))
+        and bool(MOTION_ML.search(strip_comments(text)))
 
 
 def launch_files(units: list[list[str]], cwd: Path) -> list[tuple[str, Path]]:
@@ -878,14 +934,63 @@ def launch_files(units: list[list[str]], cwd: Path) -> list[tuple[str, Path]]:
 
 
 def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
-    command = command.replace("\\\n", "")  # the shell deletes backslash-newline: `cans\<newline>end` is `cansend`
+    hits = bash_hits(command, state, cwd, depth)
+    # The shell deletes backslash-newline (`cans\<newline>end` is `cansend`) except inside comments and quoted
+    # here-documents, where the next line still runs on its own. Without parsing the quoting, judge both readings.
+    joined = command.replace("\\\n", "")
+    if joined != command:
+        hits += bash_hits(joined, state, cwd, depth)
+    return combine(hits)
+
+
+def shell_reads_stdin(words: list[str]) -> bool:
+    """A shell with no script file and no -c string: it takes its commands from stdin (a pipe or a redirect)."""
+    if Path(words[0]).name not in SHELLS:
+        return False
+    args, i = words[1:], 0
+    while i < len(args):
+        arg = args[i]
+        if SHELL_C_FLAG.match(arg):
+            return False
+        if arg == "-s":
+            return True
+        if arg in ("-o", "-O", "+o", "+O") or re.match(r"^\d*<{1,3}$", arg):
+            i += 2
+        elif arg.startswith(("-", "+")) or re.match(r"^\d*<", arg):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def stdin_hits(units: list[list[str]], text: str, cwd: Path, state, depth: int) -> list[Hit]:
+    """Files a stdin-reading shell may be fed: `cat F | bash`, `bash < F`, `< F bash`, `exec 3<F; bash <&3`."""
+    hits: list[Hit] = []
+    raws = [a for u in units if Path(u[0]).name == "cat" for a in u[1:] if not a.startswith("-")]
+    raws += [m.group(1) for m in STDIN_REDIRECT.finditer(text)]
+    for raw in raws:
+        if "$" in raw or "`" in raw:
+            hits.append(("deny", f"a shell reads commands from {raw!r}, a path built from a variable; the guard "
+                                 "cannot read it. Name the file."))
+            continue
+        path = resolve(raw, cwd)
+        content = read_text(path)
+        if content is None or depth >= MAX_DEPTH:
+            continue
+        decision, reason = decide_bash(content, state, path.parent, depth + 1)
+        if decision:
+            hits.append((decision, f"in {path.name}, read by a shell from stdin: {reason}"))
+    return hits
+
+
+def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
     stripped, shell_bodies = strip_heredocs(command)
     text = "\n".join([stripped, *shell_bodies])  # here-document bodies are data unless a shell reads them
     hits: list[Hit] = []
     if EVIDENCE_DESTROY.search(text):
         hits.append(("deny", "docs/evidence/ is append-only; existing evidence must not be modified or removed."))
     if is_read_only(command):
-        return combine(hits)
+        return hits
 
     units = command_units(text)
     plain = "\n".join(" ".join(u) for u in units)  # shell quoting removed: MOT""ION and socket"can" read as written
@@ -932,7 +1037,7 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
             hits.append(("deny", f"cannot read launch file {raw}; the guard must check it for MOTION / socketcan."))
             continue
         yaml_like = path.suffix in (".yaml", ".yml")
-        if MOTION_IN_CODE.search(content) or MOTION_ML.search(COMMENT.sub("", content)) \
+        if MOTION_IN_CODE.search(content) or MOTION_ML.search(strip_comments(content)) \
                 or (yaml_like and policy_problem(content) is not None):
             hits.append(("deny", f"launch file {raw} sets motor_tx_policy MOTION or a value the guard cannot verify "
                                  f"(Gate C). {OPERATOR_ONLY}"))
@@ -942,7 +1047,7 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
         if content is None:
             hits.append(("deny", f"cannot read params file {raw}; the guard must check it for MOTION / socketcan."))
             continue
-        if MOTION_IN_CONFIG.search(content):
+        if MOTION_IN_CONFIG.search(strip_comments(content)):
             hits.append(("deny", f"params file {raw} sets motor_tx_policy MOTION (Gate C). {OPERATOR_ONLY}"))
         elif (bad := policy_problem(content)) is not None:
             hits.append(("deny", f"params file {raw}: motor_tx_policy value {bad!r} is not literally RX_ONLY or "
@@ -951,12 +1056,23 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
     if socketcan and LAUNCHES_DRIVER.search(text) and not state.stamp_ok:
         hits.append(("deny", f"socketcan motor launch needs a current fence stamp ({state.stamp_detail}). "
                              f"Run `{FENCE_TEST_COMMAND}` first."))
-    if MOTION_CALL.search(text.replace("\\\n", " ")) and state.locked:
+    # quoting is removed in `plain` (/motor/'enable'); a service or topic name built from a variable is not trusted
+    calls_with_variable = any(u[:3] in (["ros2", "service", "call"], ["ros2", "topic", "pub"])
+                              and any("$" in w or "`" in w for w in u[3:]) for u in units)
+    if (MOTION_CALL.search(text) or MOTION_CALL.search(plain) or calls_with_variable) and state.locked:
         hits.append(("deny", f"A DEXMART driver owns {', '.join(sorted(state.locked))}; enable / set_command / "
                              "set_mapping / motor_commands / bag play can make a motor run if that driver is in "
                              "MOTION. " + OPERATOR_ONLY))
+    if any(shell_reads_stdin(u) for u in units):
+        hits += stdin_hits(units, text, cwd, state, depth)
+    if any(Path(u[0]).name in STDIN_READERS for u in units) and TX_TOOL_WORD.search(text):
+        hits.append(("deny", "at / batch / crontab run commands later, from stdin or a file, that name a CAN transmit "
+                             "tool; the guard cannot check them."))
+    if ANSI_C_ESCAPE.search(text):
+        hits.append(("deny", "$'...\\x..' escape quoting can spell a command name; the guard cannot read it. "
+                             "Write the program name."))
     hits += write_hits(units, stripped, command, cwd)
-    return combine(hits)
+    return hits
 
 
 def resulting_text(tool_name: str, tool_input: dict, path: Path) -> str:
