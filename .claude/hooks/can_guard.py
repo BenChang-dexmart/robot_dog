@@ -106,7 +106,14 @@ FENCED_ENTRY_POINTS = {  # governed by their command-line rules, not by a scan o
 EVIDENCE = "docs/evidence"
 EVIDENCE_DESTROY = re.compile(r"\b(?:rm|mv|truncate|shred)\b[^;&|\n]*?docs/evidence/"
                               r"|\bgit\b[^;&|\n]*\b(?:checkout|restore|rm|mv|clean)\b[^;&|\n]*?docs/evidence/")
-CONFIG_SUFFIXES = (".yaml", ".yml", ".json", ".launch.py")
+CONFIG_SUFFIXES = (".yaml", ".yml", ".json", ".launch.py", ".launch.xml", ".params")
+LAUNCH_FILE_SUFFIXES = (".py", ".xml", ".yaml", ".yml")
+# `motor_tx_policy:=VALUE` / `-p motor_tx_policy:=VALUE` as one shell word; the value must be literally safe.
+POLICY_ARG = re.compile(r"(?<![\w])motor_tx_policy(?::=|=)(\S*)")
+BACKEND_ARG = re.compile(r"(?<![\w-])(?:motor_)?backend(?::=|=)(\S*)", re.I)
+VARIABLE_COMMAND = re.compile(r"^\$\{?\w")
+MOTION_ML = re.compile(r"(?i)motor_tx_policy[\s\S]{0,60}?\bmotion\b")
+PROJECT_LAUNCH = "ros2_ws/src/dexmart_bringup/launch/system.launch.py"  # in the fence digest; not scanned as text
 USER_CONFIG_FILES = {"settings.json", "settings.local.json", "CLAUDE.md", ".claude-harness.json",
                      ".claude-harness-v2.json"}
 USER_CONFIG_DIRS = {"hooks", "skills", "commands", "agents", "rules", "output-styles", "plugins"}
@@ -537,21 +544,29 @@ def cansend_problem(args: list[str]) -> str | None:
 def canplayer_problem(args: list[str], cwd: Path) -> str | None:
     if args and all(a in ("-h", "--help") for a in args):
         return None
-    infile = next((args[i + 1] for i in range(len(args) - 1) if args[i] == "-I"), None)
-    if infile is None:
+    infiles: list[str] = []  # every -I counts: `-I a -I b`, `-Ib`, `-vIb`; canplayer's choice among several is unknown
+    for i, arg in enumerate(args):
+        if arg.startswith("-") and not arg.startswith("--") and "I" in arg[1:]:
+            rest = arg[arg.index("I") + 1:]
+            if rest:
+                infiles.append(rest)
+            elif i + 1 < len(args):
+                infiles.append(args[i + 1])
+    if not infiles:
         return "reads frames from stdin, which the guard cannot check; pass -I <candump log>"
-    text = read_text(resolve(infile, cwd))
-    if text is None:
-        return f"cannot read {infile}"
-    for number, line in enumerate(text.splitlines(), 1):
-        fields = line.split()
-        if not fields:
-            continue
-        if len(fields) < 3:
-            return f"{infile}:{number}: not a candump log line"
-        problem = frame_problem(fields[2])
-        if problem:
-            return f"{infile}:{number}: {problem}"
+    for infile in infiles:
+        text = read_text(resolve(infile, cwd))
+        if text is None:
+            return f"cannot read {infile}"
+        for number, line in enumerate(text.splitlines(), 1):
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) < 3:
+                return f"{infile}:{number}: not a candump log line"
+            problem = frame_problem(fields[2])
+            if problem:
+                return f"{infile}:{number}: {problem}"
     return None
 
 
@@ -839,7 +854,27 @@ def sets_motion_in_config(forms: list[Path], text: str) -> bool:
     """Writing motor_tx_policy MOTION into a config or launch file (Gate C)."""
     if MOTION_IN_CONFIG.search(text):
         return True
-    return any(f.as_posix().endswith((".yaml", ".yml", ".json")) for f in forms) and policy_problem(text) is not None
+    paths = [f.as_posix() for f in forms]
+    if any(p.endswith((".yaml", ".yml", ".json", ".params")) for p in paths) and policy_problem(text) is not None:
+        return True
+    # a launch file of its own: the key and MOTION may sit on different lines (xml attributes, python dicts)
+    return any(p.endswith((".launch.xml", ".launch.py")) and not p.endswith(PROJECT_LAUNCH) for p in paths) \
+        and bool(MOTION_ML.search(COMMENT.sub("", text)))
+
+
+def launch_files(units: list[list[str]], cwd: Path) -> list[tuple[str, Path]]:
+    """Launch files named by `ros2 launch <file>` (a path with a launch suffix), as (raw, resolved path)."""
+    found = []
+    for words in units:
+        if words[:2] != ["ros2", "launch"]:
+            continue
+        for word in words[2:]:
+            if word.startswith("-") or ":=" in word:
+                continue
+            if word.endswith(LAUNCH_FILE_SUFFIXES):
+                found.append((word, resolve(word, cwd)))
+            break  # the first positional is a package or a file; the second is a file inside that package
+    return found
 
 
 def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
@@ -852,15 +887,26 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
     if is_read_only(command):
         return combine(hits)
 
-    if MOTION_WORD.search(text) and "motor_tx_policy" in text:
+    units = command_units(text)
+    plain = "\n".join(" ".join(u) for u in units)  # shell quoting removed: MOT""ION and socket"can" read as written
+    if (MOTION_WORD.search(text) and "motor_tx_policy" in text) or (MOTION_WORD.search(plain) and "motor_tx_policy" in plain):
         hits.append(("deny", f"motor_tx_policy MOTION is Gate C. {OPERATOR_ONLY}"))
     if SPECIAL_ENABLE.search(text):
         hits.append(("deny", f"node6_cli 'special enable' enters motor mode (FC). {OPERATOR_ONLY}"))
 
-    units = command_units(text)
     for words in units:
         hits += unit_hits(words, state, cwd)
         hits += script_hits(words, command, cwd, state, depth)
+        if VARIABLE_COMMAND.match(words[0]) and "/" not in words[0]:
+            hits.append(("deny", f"the command name {words[0]!r} comes from a variable; the guard cannot tell which "
+                                 "program runs (it could be cansend). Write the program name."))
+        if Path(words[0]).name not in MENTION_ONLY_TOOLS:
+            for word in words:
+                match = POLICY_ARG.search(word)
+                if match and match.group(1).upper() not in SAFE_POLICIES:
+                    hits.append(("deny", f"motor_tx_policy value {match.group(1)!r} is not literally RX_ONLY or "
+                                         f"FD_ONLY (MOTION is Gate C; variables and quoting tricks are not resolved). "
+                                         f"{OPERATOR_ONLY}"))
     if PY_INLINE.search(command):
         hits += code_hits(command, "inline Python")
     if SUBSHELL.search(text) and TX_TOOL_WORD.search(text) and not any(act == "deny" for act, _ in hits):
@@ -871,7 +917,26 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
                              f"cannot check ({opaque[0][:50]!r}: ssh, eval, watch, flock, script, $VAR, quoting). "
                              "Run the frame directly with `cansend`."))
 
-    socketcan = bool(MOTOR_SOCKETCAN.search(text))
+    socketcan = bool(MOTOR_SOCKETCAN.search(text) or MOTOR_SOCKETCAN.search(plain))
+    for words in units:  # a backend taken from a variable could be socketcan: treat it as socketcan
+        for word in words:
+            match = BACKEND_ARG.search(word)
+            if match and ("$" in match.group(1) or "`" in match.group(1)):
+                socketcan = True
+    for raw, path in launch_files(units, cwd):
+        if path.as_posix().endswith(PROJECT_LAUNCH):
+            continue
+        # a file this same command writes does not exist yet: scan the command itself, here-document body included
+        content = read_text(path) if exists(path) else command
+        if content is None:
+            hits.append(("deny", f"cannot read launch file {raw}; the guard must check it for MOTION / socketcan."))
+            continue
+        yaml_like = path.suffix in (".yaml", ".yml")
+        if MOTION_IN_CODE.search(content) or MOTION_ML.search(COMMENT.sub("", content)) \
+                or (yaml_like and policy_problem(content) is not None):
+            hits.append(("deny", f"launch file {raw} sets motor_tx_policy MOTION or a value the guard cannot verify "
+                                 f"(Gate C). {OPERATOR_ONLY}"))
+        socketcan = socketcan or bool(re.search(r"(?i)socketcan", content))
     for raw in params_files(units):
         content = read_text(resolve(raw, cwd))
         if content is None:

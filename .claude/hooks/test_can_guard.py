@@ -552,6 +552,93 @@ def test_estop_and_reads_stay_allowed_while_a_driver_owns_the_bus():
     assert bash("ros2 service list | grep motor", LOCKED) is None
 
 
+# ---------------------------------------------------------------- review 2026-10-04, yellow findings
+
+@pytest.mark.parametrize("name, content", [
+    ("x.py", 'DeclareLaunchArgument("motor_tx_policy", default_value="MOTION")\n'),
+    ("x.py", 'params = {\n  "motor_tx_policy":\n    "MOTION",\n}\n'),
+    ("x.launch.xml", '<launch><arg name="motor_tx_policy"\n  default="MOTION"/></launch>\n'),
+    ("x.launch.yaml", "launch:\n- arg: {name: motor_tx_policy, default: &p MOTION}\n"),
+])
+def test_a_launch_file_of_its_own_is_read(tmp_path, name, content):
+    launch = tmp_path / name
+    launch.write_text(content)
+    assert bash(f"ros2 launch {launch}", STAMPED) == "deny"
+
+
+def test_a_launch_file_written_by_the_same_command_is_read_and_a_clean_one_is_not_blocked(tmp_path):
+    launch = tmp_path / "y.launch.py"
+    assert bash(f"cat > {launch} <<'EOF'\nx = {{'motor_tx_policy':\n 'MOTION'}}\nEOF\nros2 launch {launch}", STAMPED) == "deny"
+    launch.write_text("x = {'motor_tx_policy': 'RX_ONLY'}\n")
+    assert bash(f"ros2 launch {launch}", STAMPED) is None
+    other = tmp_path / "z.py"
+    other.write_text("x = 1\n")
+    assert bash(f"ros2 launch {other}", STAMPED) is None
+
+
+def test_a_launch_file_that_names_socketcan_needs_the_stamp(tmp_path):
+    launch = tmp_path / "s.launch.py"
+    launch.write_text("backend = 'socketcan'\n")
+    assert bash(f"ros2 launch {launch}", NO_STAMP) == "deny"
+    assert bash(f"ros2 launch {launch}", STAMPED) is None
+
+
+def test_the_project_launch_file_is_not_scanned_as_text():
+    path = PROJECT / "ros2_ws/src/dexmart_bringup/launch/system.launch.py"
+    assert bash(f"ros2 launch {path} backend:=mock", NO_STAMP) is None
+
+
+@pytest.mark.parametrize("command", [
+    'ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOT""ION',
+    "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOT'ION'",
+    "P=MOT; ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=${P}ION",
+    "ros2 run dexmart_bringup dexmart_motor_driver --ros-args -p motor_tx_policy:=$POLICY",
+    "ros2 run dexmart_bringup dexmart_motor_driver --ros-args -p motor_tx_policy:=",
+    'ros2 launch dexmart_bringup system.launch.py motor_backend:=socket"can" motor_can_interface:=can0',
+    "ros2 launch dexmart_bringup system.launch.py motor_backend:=$B motor_can_interface:=can0",
+])
+def test_quoting_and_variable_tricks_in_launch_arguments_are_not_trusted(command):
+    assert bash(command, NO_STAMP) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "ros2 launch dexmart_bringup system.launch.py motor_backend:=socketcan motor_can_interface:=can0 "
+    "motor_tx_policy:=FD_ONLY",
+    'ros2 launch dexmart_bringup system.launch.py motor_tx_policy:="fd_only" backend:=mock',
+    "ros2 launch dexmart_bringup system.launch.py backend:=mock motor_tx_policy:=RX_ONLY",
+])
+def test_literal_safe_policies_are_not_blocked(command):
+    assert bash(command, STAMPED) is None
+
+
+def test_the_command_name_may_not_come_from_a_variable():
+    assert bash("X=cans; ${X}end can0 006#FFFFFFFFFFFFFFFC") == "deny"
+    assert bash("$C can0 006#FFFFFFFFFFFFFFFD") == "deny"
+    assert bash("$HOME/bin/tool --help") is None and bash("$PWD/docs/checklists/hmi_clean.sh 78 --mock") is None
+
+
+@pytest.mark.parametrize("args", [
+    "-I {good} -I {bad}", "-I {bad} -I {good}", "-I {good} -I{bad}", "-I{good} -I {bad}", "-vI {good} -I {bad}",
+    "-I {good} -vI{bad}",
+])
+def test_canplayer_checks_every_input_file(tmp_path, args):
+    good, bad = tmp_path / "good.log", tmp_path / "bad.log"
+    good.write_text("(0.0) can0 006#FFFFFFFFFFFFFFFD\n")
+    bad.write_text("(0.0) can0 006#FFFFFFFFFFFFFFFC\n")
+    assert bash("canplayer " + args.format(good=good, bad=bad)) == "deny"
+    assert bash("canplayer " + args.format(good=good, bad=good)) is None
+
+
+@pytest.mark.parametrize("name", ["p.params", "x.launch.xml", "y.launch.yaml"])
+def test_writing_motion_into_params_and_launch_files_is_denied(tmp_path, name):
+    target = str(tmp_path / name)
+    content = '<arg name="motor_tx_policy"\n default="MOTION"/>\n' if name.endswith(".xml") else "motor_tx_policy:\n  MOTION\n"
+    assert file_decision("Write", file_path=target, content=content) == "deny"
+    safe = '<arg name="motor_tx_policy" default="RX_ONLY"/>\n' if name.endswith(".xml") else "motor_tx_policy: RX_ONLY\n"
+    assert file_decision("Write", file_path=target, content=safe) is None
+    assert bash(f"printf 'motor_tx_policy: MOTION' > {target}") == "deny"
+
+
 def test_config_file_writes_check_the_policy_across_lines(tmp_path):
     target = str(tmp_path / "p.yaml")
     assert file_decision("Write", file_path=target, content="motor_tx_policy:\n  MOTION\n") == "deny"

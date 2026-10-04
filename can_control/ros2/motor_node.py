@@ -26,6 +26,7 @@ from dexmart_msgs.srv import (
     SetSafePoll,
 )
 
+from ..fence_stamp import stamp_status
 from ..interface_status import CLIError, InterfaceStatus, inspect_interface
 from ..mit_codec import MITCodecError
 from ..motor_model import (
@@ -159,6 +160,13 @@ class MotorDriverNode(Node):
         if backend == "socketcan":
             if not interface and not buses:
                 raise ValueError("motor_can_interface must be explicitly configured for socketcan backend")
+            # The PreToolUse guard checks the stamp only for launches Claude types; the driver checks it too so a
+            # launch from any terminal cannot put changed TX-path code on a real bus without the fence tests.
+            stamp_ok, stamp_detail = stamp_status()
+            if not stamp_ok:
+                raise RuntimeError(
+                    f"socketcan backend refused: {stamp_detail}. Run "
+                    "`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q` first.")
             self._refresh_interface_status()
             self.runtime.start()
         elif backend == "mock":
