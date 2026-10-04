@@ -56,6 +56,10 @@
 | 2026-10-01 | 關節角 q 的定義跟 URDF（`CRA373_isaacsim/cra373.urdf`）一致：零位＝URDF 零位（膝蓋彎約 85–90°），小腿正＝伸（腳往後）、大腿正＝往後、髖正＝往機器狗右側（左右同角度不對稱） | 3D 模型與馬達用同一套角度，GUI 不必另加每關節固定偏移；腿拉直的姿勢可能超出 URDF 限位（小腿上限 +62°，拉直約需 +92°，計算值）。代價：標定時要量出對應 URDF 零位的原始值，方法 `TBD` | 操作員 2026-10-01 表單回答；`docs/design/ui_inputs.md` 第八輪；設計筆記 §9 |
 | 2026-09-30 | `config/motors.json` 槽 6 的限位（−1.02／0.29／1.0／3.0／20／2）、`enabled_in_config: true`、`mapping_confirmed: true` 全部保留，由操作員核准（2026-09-30 深夜）；`JOINT_LIMIT_SOURCE_UNRESOLVED` 維持「縮小，未解除」 | 原本是未經核准的寫入（F7 報告 B5）；操作員選擇保留而非改回 false 或 HEAD。核准的是寫入，不是驗證：限位只來自 09-29 當次上電的手動行程內縮、ID 6＝`FR_calf` 仍是口述，Gate 驗證前槽 6 不算 commissioned（`CLAUDE.md` MUST） | 操作員在 session 表單回答，2026-09-30 深夜；`docs/HANDOFF.md` §2.1、§2.4 |
 
+| 2026-10-04 | `leg_candidate --enable` 逐關節點名（選項 A）：`--mapping-confirmed` 仍是整條腿，被點名關節有從 slot 6 複製的速度／力矩／Kp／Kd 時必須加 `--confirm-copied-limits` | 週一一次只讓一顆出力；複製來的限位是操作員對「這顆用這些值」的確認，不該默默生效 | 操作員外出前批覆；`can_control/leg_candidate.py`、檢查表 `2026-10-05_monday_rr_rl_bench.md` §2、HANDOFF §6 |
+| 2026-10-04 | ERROR-PASSIVE 時**不**放行 FD（driver 傳送互鎖維持需要 ERROR-ACTIVE）；只在檢查表 §4 註記「這種狀態下關機 FD 也送不出，先重設 `can0`」 | 放行會讓 TX 互鎖多一個例外路徑，週一前不改安全層；靠流程（先回 ERROR-ACTIVE 再做）避開 | 操作員 2026-10-04 夜；P-26；檢查表 §4 |
+| 2026-10-04 | CAN guard 的審查在第四輪停損：之後只修實際使用中發現的誤擋或漏擋，構造出來的繞過寫進 `docs/HARNESS.md` Known limits | 四輪中每輪都能找到新字串、且後兩輪一半是前一輪修正引入的回歸；guard 不是安全邊界（TX fence、stamp、實體急停才是）；`~/.local/state/dexmart/guard.jsonl` 5 天內沒有一件是誤送 FC／MIT／MOTION 被擋 | 操作員 2026-10-04 深夜對話；HARNESS.md、HANDOFF §6 |
+
 ## 4. 可重現的陷阱
 
 | # | 陷阱 | 如何確認／來源 | 因應 |

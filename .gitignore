@@ -9,3 +9,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .coverage
+
+# local scratch, tool caches, operator candidate configs (copies go to docs/evidence/ on bench day)
+scratch/
+.playwright-mcp/
+config/motors.*_candidate*.json

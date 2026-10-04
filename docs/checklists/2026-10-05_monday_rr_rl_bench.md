@@ -53,21 +53,24 @@ python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存�
 終端機 A（錄 CAN；`J` 改成這一輪的關節）：
 
 ```bash
-J=calf   # calf／thigh／hip
-D=docs/evidence/$(date +%F)_ros_rr_${J}_motion_$(date +%H%M%S)_logs && mkdir "$D" && echo "$D"
-cp config/motors.RR_candidate*.json "$D/"      # 實際載入的候選檔與 notes 留底
+cd ~/桌面/Dexmart/robot_dog
+LEG=rr; J=calf   # LEG：rr／rl；J：calf／thigh／hip
+D=docs/evidence/$(date +%F)_ros_${LEG}_${J}_motion_$(date +%H%M%S)_logs && mkdir "$D" && echo "$D"
+cp config/motors.${LEG^^}_candidate*.json "$D/"      # 實際載入的候選檔與 notes 留底（RR_ 或 RL_）
 candump -L 'can0,0:0,#FFFFFFFF' | tee "$D/candump_can0.log" > /dev/null
 ```
 
 終端機 B（driver）：`D` 要指到**這一輪**剛建的資料夾，不要沿用上一輪或第 1 部分的值；啟動前確認印出的名稱含 `_motion_`：
 
 ```bash
-D=$(ls -dt docs/evidence/*_ros_rr_*_motion_*_logs | head -1); echo "$D"
+cd ~/桌面/Dexmart/robot_dog
+LEG=rr   # 與終端機 A 相同
+D=$(ls -dt docs/evidence/*_ros_${LEG}_*_motion_*_logs | head -1); echo "$D"
 source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=1
 ros2 launch dexmart_bringup system.launch.py motor_backend:=socketcan imu_backend:=mock \
   motor_can_interface:=can0 motor_tx_policy:=MOTION start_gui:=false \
-  joint_config_path:=$PWD/config/motors.RR_candidate.json 2>&1 | tee -a "$D/launch.log"
+  joint_config_path:=$PWD/config/motors.${LEG^^}_candidate.json 2>&1 | tee -a "$D/launch.log"
 ```
 
 GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** `--allow-pose-ros`）。
@@ -77,13 +80,17 @@ GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** 
 - 每顆確認：拖「正方向」時「實際」窗往同一邊動（方向對）；到限位前 GUI 會停（限位對）；位置與目標誤差合理。
 - 一顆做完才換下一顆；同時只有一顆出力。
 
-## 4. 19 秒問題重現（三顆姿勢模式的前提）
+## 4. 19 秒問題重現（三顆姿勢模式的前提；操作員執行）
 
-同一組 driver＋GUI，一顆出力、靜止保持：
+同一組 driver＋GUI，一顆出力、靜止保持。**第四個終端機**（A、B、C 被 candump、driver、GUI 佔著）先備好環境，否則下面的 `e_stop` 呼叫會打到別的 ROS domain 找不到服務：
 
 ```bash
-pkill -KILL -f 'python3 -m can_control.hmi.app'     # 在第四個終端機執行（A、B、C 被 candump、driver、GUI 佔著）；GUI 消失，沒有機會送 Disable
+cd ~/桌面/Dexmart/robot_dog && source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash && export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=1
+ros2 service list | grep -c /motor/e_stop     # 要印 1，才算接得到 driver
+pkill -KILL -f 'python3 -m can_control.hmi.app'     # GUI 消失，沒有機會送 Disable
 ```
+
+MOTION driver 佔著 `can0` 時，`/motor/*` 只由操作員呼叫；Claude 的 session 不碰。
 
 - 不要按任何東西，等 30 秒；candump 看最後一個 MIT 之後多久出現該 ID 的 `FF…FD`。
 - 通過：0.5 秒內有 FD，連續 3 次（每次重開 GUI、重新出力）。
@@ -104,7 +111,7 @@ docs/checklists/hmi_clean.sh 78 --ros --allow-pose-ros
 
 ## 6. RL 腿（ID 7／8／9）
 
-RR 全部做完才做；流程相同（第 1→3 部分，候選檔 `--leg RL`；證據資料夾與 `ls -dt` 樣式的 `ros_rr_` 都改成 `ros_rl_`，避免第 3 部分的 `D` 指到 RR 的資料夾）。差異：
+RR 全部做完才做；流程相同（第 1→3 部分）。要改的地方：第 2 部分 `--leg RL`；第 3 部分兩個終端機都設 `LEG=rl`，它同時決定證據資料夾名（`ros_rl_`）、留底的 `motors.RL_candidate*.json` 與 `joint_config_path` 的 `motors.RL_candidate.json`；A、B 的 `LEG` 不一致會拿 RR 的候選檔驅動 RL，啟動前看 `echo "$D"` 與 launch.log 第一段印出的 `joint_config_path`。差異：
 
 - RL 沒有推算方向，三顆都要用「量方向」實測。
 - RL_calf（ID 9）的機構修復後零點要重量（`docs/HANDOFF.md` §1）；ID 9 的 07-23／24／25 與 ID 3、6 相同（±3.2 rad）。

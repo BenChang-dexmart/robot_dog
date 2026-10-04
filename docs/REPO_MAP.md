@@ -12,6 +12,8 @@ Moved out of `CLAUDE.md` on 2026-10-01 to keep it short. Cite code by symbol nam
 | `can_control/joint_frame_derivation.py`, `can_control/stand_sequence.py` | Offline: derive a PROPOSED joint frame into `config/motors.derived_proposal.json` (never `motors.json`; unknown stays `UNKNOWN_NEEDS_BENCH`); ramp planner for a coordinated pose change. |
 | `can_control/urdf_limits.py` | Offline (numpy, no CAN/ROS): joint-limit PROPOSAL per leg from the URDF kinematics and CAD meshes (point-cloud collision proxy, collision-free joint box around the stand pose `STAND_DEG`, 5° margin) into `config/motors.urdf_limits_proposal.json`. `PROVISIONAL`; never writes `motors.json`. Method and results: `docs/design/2026-10-04_urdf_sim_limits.md`. Test: `tests/test_urdf_limits.py`. |
 | `can_control/hmi/calibrate.py`, `can_control/leg_candidate.py` | Bench calibration against the URDF stand pose (read-only: stand-pose capture `ref_p`/`ref_q`, measured direction, raw travel, comparison with the simulation proposal) and a CANDIDATE motor config built from a saved session (`config/motors.<LEG>_candidate.json` + notes; refuses to write `motors.json`; `enabled_in_config`/`mapping_confirmed` stay false unless the operator passes the flags). Test: `tests/test_hmi_calibrate.py`. Monday steps: `docs/checklists/2026-10-05_monday_rr_rl_bench.md`. |
+| `can_control/fence_stamp.py`, `tests/conftest.py`, `tests/test_fence_stamp_session.py` | TX fence stamp: digest of the TX-path files, written by `conftest.py` only after a full passing run of `tests/test_tx_policy_fence.py` (a node id, one parameter per test or `--collect-only` writes nothing; `test_fence_stamp_session.py` checks that); read by the guard and by `MotorDriverNode` before a socketcan start. |
+| `can_control/hmi/` | Operator HMI (PySide6; `python3 -m can_control.hmi.app`, started by `docs/checklists/hmi_clean.sh`): `app.py`, `screens.py`, `widgets.py`, `theme.py` (UI); `live.py` (single-joint live mode, the only path that sends commands), `pose.py`/`poses.py` (pose mode, ROS only with `--allow-pose-ros`), `ros_bridge.py`, `mock_source.py`, `sim_source.py` (data sources), `model.py`, `oplog.py`, `charts.py`, `robot_view.py`, `urdf_model.py`, `build_assets.py`, `prototype.py`; design: `DESIGN.md`, `docs/design/`. |
 | `can_control/ros2/motor_node.py` | Motor ROS boundary; `backend` parameter defaults to `mock`; `motor_can_interface` (one bus) or `motor_can_interfaces` (`front=can0,rear=can1`), not both. |
 | `can_control/ros2/imu_node.py`, `imu_runtime.py` | HI14 ROS driver. |
 | `can_control/ros2/gui.py` | Production ROS-aware GUI (`dexmart_ros_gui`). |
@@ -30,11 +32,11 @@ Moved out of `CLAUDE.md` on 2026-10-01 to keep it short. Cite code by symbol nam
 | `ros2_ws/src/dexmart_bringup/` | `launch/system.launch.py`, `config/system.yaml`. |
 | `ros2_ws/src/can_control` | Symlink to the project root. |
 
-`dexmart_msgs` uses `.idl` sources on purpose: the Lyrical `.msg/.srv` adapter corrupts paths under non-ASCII directories such as `桌面/…/中研院機器狗`.
+`dexmart_msgs` uses `.idl` sources on purpose: the Lyrical `.msg/.srv` adapter corrupts paths under non-ASCII directories such as `桌面/…/robot_dog` (formerly `中研院機器狗`).
 
 ## Offline test coverage
 
-They cover the TX fence, per-drive MIT ranges, the command hold and 0.35 s timeout, the Enable keep-alive, scheduler fault isolation, multi-bus routing/E-stop, the joint frame, the derivation tool, the ramp planner, the MIT codec, the Direct Debug FD-only fence and the HI14 decoder.
+They cover the TX fence, per-drive MIT ranges, the command hold and 0.35 s timeout, the Enable keep-alive, scheduler fault isolation, multi-bus routing/E-stop, the joint frame, the derivation tool, the ramp planner, the MIT codec, the Direct Debug FD-only fence and the HI14 decoder. Since 2026-10-01 also: the HMI (`tests/test_hmi_*.py`: app, live, pose, IMU, URDF, calibration page), `leg_candidate`/`calibrate`/`urdf_limits` (`test_hmi_calibrate.py`), the fence-stamp session rule (`test_fence_stamp_session.py`), and the CAN guard (`.claude/hooks/test_can_guard*.py`, not part of `tests/`).
 
 Motor 6 regression vector (offline check, no CAN):
 
@@ -53,6 +55,7 @@ Routing by question lives in `docs/CONTEXT_INDEX.md`; this list is only the file
 - `docs/motor_can_params.md` — per-motor drive parameters read over CAN (registry; the raw JSONL stays in `docs/evidence/`).
 - `docs/HANDOVER_GUIDE_zh-TW.md` — pre-delivery items for the receiving agency (繁中).
 - `docs/progress/` — dated progress reports. `docs/evidence/` — raw captures and screenshots (append-only). `docs/reviews/` — dated review reports (offline).
-- `docs/todolist.md`, `docs/checklists/` — operator to-do and bench preparation sheets; not evidence.
+- `docs/todolist.md`, `docs/checklists/` — operator to-do and bench preparation sheets; not evidence. Scripts there (`ros_gate_a.sh`, `ros_gate_b.sh`, `*_probe.py`, `hmi_clean.sh`, `ros_gui_clean.sh`, `can_bench_helpers.sh`) are bench helpers, not tests.
+- `docs/design/` — HMI design notes, decisions and screenshots; `DESIGN.md` (root) — design-system summary for agents. `docs/acceptance/` — acceptance checklist draft. `config/motors.development.example.json` — example only.
 - `docs/archive/` — historical, non-authoritative (task list, bring-up checklists). `docs/superpowers/plans/` — plans, not implementations.
 - `Robot dog tech file/` — vendor PDFs: DEXMART CANopen v8, OMX MIT Mode v7, PJI106 datasheet, HI14 datasheets.
