@@ -12,6 +12,7 @@ Start `claude` from this directory (`robot_dog/`), not from the parent `Dexmart/
 2. `docs/CONTEXT_INDEX.md` — which document answers which question, what is authoritative vs historical, and the registered document conflicts.
 3. `docs/HANDOFF.md` — current goal (may be "to be confirmed"), blockers, next step, checks run. It is volatile: check its date and `git status` first.
 4. `docs/PROJECT_MEMORY.md` — when a past decision, preference or pitfall may matter.
+5. `docs/WORKFLOW.md` — how a task is run (brief first, test red-then-green, self-verify, one diff-only review, stop-loss); operator request of 2026-10-04.
 
 Then use the authority order: architecture and gates → `docs/PROJECT_PLAN.md`; implementation status → the code; hardware verification → `docs/progress/` §9 and `docs/evidence/` **including the test conditions**. A plan is not an implementation; a past pass is not a current re-test; outside the standing non-motion permission (Safety rules), a past hardware authorization is not authorization for the next operation.
 
