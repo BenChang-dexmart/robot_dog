@@ -297,12 +297,12 @@ class MitMotorRuntime:
                 raise MotorRuntimeError(f"motor Enable is blocked by {self.tx_policy} TX policy")
             if not self._transmit_ready:
                 raise MotorRuntimeError("motor CAN bus is not transmit-ready")
-            if self._safe_poll_active:
-                self.stop_safe_feedback_poll()
-            try:
+            try:   # the commissioning gate comes first: a refused Enable must not stop the safe poll of every motor
                 self.manager.request_enable(record.config.slot_index)
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc
+            if self._safe_poll_active:
+                self.stop_safe_feedback_poll()
             if self.backend == "socketcan":
                 self._armed.add(record.config.motor_id)   # the FC may reach the drive even if the send raises
                 try:
@@ -340,7 +340,9 @@ class MitMotorRuntime:
                 return "blocked_by_policy"
             if not self._transmit_ready:
                 return "bus_not_ready"
-            return "pending" if self._fd_pending else "sent"
+            if joint_name is None:
+                return "pending" if self._fd_pending else "sent"
+            return "pending" if self._record_by_joint(joint_name).config.motor_id in self._fd_pending else "sent"
 
     def _explicit_exit_locked(self, motor_id: int | None) -> None:
         """FD for an explicit operator release.

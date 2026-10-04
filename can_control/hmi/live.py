@@ -25,6 +25,7 @@ from ..ros2.command_hold import CommandHold
 from .model import DriverStatus, slot_joint
 
 POSITION, RAW_MIT = 1, 3                 # dexmart_msgs/MotorCommand mode values
+FD_NOT_SENT = "FD 未送出"   # text of the driver's Disable/E-stop reply when no FD went out (motor_node._release_message)
 STIFFNESS = {"soft": (2.9, 1.0), "mid": None, "hard": None}   # operator 2026-10-01: soft only; mid/hard TBD
 FOLLOW_MAX_RAD_S = math.radians(15.0)    # 15 deg/s, "待確認"
 STATUS_STALE_S = 0.5                     # GUI clock; "待確認"
@@ -351,9 +352,9 @@ class LiveController:
         self._event("disable", joint=joint, service="/motor/enable", origin="GUI", success=True, message=reason)
 
         def done(ok: bool, message: str) -> None:
-            with self._lock:
-                self._event("reply", joint=joint, service="/motor/enable(false)", success=ok, message=message,
-                            origin="driver")
+            with self._lock:   # the driver answers success even when FD could not go out: show that as a refusal
+                self._event("reply", joint=joint, service="/motor/enable(false)",
+                            success=ok and FD_NOT_SENT not in message, message=message, origin="driver")
 
         if not self._try_send(self._send_enable, slot_joint(joint), False, done):
             self._event("reply", joint=joint, service="/motor/enable(false)", success=False,
@@ -389,7 +390,8 @@ class LiveController:
             self._event("estop", origin="GUI", success=True, message="軟體急停（F12）")
 
         def done(ok: bool, message: str) -> None:
-            self._event("reply", service="/motor/e_stop", success=ok, message=message, origin="driver")
+            self._event("reply", service="/motor/e_stop", success=ok and FD_NOT_SENT not in message, message=message,
+                        origin="driver")
 
         if not self._try_send(self._send_estop, True, done):
             self._event("reply", service="/motor/e_stop", success=False,

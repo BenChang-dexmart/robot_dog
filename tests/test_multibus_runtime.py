@@ -271,7 +271,10 @@ def test_mapping_changes_stay_globally_unique_and_need_a_bus():
     assert world.rt.bus_of_slot(3) == "rear"
     assert next(r for r in world.rt.snapshots() if r.config.slot_index == 3).config.joint_name == "RR_knee"
     assert world.rt.buses["front"].manager.records[3].config.joint_name == "RR_knee"  # placeholder in step
-    world.rt.enable_motor("RR_knee")  # lookups by the new name route to the rear bus
+    with pytest.raises(MotorRuntimeError, match="mapping_confirmed"):   # set_mapping never confirms (2026-10-05)
+        world.rt.enable_motor("RR_knee")  # lookups by the new name still route to the rear bus (its manager answers)
+    world.rt.configure_motor_mapping(3, 3, "RR_knee", mapping_confirmed=True)   # only an explicit caller confirms
+    world.rt.enable_motor("RR_knee")
 
 
 # -------------------------------------------------------------- discovery/poll

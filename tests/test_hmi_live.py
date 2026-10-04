@@ -32,6 +32,7 @@ class Rig:
         self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
         self.auto, self.enable_ok, self.command_ok = auto, enable_ok, command_ok
         self.up = True
+        self.release_msg = None   # reply text for Disable / E-stop when set (the driver's "FD 未送出" case)
         self.c = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
         self.feed()
 
@@ -45,7 +46,8 @@ class Rig:
         if not self.up:
             return False
         self.enables.append((joint, on))
-        self._reply(cb, self.enable_ok or not on, "Enable requested" if self.enable_ok else "motor slot is disabled in config")
+        msg = "Enable requested" if self.enable_ok else "motor slot is disabled in config"
+        self._reply(cb, self.enable_ok or not on, self.release_msg if (not on and self.release_msg) else msg)
         return True
 
     def _command(self, fields, cb):
@@ -57,7 +59,7 @@ class Rig:
 
     def _estop(self, stop, cb):
         self.estops.append(stop)
-        cb(True, "Mock software E-stop latched")
+        cb(True, self.release_msg or "Mock software E-stop latched")
         return True
 
     def feed(self, p=-0.4, fresh=True, estop=False, **kw):
@@ -341,3 +343,17 @@ def test_velocity_mode_target_position_is_none_but_staged():
                         mapping_confirmed=False, frame_active=False, direction=0, zero_offset=0.0)
     v = motor_from_msg(m)
     assert v.target_position is None and v.mode == 2 and v.target_velocity == 0.5
+
+
+def test_a_disable_or_estop_reply_that_says_fd_was_not_sent_is_shown_as_refused():
+    for action in ("esc", "estop"):
+        r = Rig().live_and_hold()
+        r.release_msg = "Disable; FD 未送出: CAN bus is not transmit-ready"
+        r.events.clear()
+        r.c.release_all() if action == "esc" else r.c.estop()
+        replies = [e for e in r.events if e["event"] == "reply" and e["origin"] == "driver"]
+        assert replies and all(e["success"] is False and "FD 未送出" in e["message"] for e in replies)
+    r = Rig().live_and_hold()
+    r.events.clear()
+    r.c.release_all()
+    assert all(e["success"] for e in r.events if e["event"] == "reply")      # a normal reply stays accepted

@@ -133,6 +133,25 @@ def test_release_status_is_pending_while_an_fd_retry_is_open():
     assert world.rt.release_status() == "pending"
 
 
+def test_release_status_pending_is_per_id():
+    world = World()
+    world.enable()
+    world.rt._fd_pending.add(9)                      # another motor owes FD
+    assert world.rt.release_status("FR_calf") == "sent"
+    assert world.rt.release_status() == "pending"
+    world.rt._fd_pending.add(6)
+    assert world.rt.release_status("FR_calf") == "pending"
+
+
+def test_refused_enable_leaves_the_safe_poll_running():
+    world = _world_with(mapping_confirmed=False)
+    world.rt._safe_poll_active = True
+    world.rt._safe_poll_stop.clear()
+    with pytest.raises(MotorRuntimeError, match="mapping_confirmed"):
+        world.rt.enable_motor("FR_calf")
+    assert world.rt.safe_poll_active is True and not world.rt._safe_poll_stop.is_set()
+
+
 def test_metrics_report_armed_ids_and_clear_them_after_fd():
     world = World()
     world.enable()
