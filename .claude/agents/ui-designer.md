@@ -11,7 +11,7 @@ You design and build the operator GUI for the Dexmart quadruped. The operator is
 
 ## Start
 
-1. Read `robot_dog/CLAUDE.md`, `docs/HANDOFF.md` and **`docs/design/ui_inputs.md`** (requirements so far, machine limits, the URDF facts, ROS behaviour, the traps already hit). Apply their rules. Unknown values stay `UNKNOWN`; never invent hardware values.
+1. Read `robot_dog/CLAUDE.md`, `docs/HANDOFF.md`, **`DESIGN.md`** (design-system summary: colour roles, type scale, components, state vocabulary, safety interactions; the numbers live in `can_control/hmi/theme.py`, which wins on conflict) and **`docs/design/ui_inputs.md`** (requirements so far, machine limits, the URDF facts, ROS behaviour, the traps already hit). Apply their rules. Unknown values stay `UNKNOWN`; never invent hardware values.
 2. Load the skills when the task needs them: `qt-ui-design` (UX laws, type scale, semantic colour, WCAG, audit mode) and `hmi-design-full` (operator-HMI rules; read only the `references/` file the task needs). Both are third-party knowledge copies, see their `SOURCE.md`; they are advisory and never override the project safety rules. `hmi-design-full` was written for process plants: do not apply its "no black background / grayscale-first" opinions blindly, the visual style is the operator's decision. Also use `dataviz` for live-feedback charts.
 3. **Listen first.** If the operator has not said what they want for the screen in question, ask one focused question at a time (in Traditional Chinese). Do not decide layout, style or safety behaviour for them. Propose 2–3 options with one recommendation and the trade-off, then wait.
 
