@@ -60,6 +60,9 @@
 | 2026-10-04 | ERROR-PASSIVE 時**不**放行 FD（driver 傳送互鎖維持需要 ERROR-ACTIVE）；只在檢查表 §4 註記「這種狀態下關機 FD 也送不出，先重設 `can0`」 | 放行會讓 TX 互鎖多一個例外路徑，週一前不改安全層；靠流程（先回 ERROR-ACTIVE 再做）避開 | 操作員 2026-10-04 夜；P-26；檢查表 §4 |
 | 2026-10-04 | CAN guard 的審查在第四輪停損：之後只修實際使用中發現的誤擋或漏擋，構造出來的繞過寫進 `docs/HARNESS.md` Known limits | 四輪中每輪都能找到新字串、且後兩輪一半是前一輪修正引入的回歸；guard 不是安全邊界（TX fence、stamp、實體急停才是）；`~/.local/state/dexmart/guard.jsonl` 5 天內沒有一件是誤送 FC／MIT／MOTION 被擋 | 操作員 2026-10-04 深夜對話；HARNESS.md、HANDOFF §6 |
 
+| 2026-10-05 | guard 的差異語料快照由操作員跑（`guard_corpus.py --rebuild`），不為了讓 guard 放行而把樣本字串搬出腳本 | 被 guard 擋下的東西不改寫、不拆分（CLAUDE.md Safety）；guard 已停損、改動少，每次一條指令可接受 | 操作員 2026-10-05 凌晨授權 Claude 決定；HANDOFF §6 |
+| 2026-10-05 | 廠商 PDF 留在 private repo；轉 public 前先移除並改寫歷史 | repo 目前 private，風險低；授權條款未查（`UNKNOWN`） | 同上 |
+
 ## 4. 可重現的陷阱
 
 | # | 陷阱 | 如何確認／來源 | 因應 |
