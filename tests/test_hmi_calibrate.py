@@ -592,3 +592,9 @@ def test_candidate_cli_refuses_when_only_the_notes_file_exists(tmp_path):
     with pytest.raises(SystemExit, match="already exists"):
         main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out)])
     assert not out.exists() and notes.read_text(encoding="utf-8") == "reviewed notes\n"
+
+
+@pytest.mark.parametrize("margin", [-5.0, float("nan"), float("-inf"), float("inf"), 90.0, True])
+def test_a_margin_that_would_widen_the_limit_is_refused(margin):
+    with pytest.raises(CandidateError, match="margin-deg"):
+        build_candidate(base_configs(), stand_session(1), STAND_PROPOSAL, "RR", margin_deg=margin)

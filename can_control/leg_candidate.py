@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 
@@ -34,6 +35,9 @@ LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
 # candidate cannot be written enabled or mapping-confirmed: those two switches follow a physical check the data must back.
 UNVERIFIED_FLAGS = frozenset({"NO_REFERENCE", "NO_DIRECTION", "DIRECTION_NOT_MEASURED", "NO_TRAVEL", "SHORT_TRAVEL",
                               "FRAME_ACTIVE_SKIPPED", "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT", "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE"})
+
+
+MAX_MARGIN_DEG = 45.0  # a larger margin means the proposal or the sweep is wrong, not that the joint is safer
 
 
 class CandidateError(ValueError):
@@ -78,6 +82,10 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
     unknown = sorted(enable - set(names))
     if unknown:
         raise CandidateError(f"--enable names joints that are not in the {leg} session: {', '.join(unknown)}")
+    if not (isinstance(margin_deg, (int, float)) and not isinstance(margin_deg, bool)
+            and math.isfinite(margin_deg) and 0 <= margin_deg <= MAX_MARGIN_DEG):
+        raise CandidateError(f"--margin-deg must be a finite number between 0 and {MAX_MARGIN_DEG} (got {margin_deg!r}): "
+                             "a negative or NaN margin would widen the effective limit beyond the measured stops")
     report = session.report(prop_joints, margin_deg)["joints"]
     donors = [c for c in base if c.enabled_in_config and c.mapping_confirmed
               and all(getattr(c, f) is not None for f in LIMIT_FIELDS)]

@@ -41,12 +41,12 @@ python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存�
 - 重跑前先把舊的 candidate 與 `.notes.json` 檔移走：兩個檔只要有一個已存在，工具就拒絕覆寫。例：`T=scratch/old_candidates/$(date +%H%M%S) && mkdir -p "$T" && mv -n config/motors.RR_candidate*.json "$T/"`（`.notes.json` 也符合這個萬用字元；帶時間戳、`mv -n` 不覆蓋，`scratch/` 不在版本控制內）。
 - 缺站立姿勢、方向或行程時工具會拒絕；`--allow-sim-only` 只用模擬提案（未掃行程），不建議上實機。
 - `max_velocity／max_torque／max_kp／max_kd` 是從 slot 6 複製的**提案值**（1.0 rad/s、3.0 Nm、Kp 20、Kd 2）：hip 與 thigh 的馬達力矩範圍不同，**你決定**；notes 檔有標註。
-- **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑：`--mapping-confirmed` 對整條腿；`--enable` 要**逐關節點名**，一次只開你要測的那顆，例如第 3 部分先測 3 號：`--mapping-confirmed --enable RR_calf --confirm-copied-limits`。只要被點名的關節有任何一個欄位是從 slot 6 複製來的，就必須加 `--confirm-copied-limits`，那是你對「這顆馬達用這些速度／力矩／Kp／Kd」的確認；沒加會被拒絕。`--enable` 一定要同時給 `--mapping-confirmed`（沒給會被拒絕）；`--mapping-confirmed` 是整條腿，三顆都要在第 1 部分量完方向與行程，任何一顆有旗標（`NO_TRAVEL`、`DIRECTION_NOT_MEASURED` 等）就整條被拒，補量再重跑。換下一顆（RR_thigh、RR_hip）再重跑一次（先移走舊檔）。也可以手改候選檔的 `mapping_confirmed`、`enabled_in_config`。
+- **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑：`--mapping-confirmed` 對整條腿；`--enable` 要**逐關節點名**，一次只開你要測的那顆，例如第 3 部分先測 3 號：`--mapping-confirmed --enable RR_calf --confirm-copied-limits`。只要被點名的關節有任何一個欄位是從 slot 6 複製來的，就必須加 `--confirm-copied-limits`，那是你對「這顆馬達用這些速度／力矩／Kp／Kd」的確認；沒加會被拒絕。`--enable` 一定要同時給 `--mapping-confirmed`（沒給會被拒絕）；`--mapping-confirmed` 是整條腿，三顆都要在第 1 部分量完方向與行程，任何一顆有旗標（`NO_TRAVEL`、`DIRECTION_NOT_MEASURED` 等）就整條被拒，補量再重跑。換下一顆（RR_thigh、RR_hip）再重跑一次（先移走舊檔）。**不要手改候選檔的 `mapping_confirmed`、`enabled_in_config`：** driver 只看 `enabled_in_config`，單顆即時模式不讀 `mapping_confirmed`，手改等於把 `DIRECTION_NOT_MEASURED`、`LIMITS_FROM_SIMULATION_ONLY` 的值直接送上馬達。
 - 審過的候選檔如何成為正式 `config/motors.json`，由你手動複製；那一步我不做。
 
 ## 3. RR 單顆出力（`MOTION`，操作員執行）
 
-**先結束第 1 部分**：照 `2026-10-01_leg123_fd_only_procedure.md` §7（停安全輪詢、關 GUI、Ctrl-C driver、停 candump）；舊 driver 沒停，MOTION driver 會被 advisory lock 擋下，舊 GUI 也會留著。**ID 6（slot 6，已 commissioned）要斷電**：每份候選檔都帶著 slot 6 的 `enabled_in_config`、`mapping_confirmed`＝true，它若在匯流排上，即時模式可以對它 Enable；「同時只有一顆出力」要靠它斷電。
+**先結束第 1 部分**：照 `2026-10-01_leg123_fd_only_procedure.md` §7（停安全輪詢、關 GUI、Ctrl-C driver、停 candump）；舊 driver 沒停，MOTION driver 會被 advisory lock 擋下，舊 GUI 也會留著。**ID 6（slot 6；設定檔裡 `enabled_in_config`＝true，但依 `PROJECT_MEMORY` 它在 Gate 驗證前不算 commissioned，而且 `max_position` 0.29 比連桿修好後重量的高端 0.2704 還高）要斷電**：每份候選檔都帶著 slot 6 的 `enabled_in_config`、`mapping_confirmed`＝true，它若在匯流排上，即時模式可以對它 Enable；「同時只有一顆出力」要靠它斷電。
 
 **每一顆（calf、thigh、hip 各一輪）都開新的證據資料夾**：driver 參數只在啟動時讀一次，所以每顆都要重產候選檔（第 2 部分）並重啟 driver，`tee` 不得覆寫上一顆或第 1 部分 FD_ONLY 的 `launch.log`（證據只增不改）。資料夾名稱帶關節名。
 
