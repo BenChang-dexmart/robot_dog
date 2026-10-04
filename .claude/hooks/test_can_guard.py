@@ -440,3 +440,121 @@ def test_held_bus_lock_is_detected(tmp_path):
         assert can_guard.locked_channels([tmp_path], proc_locks=str(tmp_path / "missing")) == {"can0", "can1"}
     finally:
         os.close(fd)
+
+
+# ---------------------------------------------------------------- review 2026-10-04: wrappers, sourced files, params
+
+FC = "cansend can0 006#FFFFFFFFFFFFFFFC"
+FD = "cansend can0 006#FFFFFFFFFFFFFFFD"
+
+
+@pytest.mark.parametrize("command", [
+    f"({FC})",
+    f"({FC}; {FD})",
+    f'bash -lc "{FC}"',
+    f'sh -ec "{FC}"',
+    f'bash -xc "{FC}"',
+    f'bash <<< "{FC}"',
+    f'eval "{FC}"',
+    f'env -S "{FC}"',
+    f'env --split-string="{FC}"',
+    f'sudo env -S "{FC}"',
+    f'script -qc "{FC}" /dev/null',
+    f'flock /tmp/x -c "{FC}"',
+    f'watch -n1 "{FC}"',
+    f'ssh bench "{FC}"',
+    f'busybox sh -c "{FC}"',
+    "$'cansend' can0 006#FFFFFFFFFFFFFFFC",
+    "C=cansend; $C can0 006#FFFFFFFFFFFFFFFC",
+    "cans\\\nend can0 006#FFFFFFFFFFFFFFFC",
+    f'bash -lc "bash -lc \\"{FC}\\""',
+])
+def test_fc_behind_a_wrapper_the_guard_cannot_parse_is_denied(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    f"({FD})",
+    f"({FD}; cansend can0 007#FFFFFFFFFFFFFFFD)",
+    f'bash -lc "{FD}"',
+    f'sh -ec "{FD}"',
+    f'env -S "{FD}"',
+    f'bash -lc "bash -c \\"{FD}\\""',
+    'git commit -q -m "tests for cansend wrappers"',
+    'gh pr create --title t --body "uses cansend and canplayer"',
+    "python3 -m pytest .claude/hooks -q",
+    "candump -L 'can0,0:0,#FFFFFFFF'",
+])
+def test_fd_in_the_same_wrappers_and_plain_mentions_are_not_blocked(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("launcher", [". {f}", "source {f}", "bash < {f}", "bash <{f}", "sh {f}", "bash {f}"])
+def test_a_sourced_or_redirected_script_is_read(tmp_path, launcher):
+    bad, good = tmp_path / "fc.sh", tmp_path / "fd.sh"
+    bad.write_text(FC + "\n")
+    good.write_text(FD + "\n")
+    assert bash(launcher.format(f=bad)) == "deny"
+    assert bash(launcher.format(f=good)) is None
+
+
+@pytest.mark.parametrize("content", [
+    "a:\n  ros__parameters:\n    motor_tx_policy: MOTION\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy:\n      MOTION\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy: &p MOTION\n    other: *p\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy: *p\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy: !!str MOTION\n",
+    'a:\n  ros__parameters:\n    motor_tx_policy: "MOT\\x49ON"\n',
+    "a:\n  ros__parameters:\n    motor_tx_policy: 'MOT'\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy:\n",
+    '{"a": {"ros__parameters": {"motor_tx_policy": "MOTION"}}}',
+])
+def test_params_file_policy_must_be_literally_rx_only_or_fd_only(tmp_path, content):
+    params = tmp_path / "p.yaml"
+    params.write_text(content)
+    assert bash(f"{LAUNCH} params_file:={params}") == "deny"
+    assert bash(f"ros2 run dexmart_bringup dexmart_motor_driver --ros-args --params-file {params}") == "deny"
+
+
+@pytest.mark.parametrize("content", [
+    "a:\n  ros__parameters:\n    motor_tx_policy: RX_ONLY\n",
+    "a:\n  ros__parameters:\n    motor_tx_policy: 'FD_ONLY'\n",
+    "a:\n  ros__parameters:\n    # motor_tx_policy (RX_ONLY) is set by a launch argument\n    motor_can_bitrate: 1000000\n",
+    '{"a": {"ros__parameters": {"motor_tx_policy": "fd_only"}}}',
+])
+def test_params_file_with_a_safe_or_commented_policy_is_not_blocked(tmp_path, content):
+    params = tmp_path / "p.yaml"
+    params.write_text(content)
+    assert bash(f"{LAUNCH} params_file:={params}") is None
+
+
+def test_the_real_system_yaml_is_not_blocked():
+    assert bash(f"{LAUNCH} params_file:={PROJECT}/ros2_ws/src/dexmart_bringup/config/system.yaml") is None
+
+
+@pytest.mark.parametrize("command", [
+    "ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable '{joint_name: RR_calf, enable: true}'",
+    "ros2 service call motor/enable dexmart_msgs/srv/SetMotorEnable '{}'",
+    "ros2 service call -r 1 /motor/enable dexmart_msgs/srv/SetMotorEnable '{}'",
+    "ros2 service call /ns/motor/set_command dexmart_msgs/srv/SetMotorCommand '{}'",
+    "ros2 service call \\\n  /motor/set_mapping dexmart_msgs/srv/SetMotorMapping '{}'",
+    "ros2 topic pub motor_commands dexmart_msgs/msg/MotorCommandArray '{}'",
+    "ros2 topic pub -r 10 /motor_commands dexmart_msgs/msg/MotorCommandArray '{}'",
+])
+def test_motion_calls_are_denied_while_a_driver_owns_the_bus_in_any_spelling(command):
+    assert bash(command, LOCKED) == "deny"
+    assert bash(command, STAMPED) is None   # no driver owns a bus: nothing can answer
+
+
+def test_estop_and_reads_stay_allowed_while_a_driver_owns_the_bus():
+    assert bash("ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop '{stop: true}'", LOCKED) is None
+    assert bash("ros2 topic echo /motor_status --once", LOCKED) is None
+    assert bash("ros2 service list | grep motor", LOCKED) is None
+
+
+def test_config_file_writes_check_the_policy_across_lines(tmp_path):
+    target = str(tmp_path / "p.yaml")
+    assert file_decision("Write", file_path=target, content="motor_tx_policy:\n  MOTION\n") == "deny"
+    assert file_decision("Write", file_path=target, content="motor_tx_policy: &p MOTION\n") == "deny"
+    assert file_decision("Write", file_path=target, content="motor_tx_policy: RX_ONLY\n") is None
+    assert file_decision("Write", file_path=target, content="# motor_tx_policy (RX_ONLY) comes from launch\nx: 1\n") is None

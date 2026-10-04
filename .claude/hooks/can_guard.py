@@ -52,7 +52,7 @@ TX_TOOL_WORD = re.compile(r"(?<![\w.-])(?:" + "|".join(sorted(TX_TOOLS)) + r")(?
 TX_TOOL_LITERAL = re.compile(r"['\"](?:" + "|".join(sorted(TX_TOOLS)) + r")['\"]")
 MENTION_ONLY_TOOLS = {  # commands that name a tool without running it
     "which", "type", "whereis", "command", "man", "info", "apropos", "whatis", "dpkg", "dpkg-query", "apt", "apt-get",
-    "apt-cache", "ls", "stat", "file", "readlink", "realpath", "git", "echo", "printf", "grep", "egrep", "fgrep",
+    "apt-cache", "ls", "stat", "file", "readlink", "realpath", "git", "gh", "echo", "printf", "grep", "egrep", "fgrep",
 }
 PY_CAN_TX_MODULES = {"can.player", "can.bridge"}
 CAN_MODULES = {
@@ -82,8 +82,18 @@ SPECIAL_ENABLE = re.compile(r"\bnode6[_-]cli\b.*\bspecial\b.*\benable\b", re.S)
 LAUNCHES_DRIVER = re.compile(r"\bros2\s+(?:launch|run)\b|\bdexmart_motor_driver\b|\bmotor_node\b")
 MOTOR_SOCKETCAN = re.compile(r"(?<![\w-])(?:motor_)?backend\s*(?::=|=|\s)\s*['\"]?socketcan\b", re.I)
 PARAMS_SOCKETCAN = re.compile(r"(?im)^\s*(?:motor_)?backend\s*:\s*['\"]?socketcan\b")
-MOTION_CALL = re.compile(r"\bros2\s+service\s+call\s+['\"]?/motor/(?:enable|set_command|set_mapping)\b"
-                         r"|\bros2\s+topic\s+pub\b[^;&|\n]*?['\"]?/motor_commands\b|\bros2\s+bag\s+play\b")
+# Service and topic names may be relative (`motor/enable`), namespaced, or follow options such as `-r 1`.
+MOTION_CALL = re.compile(r"\bros2\s+service\s+call\b[^;&|\n]*?(?<!\w)/?motor/(?:enable|set_command|set_mapping)\b"
+                         r"|\bros2\s+topic\s+pub\b[^;&|\n]*?(?<!\w)/?motor_commands\b|\bros2\s+bag\s+play\b")
+# The motor_tx_policy value in a params file must be literally RX_ONLY or FD_ONLY: a value on the next line, a YAML
+# anchor/alias/tag or an escape sequence is refused instead of being parsed.
+POLICY_KEY = re.compile(r"motor_tx_policy")
+POLICY_VALUE = re.compile(r"""[\s:='"]*([^\s,}\]#'"]*)""")
+SAFE_POLICIES = {"RX_ONLY", "FD_ONLY"}
+COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+# A CAN transmit tool named inside a string, variable or assignment (not as a path or a bare command word).
+STRICT_TX_WORD = re.compile(r"(?<![\w./-])(?:" + "|".join(sorted(TX_TOOLS)) + r")(?![\w-])")
+SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec, ...
 PY_INLINE = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n]*?(\s-c\b|<<)", re.S)
 CAN_API = re.compile(r"AF_CAN|CAN_RAW|PF_CAN|CAN_BCM|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(?:Bus|ThreadSafeBus|interface)\b"
                      r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend")
@@ -328,6 +338,43 @@ def strip_wrappers(words: list[str]) -> list[str]:
     return words[i:]
 
 
+def segment_words(segment: str) -> list[str]:
+    """Words of one segment with subshell/group brackets removed: `(cansend can0 ...)` is the command cansend."""
+    segment = segment.strip()
+    while segment and segment[0] in "({!":
+        segment = segment[1:].lstrip()
+    while segment.endswith(")") and segment.count(")") > segment.count("("):
+        segment = segment[:-1].rstrip()
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def nested_commands(raw: list[str]) -> list[str]:
+    """Command strings a command hands to another shell: `bash -c STR` (also -lc, -ec) and `env -S STR`."""
+    found: list[str] = []
+    words = strip_wrappers(raw)
+    if words and Path(words[0]).name in SHELLS:
+        for i, word in enumerate(words[1:], 1):
+            if SHELL_C_FLAG.match(word):
+                if i + 1 < len(words):
+                    found.append(words[i + 1])
+                break
+    for i, word in enumerate(raw[:4]):
+        if Path(word).name != "env":
+            continue
+        for j in range(i + 1, min(i + 4, len(raw))):
+            arg = raw[j]
+            if arg in ("-S", "--split-string") and j + 1 < len(raw):
+                found.append(raw[j + 1])
+            elif arg.startswith("--split-string="):
+                found.append(arg.split("=", 1)[1])
+            elif arg.startswith("-S") and len(arg) > 2:
+                found.append(arg[2:])
+    return found
+
+
 def command_units(command: str, depth: int = 0) -> list[list[str]]:
     """Word lists of every simple command, including bash/sh -c strings and $(...) / `...` bodies."""
     units: list[list[str]] = []
@@ -337,19 +384,38 @@ def command_units(command: str, depth: int = 0) -> list[list[str]]:
                 if body:
                     units += command_units(body, depth + 1)
     for segment in split_segments(command):
-        try:
-            words = shlex.split(segment)
-        except ValueError:
-            words = segment.split()
-        words = strip_wrappers(words)
+        raw = segment_words(segment)
+        words = strip_wrappers(raw)
+        if depth < MAX_DEPTH:
+            for nested in nested_commands(raw):
+                units += command_units(nested, depth + 1)
         if not words:
             continue
         units.append(words)
-        if Path(words[0]).name in SHELLS and "-c" in words[1:] and depth < MAX_DEPTH:
-            index = words.index("-c", 1)
-            if index + 1 < len(words):
-                units += command_units(words[index + 1], depth + 1)
     return units
+
+
+def opaque_tx_words(command: str, depth: int = 0) -> list[str]:
+    """Words that name a CAN transmit tool inside something the guard does not parse: an argument string given to
+    ssh/watch/flock/script/eval/busybox, a variable or assignment, a quoting trick. Strings handed to a shell
+    (`bash -lc`, `env -S`) and substitutions are parsed by command_units and are not reported here."""
+    found: list[str] = []
+    if depth >= MAX_DEPTH:
+        return [command[:60]] if STRICT_TX_WORD.search(command) else found
+    for groups in SUBSTITUTION.findall(command):
+        for body in groups:
+            if body:
+                found += opaque_tx_words(body, depth + 1)
+    for segment in split_segments(command):
+        raw = segment_words(segment)
+        words = strip_wrappers(raw)
+        nested = nested_commands(raw)
+        for string in nested:
+            found += opaque_tx_words(string, depth + 1)
+        if words and Path(words[0]).name in MENTION_ONLY_TOOLS:
+            continue
+        found += [w for w in raw if w not in nested and w not in TX_TOOLS and STRICT_TX_WORD.search(w)]
+    return found
 
 
 def resolve(raw: str, cwd: Path) -> Path:
@@ -621,7 +687,7 @@ def module_path(name: str, cwd: Path) -> Path | None:
 
 def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) -> list[Hit]:
     """Rules for the script a command runs: a named file, a python -m module, or stdin."""
-    tool = Path(words[0]).name
+    tool = Path(words[0]).name or words[0]  # Path(".").name is "": `. file.sh` is `source file.sh`
     targets: list[tuple[str, Path]] = []
     if PYTHON.match(tool):
         args, i, reads_stdin = words[1:], 0, True
@@ -655,12 +721,21 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) ->
         args, i = words[1:], 0
         while i < len(args):
             arg = args[i]
-            if arg == "-c":
+            if SHELL_C_FLAG.match(arg):
                 return []  # command_units already expanded the string
             if arg in ("-o", "-O", "+o", "+O"):
                 i += 2
                 continue
             if arg.startswith(("-", "+")):
+                i += 1
+                continue
+            if arg == "<" and i + 1 < len(args):  # `bash < file.sh` reads the file as the script
+                targets.append(("shell", resolve(args[i + 1], cwd)))
+                break
+            if arg.startswith("<") and not arg.startswith("<<") and len(arg) > 1:  # `bash <file.sh`
+                targets.append(("shell", resolve(arg[1:], cwd)))
+                break
+            if arg.startswith("<<"):  # here-string: the text is checked by opaque_tx_words and TX_TOOL_WORD below
                 i += 1
                 continue
             targets.append(("shell", resolve(arg, cwd)))
@@ -749,7 +824,26 @@ def params_files(units: list[list[str]]) -> list[str]:
     return found
 
 
+def policy_problem(content: str) -> str | None:
+    """The first motor_tx_policy value in a YAML/JSON params file that is not literally RX_ONLY or FD_ONLY."""
+    clean = COMMENT.sub("", content)
+    for key in POLICY_KEY.finditer(clean):
+        found = POLICY_VALUE.match(clean, key.end())
+        value = found.group(1) if found else ""
+        if value.upper() not in SAFE_POLICIES:
+            return value or "(empty)"
+    return None
+
+
+def sets_motion_in_config(forms: list[Path], text: str) -> bool:
+    """Writing motor_tx_policy MOTION into a config or launch file (Gate C)."""
+    if MOTION_IN_CONFIG.search(text):
+        return True
+    return any(f.as_posix().endswith((".yaml", ".yml", ".json")) for f in forms) and policy_problem(text) is not None
+
+
 def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
+    command = command.replace("\\\n", "")  # the shell deletes backslash-newline: `cans\<newline>end` is `cansend`
     stripped, shell_bodies = strip_heredocs(command)
     text = "\n".join([stripped, *shell_bodies])  # here-document bodies are data unless a shell reads them
     hits: list[Hit] = []
@@ -771,6 +865,11 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
         hits += code_hits(command, "inline Python")
     if SUBSHELL.search(text) and TX_TOOL_WORD.search(text) and not any(act == "deny" for act, _ in hits):
         hits.append(("deny", "CAN transmit tool inside a substitution the guard cannot check."))
+    opaque = opaque_tx_words(text)
+    if opaque:
+        hits.append(("deny", f"a CAN transmit tool is named inside an argument string, variable or wrapper the guard "
+                             f"cannot check ({opaque[0][:50]!r}: ssh, eval, watch, flock, script, $VAR, quoting). "
+                             "Run the frame directly with `cansend`."))
 
     socketcan = bool(MOTOR_SOCKETCAN.search(text))
     for raw in params_files(units):
@@ -780,11 +879,14 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
             continue
         if MOTION_IN_CONFIG.search(content):
             hits.append(("deny", f"params file {raw} sets motor_tx_policy MOTION (Gate C). {OPERATOR_ONLY}"))
+        elif (bad := policy_problem(content)) is not None:
+            hits.append(("deny", f"params file {raw}: motor_tx_policy value {bad!r} is not literally RX_ONLY or "
+                                 f"FD_ONLY; the guard does not parse YAML anchors, tags or escapes. {OPERATOR_ONLY}"))
         socketcan = socketcan or bool(PARAMS_SOCKETCAN.search(content))
     if socketcan and LAUNCHES_DRIVER.search(text) and not state.stamp_ok:
         hits.append(("deny", f"socketcan motor launch needs a current fence stamp ({state.stamp_detail}). "
                              f"Run `{FENCE_TEST_COMMAND}` first."))
-    if MOTION_CALL.search(text) and state.locked:
+    if MOTION_CALL.search(text.replace("\\\n", " ")) and state.locked:
         hits.append(("deny", f"A DEXMART driver owns {', '.join(sorted(state.locked))}; enable / set_command / "
                              "set_mapping / motor_commands / bag play can make a motor run if that driver is in "
                              "MOTION. " + OPERATOR_ONLY))
@@ -809,7 +911,7 @@ def decide_file(tool_name: str, tool_input: dict, cwd: str | None = None) -> tup
     if any(is_evidence(f) for f in forms) and exists(path):
         return "deny", "docs/evidence/ is append-only; create a new dated evidence file instead of modifying one."
     if any(f.as_posix().endswith(CONFIG_SUFFIXES) for f in forms) \
-            and MOTION_IN_CONFIG.search(resulting_text(tool_name, tool_input, path)):
+            and sets_motion_in_config(forms, resulting_text(tool_name, tool_input, path)):
         return "deny", f"Writing motor_tx_policy MOTION into a config/launch file is Gate C. {OPERATOR_ONLY}"
     if any(is_stamp(f) for f in forms):
         return "deny", "The fence stamp is written only by a passing fence test run."
