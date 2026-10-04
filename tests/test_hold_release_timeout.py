@@ -5,6 +5,11 @@ change as well, so they do not reproduce the 19 s gap). The rest cover TWO hypot
 send that was never retried, and a status read that cleared requested_enable without an FD (``_armed``, tests at
 the end). The root cause of the 2026-10-01 gap is still UNKNOWN; do not read these as a fix verified on hardware.
 
+Premise of the ``_armed`` hypothesis: after the hold is released the scheduler keeps sending MIT for up to the
+0.35 s command timeout, so a status read can only win the race if the drive STOPS answering those MITs (a
+phase sweep without the fix: 156/3600 missed FDs when it stops answering, 0/3600 when every MIT is answered).
+Hardware must show which one happens (candump: does 0x16 follow each of the last MITs?).
+
 2026-10-01 Gate C re-run (docs/evidence/2026-10-01_ros_gate_c2_120256_logs/ADDENDUM_2026-10-01_hold_release_gap.md):
 the last MIT frame at 12:10:06.693 was followed by 19 s without any ID 6 TX until the shutdown FD. These tests
 replay that sequence with a fake transport and a simulated clock (mock/offline, not hardware).
@@ -314,6 +319,8 @@ def test_emergency_stop_clears_the_obligation():
 def test_fd_only_policy_never_arms_a_motor():
     world = World("FD_ONLY")
     world.feedback()
-    with __import__("pytest").raises(Exception):
+    from can_control.ros2.motor_runtime import MotorRuntimeError
+
+    with __import__("pytest").raises(MotorRuntimeError, match="blocked by FD_ONLY"):
         world.rt.enable_motor("FR_calf")
-    assert world.rt._armed == set()
+    assert world.rt._armed == set() and world.payloads() == []

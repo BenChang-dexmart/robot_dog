@@ -821,7 +821,8 @@ class MitMotorRuntime:
 
         Walks ``_armed`` itself, not the slots: a re-mapped or unassigned slot must not lose the FD. A failed send
         lands in ``_fd_pending`` (10 Hz retry), so it is not repeated every tick. Runs only while the bus is
-        transmit-ready, so after a bus fault the FD goes out when the bus is healthy again.
+        transmit-ready, so after a bus fault the FD goes out when the bus is healthy again; a joint still holding a
+        load loses torque at that moment.
         """
 
         if not self._armed:
