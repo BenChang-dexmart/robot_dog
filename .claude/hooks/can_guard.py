@@ -97,10 +97,12 @@ TOKEN_SPLIT = re.compile(r"""[\s;|&()=\"'`$<>{}\\]+""")
 ANSI_C_ESCAPE = re.compile(r"\$'[^']*\\[xXuU0-7]")  # $'\x63ansend': the shell builds the command name from escapes
 STDIN_READERS = {"at", "batch", "crontab"}  # take commands from stdin like `| bash`
 STDIN_REDIRECT = re.compile(r"(?<!<)<(?![<(&])\s*([^\s<>&|;()]+)")  # `< F`, `0< F`, `3<F`; not `<<`, `<(`, `<&`
+REDIRECT_WORD = re.compile(r"^(?:\d*[<>]|&>)")  # a word that starts a redirect: `<<EOF`, `2>&1`, `>out`
 SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec, ...
 PY_INLINE = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n]*?(\s-c\b|<<)", re.S)
 CAN_API = re.compile(r"AF_CAN|CAN_RAW|PF_CAN|CAN_BCM|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(?:Bus|ThreadSafeBus|interface)\b"
                      r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend")
+RUNS_COMMANDS = re.compile(r"subprocess|os\.(?:system|popen|exec\w*|spawn\w*)|pty\.spawn|create_subprocess|pexpect|\bsh\.\w+\(")
 TX_CALL = re.compile(r"\.(?:send|sendto|sendall|sendmsg|send_periodic)\s*\(")
 FENCED_ENTRY_POINTS = {  # governed by their command-line rules, not by a scan of their source
     "can_control/node6_cli.py", "can_control/mit_panel.py", "can_control/m2_can_backend.py",
@@ -115,7 +117,7 @@ LAUNCH_FILE_SUFFIXES = (".py", ".xml", ".yaml", ".yml")
 # `motor_tx_policy:=VALUE` / `-p motor_tx_policy:=VALUE` as one shell word; the value must be literally safe.
 POLICY_ARG = re.compile(r"(?<![\w])motor_tx_policy(?::=|=)(\S*)")
 BACKEND_ARG = re.compile(r"(?<![\w-])(?:motor_)?backend(?::=|=)(\S*)", re.I)
-VARIABLE_COMMAND = re.compile(r"^\$\{?\w")
+VARIABLE_COMMAND = re.compile(r"^(?:\$\{?\w|\$\(|`)")
 MOTION_ML = re.compile(r"(?i)motor_tx_policy[\s\S]{0,60}?\bmotion\b")
 PROJECT_LAUNCH = "ros2_ws/src/dexmart_bringup/launch/system.launch.py"  # in the fence digest; not scanned as text
 USER_CONFIG_FILES = {"settings.json", "settings.local.json", "CLAUDE.md", ".claude-harness.json",
@@ -128,12 +130,18 @@ READ_ONLY_TOOLS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", 
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||&|\n")
 SUBSHELL = re.compile(r"\$\(|`|<\(|>\(")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)-?\s*((?:\\?\w|'[^']*'|"[^"]*")+)""")  # the delimiter word, may be part-quoted
 HARMLESS_REDIRECT = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")
 REDIRECT = re.compile(r"(?:\d*|&)(>>|>\|?)(?!&)\s*(\"[^\"]*\"|'[^']*'|[^\s;&|<>'\"]+)")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 PYTHON = re.compile(r"^python3?(?:\.\d+)?$")
-SHELLS = {"bash", "sh", "dash", "zsh"}
+SHELLS = {"bash", "sh", "dash", "zsh", "rbash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "yash"}
+STDIN_DEVICES = {"-", "/dev/stdin", "/proc/self/fd/0", "/dev/fd/0"}  # a script argument that means "read stdin"
+SAFE_PRODUCERS = {"cat", "echo", "printf", "true", ":", "tee"}  # stages whose output a shell reads that need no reading
+NOT_LAUNCHERS = {  # commands whose later arguments only name a shell: no extra unit is made from them
+    "pkill", "pgrep", "killall", "ps", "chsh", "kill", "rg", "jq", "gh", "grep", "egrep", "fgrep", "cat", "head", "tail",
+    "wc", "ls", "echo", "printf",
+}
 WRAPPERS = {"sudo", "doas", "env", "nice", "nohup", "time", "command", "exec", "stdbuf", "ionice", "timeout"}
 WRAPPER_OPTIONS_WITH_ARG = {
     "sudo": {"-u", "-g", "-U", "-C", "-h", "-p", "-r", "-t", "-T", "-D", "-R"},
@@ -145,6 +153,8 @@ WRAPPER_OPTIONS_WITH_ARG = {
     "stdbuf": {"-i", "-o", "-e"},
 }
 MAX_DEPTH = 3
+MAX_SCRIPT_DEPTH = 6  # scripts that run scripts; deeper is not read, so it is asked about
+MAX_SCRIPT_FILES = 40  # distinct files read for one command; more is asked about
 MAX_SCRIPT_BYTES = 1_000_000
 
 Hit = tuple[str, str]
@@ -274,7 +284,8 @@ def strip_heredocs(command: str) -> tuple[str, list[str]]:
         i += 1
         for match in HEREDOC.finditer(line):
             body = []
-            while i < len(lines) and lines[i].strip() != match.group(2):
+            delimiter = re.sub(r"""['"\\]""", "", match.group(1))
+            while i < len(lines) and lines[i].strip() != delimiter:
                 body.append(lines[i])
                 i += 1
             i += 1  # the terminator line
@@ -284,9 +295,95 @@ def strip_heredocs(command: str) -> tuple[str, list[str]]:
     return "\n".join(kept), shell_bodies
 
 
+def join_continuations(command: str) -> str:
+    """Delete backslash-newline the way the shell does: not in a comment (the newline ends it), not inside single
+    quotes, not in the body of a quoted here-document (an unquoted body is joined, and so is its terminator)."""
+    out: list[str] = []
+    source = command
+    n = len(source)
+    i = 0
+    quote = None
+    comment = False
+    line_start = 0  # index in `out` where the current logical line begins
+    while i < n:
+        c = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if c == "\n":
+            quote_open = quote
+            comment = False
+            out.append(c)
+            i += 1
+            logical = "".join(out[line_start:-1])
+            line_start = len(out)
+            if quote_open:
+                continue
+            for match in HEREDOC.finditer(logical):
+                raw_delimiter = match.group(1)
+                delimiter = re.sub(r"""['"\\]""", "", raw_delimiter)
+                quoted = raw_delimiter != delimiter
+                while i < n:
+                    end = source.find("\n", i)
+                    end = n if end < 0 else end
+                    line = source[i:end]
+                    while not quoted and line.endswith("\\") and end < n:  # joined before the terminator test
+                        nxt_end = source.find("\n", end + 1)
+                        nxt_end = n if nxt_end < 0 else nxt_end
+                        line = line[:-1] + source[end + 1:nxt_end]
+                        end = nxt_end
+                    out.append(line + ("\n" if end < n else ""))
+                    i = end + 1
+                    if line.strip() == delimiter:
+                        break
+                line_start = len(out)
+            continue
+        if comment:
+            out.append(c)
+        elif c == "\\" and nxt == "\n" and quote != "'":
+            i += 2  # the continuation: both characters vanish
+            continue
+        elif quote == "'":
+            quote = None if c == "'" else quote
+            out.append(c)
+        elif c == "\\" and nxt:
+            out += [c, nxt]
+            i += 2
+            continue
+        elif quote == '"':
+            quote = None if c == '"' else quote
+            out.append(c)
+        elif c in "'\"":
+            quote = c
+            out.append(c)
+        elif c == "#" and (not out[line_start:] or out[-1] in " \t"):
+            comment = True
+            out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def split_segments(command: str) -> list[str]:
     """Split on ; & | && || and newlines outside quotes; drop # comments; keep redirects such as 2>&1 and >|."""
-    parts: list[str] = []
+    return [segment for segment, _ in scan_segments(command)]
+
+
+def pipelines(command: str) -> list[list[str]]:
+    """Segments grouped into pipelines: the stages joined by a single `|`."""
+    groups: list[list[str]] = []
+    joined = False
+    for segment, separator in scan_segments(command):
+        if joined:
+            groups[-1].append(segment)
+        else:
+            groups.append([segment])
+        joined = separator == "|"
+    return groups
+
+
+def scan_segments(command: str) -> list[tuple[str, str]]:
+    """(segment, the separator that ended it) pairs; empty segments are dropped."""
+    parts: list[tuple[str, str]] = []
     buf: list[str] = []
     quote = None
     i = 0
@@ -314,15 +411,17 @@ def split_segments(command: str) -> list[str]:
         elif c == "|" and buf and buf[-1] == ">":
             buf.append(c)
         elif c in ";&|\n":
-            parts.append("".join(buf))
-            buf = []
+            separator = c
             if nxt and nxt in "&|":
+                separator = c + nxt
                 i += 1
+            parts.append(("".join(buf), separator))
+            buf = []
         else:
             buf.append(c)
         i += 1
-    parts.append("".join(buf))
-    return [p.strip() for p in parts if p.strip()]
+    parts.append(("".join(buf), ""))
+    return [(p.strip(), sep) for p, sep in parts if p.strip()]
 
 
 def strip_wrappers(words: list[str]) -> list[str]:
@@ -354,8 +453,9 @@ def segment_words(segment: str) -> list[str]:
     segment = segment.strip()
     while segment and segment[0] in "({!":
         segment = segment[1:].lstrip()
-    while segment.endswith(")") and segment.count(")") > segment.count("("):
-        segment = segment[:-1].rstrip()
+    extra = segment.count(")") - segment.count("(")
+    if extra > 0:  # `(bash) < F`, `(cmd)`: a closing bracket that belongs to a subshell we opened by hand
+        segment = re.sub(r"\)(?=\s|$)", " ", segment, count=extra)
     try:
         words = shlex.split(segment)
     except ValueError:
@@ -364,6 +464,10 @@ def segment_words(segment: str) -> list[str]:
         words = words[2:]
     while words and re.match(r"^\d*<[^<&(]", words[0]):  # `<F bash`
         words = words[1:]
+    while words and (re.match(r"^(?:\d*>>?\|?|&>>?)$", words[0]) and len(words) > 2):  # `> F cmd`
+        words = words[2:]
+    while words and re.match(r"^(?:\d*>&\d+|(?:\d*>>?\|?|&>>?)(?!&)[^>\s])", words[0]) and len(words) > 1:
+        words = words[1:]  # `>/dev/null cmd`, `2>&1 cmd`
     return words
 
 
@@ -413,6 +517,11 @@ def command_units(command: str, depth: int = 0) -> list[list[str]]:
         if not words:
             continue
         units.append(words)
+        if Path(words[0]).name not in SHELLS | MENTION_ONLY_TOOLS | NOT_LAUNCHERS:
+            for j in range(1, len(words)):  # `setsid bash F`, `busybox sh F`, `find -exec bash {} \;`: the shell runs
+                if Path(words[j]).name in SHELLS:
+                    units.append(words[j:])
+                    break
     return units
 
 
@@ -433,9 +542,12 @@ def opaque_tx_words(command: str, depth: int = 0) -> list[str]:
         nested = nested_commands(raw)
         for string in nested:
             found += opaque_tx_words(string, depth + 1)
-        if words and opaque_exempt(words):
+        if words and opaque_exempt(words, raw):
             continue
-        skip = {raw[i + 1] for i, w in enumerate(raw[:-1]) if w == "-k"} if "pytest" in raw else set()  # test names
+        # the value of `pytest -k` is a test-name expression, not a command; only when pytest itself is the command
+        runs_pytest = bool(words) and (Path(words[0]).name == "pytest" or (
+            PYTHON.match(Path(words[0]).name) and words[1:3] == ["-m", "pytest"]))
+        skip = {words[i + 1] for i, w in enumerate(words[:-1]) if w == "-k"} if runs_pytest else set()
         found += [w for w in raw if w not in nested and w not in skip and names_tx_tool(w)]
     return found
 
@@ -451,10 +563,44 @@ def names_tx_tool(word: str) -> bool:
     return any(Path(t).name in TX_TOOLS for t in tokens)
 
 
-def opaque_exempt(words: list[str]) -> bool:
+def mention_only(words: list[str], raw: list[str] | None = None) -> bool:
+    """A MENTION_ONLY_TOOLS command that cannot run what its arguments name. Revoked for the options and settings
+    that make these tools run a command (from their documentation, not run here): a leading `VAR=...` (GIT_PAGER,
+    MANPAGER, ...), `git -c` / alias values starting with `!`, `man -P`, `apt -o`, `dpkg --pre-invoke`."""
+    tool = Path(words[0]).name
+    if tool not in MENTION_ONLY_TOOLS:
+        return False
+    if raw and ASSIGNMENT.match(raw[0]):
+        return False
+    rest = words[1:]
+    if tool == "git":
+        skip = False
+        for word in rest:
+            if skip:
+                skip = False
+            elif word in ("-c", "-C"):
+                skip = True
+                if word == "-c":
+                    return False
+            elif word.startswith(("--config-env", "--exec-path")) or (word.startswith("-c") and not word.startswith("--")):
+                return False
+            elif not word.startswith("-"):
+                break
+        if any(w.startswith("!") or "=!" in w for w in rest):
+            return False
+    elif tool == "man":
+        return not any(w.startswith(("-P", "--pager", "-H", "--html", "-B", "--browser", "--preprocessor")) for w in rest)
+    elif tool in {"apt", "apt-get", "apt-cache"}:
+        return not any(w in ("-o", "-c", "--option", "--config-file") or w.startswith(("-o", "--option=")) for w in rest)
+    elif tool in {"dpkg", "dpkg-query"}:
+        return not any(w.startswith(("--pre-invoke", "--post-invoke")) for w in rest)
+    return True
+
+
+def opaque_exempt(words: list[str], raw: list[str] | None = None) -> bool:
     """Commands whose arguments only name a tool: search and read tools, `gh` outside alias/extension."""
     tool = Path(words[0]).name
-    if tool in MENTION_ONLY_TOOLS:
+    if mention_only(words, raw):
         return True
     if tool in {"rg", "jq"} and not any(w.startswith("--pre") for w in words):
         return True
@@ -613,7 +759,7 @@ def code_hits(text: str, where: str) -> list[Hit]:
     if CAN_API.search(text) and TX_CALL.search(text):
         hits.append(("deny", f"{where} transmits on CAN from code the guard cannot check. Send with `cansend` "
                              "(FD / SDO reads are checked) or the fenced tools (ROS driver FD_ONLY, node6_cli)."))
-    if TX_TOOL_LITERAL.search(text):
+    if TX_TOOL_LITERAL.search(text) or (TX_TOOL_WORD.search(text) and RUNS_COMMANDS.search(text)):
         hits.append(("deny", f"{where} runs a CAN transmit tool from code; run it as a plain command so the guard "
                              "can check its frames."))
     return hits
@@ -685,7 +831,7 @@ def unit_hits(words: list[str], state, cwd: Path) -> list[Hit]:
     tool = Path(words[0]).name
     names = {Path(w).name for w in words}
     hits: list[Hit] = []
-    if tool not in MENTION_ONLY_TOOLS:
+    if not mention_only(words):
         unverifiable = sorted(names & UNVERIFIABLE_TX_TOOLS)
         if unverifiable:
             hits.append(("deny", f"{', '.join(unverifiable)} transmits frames the guard cannot check. {OPERATOR_ONLY}"))
@@ -736,14 +882,19 @@ def module_path(name: str, cwd: Path) -> Path | None:
     return None
 
 
-def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) -> list[Hit]:
+def script_hits(words: list[str], command: str, cwd: Path, state, depth: int,
+                written: frozenset = frozenset()) -> list[Hit]:
     """Rules for the script a command runs: a named file, a python -m module, or stdin."""
     tool = Path(words[0]).name or words[0]  # Path(".").name is "": `. file.sh` is `source file.sh`
     targets: list[tuple[str, Path]] = []
+    hits: list[Hit] = []
     if PYTHON.match(tool):
         args, i, reads_stdin = words[1:], 0, True
         while i < len(args):
             arg = args[i]
+            if REDIRECT_WORD.match(arg):  # `<<EOF`, `2>&1`, `> out`: not the script
+                i += 2 if re.fullmatch(r"\d*[<>]{1,3}", arg) else 1
+                continue
             if arg == "-c":
                 return []  # inline code: PY_INLINE in decide_bash
             if arg == "-m":
@@ -762,16 +913,19 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) ->
             if arg.startswith("-") and arg != "-":
                 i += 1
                 continue
-            if arg != "-":
+            if arg not in STDIN_DEVICES:
                 targets.append(("python", resolve(arg, cwd)))
                 reads_stdin = False
             break
         if reads_stdin and not PY_INLINE.search(command):  # code arrives on stdin, e.g. `... | python3`
-            return code_hits(command, "Python read from stdin")
+            return code_hits(command, "Python read from stdin")  # stdin_hits reads a file it comes from
     elif tool in SHELLS or tool in {"source", "."}:
         args, i = words[1:], 0
         while i < len(args):
             arg = args[i]
+            if REDIRECT_WORD.match(arg) and not arg.startswith(("<", "<<")):  # `2>&1`, `> out`; `<` forms follow
+                i += 2 if re.fullmatch(r"\d*>{1,2}", arg) else 1
+                continue
             if SHELL_C_FLAG.match(arg):
                 return []  # command_units already expanded the string
             if arg in ("-o", "-O", "+o", "+O"):
@@ -783,13 +937,18 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) ->
             if arg == "<" and i + 1 < len(args):  # `bash < file.sh` reads the file as the script
                 targets.append(("shell", resolve(args[i + 1], cwd)))
                 break
+            if arg.startswith("<(") or arg.startswith("<<("):  # `bash <(cat F)`: program text from a substitution
+                hits.append(("ask", "a shell reads its program from a process substitution; the guard cannot read "
+                                    "it. Run the script by its file name."))
+                break
             if arg.startswith("<") and not arg.startswith("<<") and len(arg) > 1:  # `bash <file.sh`
                 targets.append(("shell", resolve(arg[1:], cwd)))
                 break
             if arg.startswith("<<"):  # here-string: the text is checked by opaque_tx_words and TX_TOOL_WORD below
                 i += 1
                 continue
-            targets.append(("shell", resolve(arg, cwd)))
+            if arg not in STDIN_DEVICES:  # `bash /dev/stdin` reads stdin: stdin_hits
+                targets.append(("shell", resolve(arg, cwd)))
             break
         else:
             if tool in SHELLS and TX_TOOL_WORD.search(command):  # e.g. `echo 'cansend ...' | bash`
@@ -801,20 +960,48 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int) ->
         kind = "python" if words[0].endswith(".py") or ("python" in first_line and first_line.startswith("#!")) \
             else "shell"
         targets.append((kind, path))
-    hits: list[Hit] = []
     for kind, path in targets:
         if fenced(path):
             continue
+        if written & set(target_forms(str(path), cwd)):
+            hits.append(("ask", f"{path.name} is written by this same command and then run; the guard reads the file "
+                                "as it is now, not as it will be. Write it in one command, run it in the next."))
+            continue
         text = read_text(path)
         if text is None:
+            if too_large(path):  # a missing file runs nothing; one this command writes is caught above
+                hits.append(("ask", f"{path.name} is too large for the guard to read ({MAX_SCRIPT_BYTES} bytes)."))
             continue
         if kind == "python":
             hits += code_hits(text, f"script {path.name}")
-        elif depth < MAX_DEPTH:
-            decision, reason = decide_bash(text, state, path.parent, depth + 1)
-            if decision:
-                hits.append((decision, f"in {path.name}: {reason}"))
+            continue
+        decision, reason = analyze_script(path, text, state, depth)
+        if decision:
+            hits.append((decision, f"in {path.name}: {reason}"))
     return hits
+
+
+_ANALYZED: dict[str, tuple[str | None, str]] = {}  # per top-level decision: script path -> its decision
+
+
+def analyze_script(path: Path, text: str, state, depth: int) -> tuple[str | None, str]:
+    """Decision for a script's text, once per file per command: a script that runs itself or another script many times
+    is read once (the cost stays linear), and a chain that is too deep or too wide is asked about, not skipped."""
+    key = str(path)
+    if key in _ANALYZED:
+        return _ANALYZED[key]
+    if depth >= MAX_SCRIPT_DEPTH or len(_ANALYZED) >= MAX_SCRIPT_FILES:
+        return "ask", f"scripts run scripts too deeply or too many ({path.name}); the guard stopped reading."
+    _ANALYZED[key] = (None, "")  # while it is being read: a call back into it adds nothing new
+    _ANALYZED[key] = decide_bash(text, state, path.parent, depth + 1)
+    return _ANALYZED[key]
+
+
+def too_large(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > MAX_SCRIPT_BYTES
+    except (OSError, ValueError):
+        return False
 
 
 # ---------------------------------------------------------------- shell writes
@@ -876,7 +1063,9 @@ def params_files(units: list[list[str]]) -> list[str]:
 
 
 def strip_comments(text: str) -> str:
-    """Remove `# ...` comments (YAML, Python): a `#` starts one only outside quotes, at a line start or after a space."""
+    """Remove `# ...` comments (YAML, Python): a `#` starts one only outside quotes, at a line start or after a space.
+    Fail closed: when the text before the `#` has a backslash or an odd number of quote characters, the quote state is
+    not trustworthy (`"x\\" #"`, an apostrophe in a plain scalar), so that line keeps its tail."""
     lines = []
     for line in text.split("\n"):
         quote = None
@@ -886,7 +1075,9 @@ def strip_comments(text: str) -> str:
             elif char in "'\"":
                 quote = char
             elif char == "#" and (i == 0 or line[i - 1] in " \t"):
-                line = line[:i]
+                head = line[:i]
+                if not head.strip() or not ("\\" in head or head.count("'") % 2 or head.count('"') % 2):
+                    line = head
                 break
         lines.append(line)
     return "\n".join(lines)
@@ -934,13 +1125,33 @@ def launch_files(units: list[list[str]], cwd: Path) -> list[tuple[str, Path]]:
 
 
 def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
+    if depth == 0:
+        _ANALYZED.clear()
     hits = bash_hits(command, state, cwd, depth)
     # The shell deletes backslash-newline (`cans\<newline>end` is `cansend`) except inside comments and quoted
     # here-documents, where the next line still runs on its own. Without parsing the quoting, judge both readings.
-    joined = command.replace("\\\n", "")
+    joined = join_continuations(command)
     if joined != command:
         hits += bash_hits(joined, state, cwd, depth)
     return combine(hits)
+
+
+def unresolved_program_hits(words: list[str]) -> list[Hit]:
+    """A shell told to run text the guard cannot see: `bash -c "$(cat F)"`, `eval "$X"`, `xargs sh -c`."""
+    tool = Path(words[0]).name
+    reason = None
+    if tool in SHELLS:
+        for i, word in enumerate(words[1:], 1):
+            if SHELL_C_FLAG.match(word):
+                rest = [w for w in words[i + 1:] if w != "--"]
+                if rest and rest[0].lstrip().startswith(("$", "`")):
+                    reason = f"`{tool} -c` runs text produced by a substitution or variable"
+                break
+    elif tool == "eval" and any(w.lstrip().startswith(("$", "`")) or "$(" in w or "`" in w for w in words[1:]):
+        reason = "`eval` runs text produced by a substitution or variable"
+    elif tool in {"xargs", "parallel"} and any(Path(w).name in SHELLS for w in words[1:]):
+        reason = f"`{tool}` hands lines of stdin to a shell"
+    return [("ask", f"{reason}; the guard cannot read that text. Run the command or script by name.")] if reason else []
 
 
 def shell_reads_stdin(words: list[str]) -> bool:
@@ -952,7 +1163,7 @@ def shell_reads_stdin(words: list[str]) -> bool:
         arg = args[i]
         if SHELL_C_FLAG.match(arg):
             return False
-        if arg == "-s":
+        if arg == "-s" or arg in STDIN_DEVICES:
             return True
         if arg in ("-o", "-O", "+o", "+O") or re.match(r"^\d*<{1,3}$", arg):
             i += 2
@@ -963,23 +1174,76 @@ def shell_reads_stdin(words: list[str]) -> bool:
     return True
 
 
-def stdin_hits(units: list[list[str]], text: str, cwd: Path, state, depth: int) -> list[Hit]:
-    """Files a stdin-reading shell may be fed: `cat F | bash`, `bash < F`, `< F bash`, `exec 3<F; bash <&3`."""
-    hits: list[Hit] = []
+def python_reads_stdin(words: list[str]) -> bool:
+    """`python3`, `python3 -`, `python3 /dev/stdin`: the code arrives on stdin."""
+    if not PYTHON.match(Path(words[0]).name):
+        return False
+    args, i = words[1:], 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-c", "-m"):
+            return False
+        if arg in ("-W", "-X", "-Q"):
+            i += 2
+        elif arg in STDIN_DEVICES:
+            return True
+        elif re.fullmatch(r"\d*<{1,3}", arg):  # `< F`, `<<< "text"`: the next word is the redirect's target
+            i += 2
+        elif arg.startswith("-") or re.match(r"^\d*<", arg):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def stdin_files(units: list[list[str]], text: str) -> list[str]:
+    """Paths a stdin-reading program may be fed from: `cat F`, `< F`, `crontab F`, `at -f F`."""
     raws = [a for u in units if Path(u[0]).name == "cat" for a in u[1:] if not a.startswith("-")]
-    raws += [m.group(1) for m in STDIN_REDIRECT.finditer(text)]
-    for raw in raws:
+    raws += [m.group(1).strip("'\"") for m in STDIN_REDIRECT.finditer(text)]
+    for u in units:
+        tool = Path(u[0]).name
+        if tool == "crontab":
+            raws += [a for a in u[1:] if not a.startswith("-")]
+        elif tool in {"at", "batch"}:
+            raws += [u[i + 1] for i, a in enumerate(u[:-1]) if a == "-f"]
+    return raws
+
+
+def stdin_hits(units: list[list[str]], text: str, cwd: Path, state, depth: int,
+               shell_reader: bool, python_reader: bool, written: frozenset = frozenset()) -> list[Hit]:
+    """Programs a stdin-reading shell or Python may be fed: a file named by `cat F | bash`, `bash < F`, `< F bash`,
+    `exec 3<F; bash <&3`, and every pipeline stage in front of the reader, which must be one whose output is
+    visible in the command (`echo`, `printf`, `cat`); anything else is asked about."""
+    hits: list[Hit] = []
+    for stages in pipelines(text):
+        words_of = [strip_wrappers(segment_words(stage)) for stage in stages]
+        for position, words in enumerate(words_of):
+            if words and (shell_reads_stdin(words) or python_reads_stdin(words)):
+                for before in words_of[:position]:
+                    if before and Path(before[0]).name not in SAFE_PRODUCERS:
+                        hits.append(("ask", f"{Path(before[0]).name} feeds a program to a shell or Python through a "
+                                            "pipe; the guard cannot read its output. Run the script by its file name."))
+    for raw in stdin_files(units, text):
         if "$" in raw or "`" in raw:
-            hits.append(("deny", f"a shell reads commands from {raw!r}, a path built from a variable; the guard "
+            hits.append(("deny", f"a program is read from {raw!r}, a path built from a variable; the guard "
                                  "cannot read it. Name the file."))
             continue
         path = resolve(raw, cwd)
-        content = read_text(path)
-        if content is None or depth >= MAX_DEPTH:
+        if written & set(target_forms(str(path), cwd)):
+            hits.append(("ask", f"{path.name} is written by this same command and then read as a program; the guard "
+                                "reads it as it is now."))
             continue
-        decision, reason = decide_bash(content, state, path.parent, depth + 1)
-        if decision:
-            hits.append((decision, f"in {path.name}, read by a shell from stdin: {reason}"))
+        content = read_text(path)
+        if content is None:
+            if exists(path) and too_large(path):
+                hits.append(("ask", f"{path.name} is too large for the guard to read."))
+            continue
+        if shell_reader:
+            decision, reason = analyze_script(path, content, state, depth)
+            if decision:
+                hits.append((decision, f"in {path.name}, read by a shell from stdin: {reason}"))
+        if python_reader:
+            hits += [(act, f"in {path.name}, read by Python from stdin: {why}") for act, why in code_hits(content, path.name)]
     return hits
 
 
@@ -999,10 +1263,12 @@ def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
     if SPECIAL_ENABLE.search(text):
         hits.append(("deny", f"node6_cli 'special enable' enters motor mode (FC). {OPERATOR_ONLY}"))
 
+    written = frozenset(f for _, forms in write_targets(units, stripped, cwd) for f in forms)
     for words in units:
         hits += unit_hits(words, state, cwd)
-        hits += script_hits(words, command, cwd, state, depth)
-        if VARIABLE_COMMAND.match(words[0]) and "/" not in words[0]:
+        hits += script_hits(words, command, cwd, state, depth, written)
+        hits += unresolved_program_hits(words)
+        if VARIABLE_COMMAND.match(words[0]) and ("/" not in words[0] or words[0].startswith(("$(", "`"))):
             hits.append(("deny", f"the command name {words[0]!r} comes from a variable; the guard cannot tell which "
                                  "program runs (it could be cansend). Write the program name."))
         if Path(words[0]).name not in MENTION_ONLY_TOOLS:
@@ -1063,8 +1329,10 @@ def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
         hits.append(("deny", f"A DEXMART driver owns {', '.join(sorted(state.locked))}; enable / set_command / "
                              "set_mapping / motor_commands / bag play can make a motor run if that driver is in "
                              "MOTION. " + OPERATOR_ONLY))
-    if any(shell_reads_stdin(u) for u in units):
-        hits += stdin_hits(units, text, cwd, state, depth)
+    shell_reader = any(shell_reads_stdin(u) or Path(u[0]).name in STDIN_READERS for u in units)
+    python_reader = any(python_reads_stdin(u) for u in units)
+    if shell_reader or python_reader:
+        hits += stdin_hits(units, text, cwd, state, depth, shell_reader, python_reader, written)
     if any(Path(u[0]).name in STDIN_READERS for u in units) and TX_TOOL_WORD.search(text):
         hits.append(("deny", "at / batch / crontab run commands later, from stdin or a file, that name a CAN transmit "
                              "tool; the guard cannot check them."))

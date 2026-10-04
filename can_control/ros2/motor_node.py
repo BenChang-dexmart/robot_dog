@@ -164,7 +164,7 @@ class MotorDriverNode(Node):
             # launch from any terminal cannot put changed TX-path code on a real bus without the fence tests.
             stamp_ok, stamp_detail = stamp_status()
             if not stamp_ok:
-                raise RuntimeError(
+                raise MotorRuntimeError(
                     f"socketcan backend refused: {stamp_detail}. Run "
                     "`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q` first.")
             self._refresh_interface_status()

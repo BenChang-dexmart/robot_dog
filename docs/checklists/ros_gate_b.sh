@@ -25,9 +25,9 @@ cd "$ROOT"
 source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=1
-PY=/usr/bin/python3   # the shell python3 on this machine is a venv without rclpy (PROJECT_MEMORY P-18)
+# /usr/bin/python3 is used below: the shell python3 on this machine is a venv without rclpy (PROJECT_MEMORY P-18)
 
-$PY -c "from can_control import fence_stamp; ok, d = fence_stamp.stamp_status(); print('fence stamp:', d); raise SystemExit(0 if ok else 1)" \
+/usr/bin/python3 -c "from can_control import fence_stamp; ok, d = fence_stamp.stamp_status(); print('fence stamp:', d); raise SystemExit(0 if ok else 1)" \
   || { echo "ABORT: fence stamp invalid; run the offline test suite first"; exit 1; }
 if pgrep -f 'dexmart_(motor|imu)_driver --ros-args' >/dev/null; then echo "ABORT: a DEXMART driver is already running"; exit 1; fi
 
@@ -41,7 +41,7 @@ case $IFACE in
 esac || { echo "ABORT: interface reset failed"; exit 1; }
 sleep 1
 # Same reader the driver's TX interlock uses.
-READY=$($PY -c "from can_control.interface_status import inspect_interface as i; s = i('$IFACE'); print(s.operstate, s.can_state, s.bitrate, s.listen_only)" 2>&1)
+READY=$(/usr/bin/python3 -c "from can_control.interface_status import inspect_interface as i; s = i('$IFACE'); print(s.operstate, s.can_state, s.bitrate, s.listen_only)" 2>&1)
 echo "$IFACE after reset: $READY"
 [ "$READY" = "UP ERROR-ACTIVE 1000000 False" ] || { echo "ABORT: $IFACE must be UP ERROR-ACTIVE 1000000 listen_only=False before any FD"; exit 1; }
 mkdir "$OUT" || { echo "ABORT: $OUT already exists (evidence is append-only)"; exit 1; }
@@ -54,7 +54,7 @@ stat() {
   ip -details -statistics link show "$IFACE" | grep -A1 "re-started" | tail -1
   ip -statistics link show "$IFACE" | tail -4
 }
-txcount() { $PY -c "from can_control.interface_status import inspect_interface as i; print(i('$IFACE').tx_packets)"; }
+txcount() { /usr/bin/python3 -c "from can_control.interface_status import inspect_interface as i; print(i('$IFACE').tx_packets)"; }
 stat before | tee "$OUT/${IFACE}_before.txt"
 TX0=$(txcount)
 
@@ -68,7 +68,7 @@ timeout -s INT "$SECS" ros2 launch dexmart_bringup system.launch.py \
 LP=$!
 sleep 12
 echo "== nodes in ROS domain $DOMAIN (must be only this gate's two drivers)"; ros2 node list 2>/dev/null | tee "$OUT/nodes.txt"
-$PY "$ROOT/docs/checklists/ros_gate_b_probe.py" "$POLL" 2>&1 | tee "$OUT/probe.txt"
+/usr/bin/python3 "$ROOT/docs/checklists/ros_gate_b_probe.py" "$POLL" 2>&1 | tee "$OUT/probe.txt"
 wait $LP; echo "launch rc=$? (124 = timeout sent SIGINT)"
 sleep 2
 for p in $(pgrep -f 'dexmart_(motor|imu)_driver --ros-args'); do echo "leftover driver $p, SIGINT"; kill -INT "$p"; done
@@ -78,7 +78,7 @@ stat after | tee "$OUT/${IFACE}_after.txt"
 TX1=$(txcount)
 
 # candump also sees this host's own frames (SocketCAN loopback), so the kernel TX count must equal the FD frames.
-$PY - "$OUT/candump_${IFACE}.log" "$((TX1 - TX0))" <<'EOF' 2>&1 | tee "$OUT/tx_check.txt"
+/usr/bin/python3 - "$OUT/candump_${IFACE}.log" "$((TX1 - TX0))" <<'EOF' 2>&1 | tee "$OUT/tx_check.txt"
 import re, sys
 from collections import Counter
 fd, bad, feedback, boot, errors, other, unparsed = Counter(), [], Counter(), Counter(), [], [], []

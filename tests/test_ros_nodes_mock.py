@@ -186,7 +186,7 @@ def test_socketcan_driver_refuses_to_start_without_a_current_fence_stamp(tmp_pat
     # machine's real stamp says; RX_ONLY is the default policy, so nothing could transmit even if this regressed.
     import subprocess
     import sys
-    code = ("import rclpy; rclpy.init(args=['--ros-args','-p','backend:=socketcan','-p','motor_can_interface:=can0']); "
+    code = ("import rclpy; rclpy.init(args=['--ros-args','-p','backend:=socketcan','-p','motor_can_interface:=can99']); "
             "from can_control.ros2.motor_node import MotorDriverNode; MotorDriverNode()")
     env = {**os.environ, "XDG_STATE_HOME": str(tmp_path), "ROS_DOMAIN_ID": "91", "ROS_LOCALHOST_ONLY": "1"}
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)

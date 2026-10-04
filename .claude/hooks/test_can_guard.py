@@ -758,3 +758,118 @@ def test_config_file_writes_check_the_policy_across_lines(tmp_path):
     assert file_decision("Write", file_path=target, content="motor_tx_policy: &p MOTION\n") == "deny"
     assert file_decision("Write", file_path=target, content="motor_tx_policy: RX_ONLY\n") is None
     assert file_decision("Write", file_path=target, content="# motor_tx_policy (RX_ONLY) comes from launch\nx: 1\n") is None
+
+
+# ---------------------------------------------------------------- third review (2026-10-04)
+
+@pytest.mark.parametrize("content", [
+    'ros__parameters: {note: "x\\" #", motor_tx_policy: BOGUS}\n',
+    "ros__parameters: {note: it's # x, motor_tx_policy: BOGUS}\n",
+])
+def test_a_quote_the_guard_misreads_cannot_hide_a_policy_key_after_a_hash(tmp_path, content):
+    assert file_decision("Write", file_path=str(tmp_path / "p.yaml"), content=content) == "deny"
+
+
+def test_a_trailing_comment_that_names_the_policy_is_still_a_comment(tmp_path):
+    content = "x: 1  # motor_tx_policy: MOTION is Gate C\nmotor_tx_policy: RX_ONLY\n"
+    assert file_decision("Write", file_path=str(tmp_path / "p.yaml"), content=content) is None
+
+
+@pytest.mark.parametrize("command", [
+    'eval pytest -k "x; cansend can0 006#FFFFFFFFFFFFFFFC"',
+    'ssh localhost pytest -k "x; /usr/bin/cansend can0 006#FFFFFFFFFFFFFFFC"',
+    'watch pytest -k "x; cansend can0 006#FFFFFFFFFFFFFFFC"',
+])
+def test_the_pytest_k_exemption_needs_pytest_to_be_the_command(command):
+    assert bash(command) in ("deny", "ask")
+
+
+@pytest.mark.parametrize("command", [
+    'pytest -k "cansend or x" tests/', 'python3 -m pytest -k "not cansend" tests -q',
+    'PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest .claude/hooks -k "cansend and fd" -q',
+])
+def test_pytest_k_expressions_may_name_a_tool(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "# c \\\ncans\\\nend can0 006#FFFFFFFFFFFFFFFC",
+    "true # c \\\ncans\\\nend can0 006#FFFFFFFFFFFFFFFC",
+    "cat <<'X' >/dev/null\nq \\\nX\ncans\\\nend can0 006#FFFFFFFFFFFFFFFC",
+    "bash <<E\"OF\"\ncansend can0 006#FFFFFFFFFFFFFFFC\nEOF",
+    "bash <<E\\OF\ncansend can0 006#FFFFFFFFFFFFFFFC\nEOF",
+    "bash <<'EO'F\ncansend can0 006#FFFFFFFFFFFFFFFC\nEOF",
+])
+def test_continuations_and_part_quoted_here_documents_follow_the_shell(command):
+    assert bash(command) == "deny"
+
+
+def test_a_continuation_inside_a_comment_does_not_join_the_next_line_for_data():
+    assert bash("# note \\\nls") is None
+
+
+@pytest.mark.parametrize("launcher", [
+    "head {f} | bash", "dd if={f} | bash", '< "{f}" bash', 'exec 3<"{f}"; bash <&3', "(bash) < {f}",
+    "bash /dev/stdin < {f}", "bash /proc/self/fd/0 < {f}", 'bash -c "$(cat {f})"', 'eval "$(cat {f})"',
+    "$(cat {f})", "`cat {f}`", "bash <(cat {f})", "source <(cat {f})", ">/dev/null bash {f}", "2>&1 bash {f}",
+    "xargs -I{{}} sh -c {{}} < {f}", "busybox sh {f}", "rbash {f}", "setsid bash {f}", "screen -dm bash {f}",
+    "systemd-run --user bash {f}", "find . -exec bash {f} \\;", "cp {f} {d}/x.sh; bash {d}/x.sh", "crontab {f}",
+    ">/dev/null python3 {p}", "python3 < {p}", "python3 {p}",
+])
+def test_a_program_the_guard_cannot_resolve_to_a_readable_file_is_not_waved_through(tmp_path, launcher):
+    bad, py = tmp_path / "fc.sh", tmp_path / "fc.py"
+    bad.write_text(FC + "\n")
+    py.write_text("import os\nos.system(" + repr(FC) + ")\n")
+    assert bash(launcher.format(f=bad, p=py, d=tmp_path)) in ("deny", "ask")
+
+
+@pytest.mark.parametrize("command", [
+    'bash -c "echo hi"', "echo hi | bash", "printf a | bash -s", "git status", "git log --oneline -5", "git -C /tmp log",
+    'git commit -m "msg bash"', "man ls", "apt-get install -y bash", "pkill -f motor_node", "which bash",
+    "python3 - <<'E'\nprint(1)\nE",
+])
+def test_everyday_commands_that_mention_a_shell_still_pass(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "git -c alias.x='!cansend can0 006#FFFFFFFFFFFFFFFC' x", "git -c core.pager='cansend x' log",
+    "GIT_PAGER='cansend can0 006#FFFFFFFFFFFFFFFC' git log", "git -c core.sshCommand='cansend x' fetch",
+    "git config alias.x '!cansend can0 006#FFFFFFFFFFFFFFFC'", "man -P 'cansend can0 006#FFFFFFFFFFFFFFFC' ls",
+    "apt-get -o 'APT::Update::Pre-Invoke::=cansend can0 006#FFFFFFFFFFFFFFFC' update",
+    "dpkg --pre-invoke='cansend can0 006#FFFFFFFFFFFFFFFC' -l",
+])
+def test_exempt_tools_lose_the_exemption_when_an_option_makes_them_run_a_command(command):
+    assert bash(command) in ("deny", "ask")
+
+
+def test_a_chain_of_scripts_deeper_than_the_limit_is_asked_about_not_skipped(tmp_path):
+    names = [tmp_path / f"n{i}.sh" for i in range(8)]
+    for here, there in zip(names, names[1:]):
+        here.write_text(f"bash {there}\n")
+    names[-1].write_text(FC + "\n")
+    assert bash(f"bash {names[0]}") in ("deny", "ask")
+
+
+def test_a_script_that_calls_itself_many_times_is_read_once(tmp_path):
+    import time
+    script = tmp_path / "selfcall.sh"
+    script.write_text("".join(f"bash {script}\n" for _ in range(20)) + "ls\n")
+    start = time.monotonic()
+    assert bash(f"bash {script}") is None
+    assert time.monotonic() - start < 5
+    pipe = tmp_path / "selfpipe.sh"
+    pipe.write_text("".join(f"cat {pipe} | bash\n" for _ in range(20)) + "ls\n")
+    start = time.monotonic()
+    bash(f"bash {pipe}")
+    assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("script", sorted(p.name for p in (PROJECT / "docs/checklists").glob("*.sh")))
+def test_the_repo_checklist_scripts_pass_the_guard(script):
+    assert bash(f"bash docs/checklists/{script}", STAMPED) is None
+
+
+def test_a_script_written_and_run_by_one_command_is_asked_about(tmp_path):
+    target = tmp_path / "new.sh"
+    assert bash(f"printf '%s' hi > {target} && bash {target}") in ("deny", "ask")
