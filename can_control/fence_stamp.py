@@ -21,6 +21,9 @@ FENCE_TEST = "tests/test_tx_policy_fence.py"
 FENCE_FILES = (
     "can_control/fence_stamp.py",
     "can_control/mit_codec.py",
+    "can_control/motor_manager.py",   # Enable gate and command validation live here, not only in the runtime
+    "can_control/motor_model.py",
+    "can_control/panel_safety.py",
     "can_control/socketcan_transport.py",
     "can_control/ros2/motor_node.py",
     "can_control/ros2/motor_runtime.py",

@@ -41,3 +41,22 @@ def test_counters_stay_unknown_without_info_xstats():
     assert status.error_passive_count is None
     assert status.bus_off_count is None
     assert status.restarts is None
+
+
+def test_a_hung_ip_raises_instead_of_blocking(monkeypatch):
+    # The driver inspects the interface from its single-threaded executor: a hung ``ip`` would also hang /motor/e_stop.
+    import subprocess
+    from can_control import interface_status
+
+    def hang(cmd, **kwargs):
+        assert kwargs.get("timeout") == interface_status.IP_TIMEOUT_SEC
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(interface_status.subprocess, "run", hang)
+    monkeypatch.setattr(interface_status, "SocketCANTransport", lambda channel: None)
+    try:
+        interface_status.inspect_interface("can99")
+    except interface_status.CLIError as exc:
+        assert "did not answer" in str(exc)
+    else:
+        raise AssertionError("expected CLIError")

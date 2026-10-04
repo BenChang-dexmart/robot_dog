@@ -119,6 +119,9 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
     )
 
 
+IP_TIMEOUT_SEC = 2.0
+
+
 def inspect_interface(channel: str) -> InterfaceStatus:
     """Read the current SocketCAN interface state with ``ip``."""
 
@@ -129,7 +132,10 @@ def inspect_interface(channel: str) -> InterfaceStatus:
             check=False,
             capture_output=True,
             text=True,
+            timeout=IP_TIMEOUT_SEC,  # the driver polls this from its executor; a hung ip must not hang the service callbacks
         )
+    except subprocess.TimeoutExpired as exc:
+        raise CLIError(f"ip did not answer within {IP_TIMEOUT_SEC} s while inspecting the CAN interface") from exc
     except OSError as exc:
         raise CLIError("Could not run ip to inspect the CAN interface") from exc
     if result.returncode != 0:

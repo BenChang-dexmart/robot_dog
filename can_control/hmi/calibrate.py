@@ -19,13 +19,14 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from .model import MotorView
 
 MIN_DIRECTION_DELTA_RAD = 0.05        # ~3 degrees; smaller moves cannot tell the sign from noise
+WRAP_JUMP_RAD = math.pi  # a raw-p jump larger than this between samples cannot be a hand movement
 SHORT_TRAVEL_RAD = math.radians(10)   # a sweep shorter than this was probably not a full sweep
 MARGIN_DEG = 5.0
 # Directions inferred for the RR leg from the 2026-10-01 FD_ONLY hand scans and the URDF axes
@@ -68,6 +69,8 @@ class JointCalib:
     direction: int | None = None           # +1 / -1
     direction_source: str | None = None    # MEASURED | DERIVED_UNVERIFIED
     skipped_frame_active: bool = False
+    wrap_suspect: bool = False             # two consecutive raw p samples more than pi apart: the drive may wrap at +-p_max
+    last_p: float | None = field(default=None, compare=False, repr=False)
 
     @property
     def zero_offset(self) -> float | None:
@@ -135,6 +138,9 @@ class CalibrationSession:
                 continue
             p = view.position  # type: ignore[union-attr]
             assert p is not None
+            if calib.last_p is not None and abs(p - calib.last_p) > WRAP_JUMP_RAD:
+                calib.wrap_suspect = True  # sticky: a wrapped sweep gives a mirrored direction and a 2*p_max travel
+            calib.last_p = p
             calib.p_min = p if calib.p_min is None else min(calib.p_min, p)
             calib.p_max = p if calib.p_max is None else max(calib.p_max, p)
 
@@ -169,6 +175,8 @@ class CalibrationSession:
         delta = view.position - calib.ref_p  # type: ignore[union-attr]
         if abs(delta) < MIN_DIRECTION_DELTA_RAD:
             return "TOO_SMALL"
+        if abs(delta) > WRAP_JUMP_RAD:
+            calib.wrap_suspect = True
         calib.direction = 1 if delta > 0 else -1
         calib.direction_source = "MEASURED"
         return "OK"
@@ -182,7 +190,8 @@ class CalibrationSession:
                          else "simulated or unlabelled data; NOT a bench measurement"),
             "backend": self.backend, "interface": self.interface,
             "joints": {n: {"ref_p": c.ref_p, "ref_q": c.ref_q, "p_min": c.p_min, "p_max": c.p_max, "direction": c.direction,
-                           "direction_source": c.direction_source, "skipped_frame_active": c.skipped_frame_active}
+                           "direction_source": c.direction_source, "skipped_frame_active": c.skipped_frame_active,
+                           "wrap_suspect": c.wrap_suspect}
                        for n, c in self.joints.items()},
         }
 
@@ -198,6 +207,7 @@ class CalibrationSession:
             if c.ref_q is None:
                 raise ValueError(f"{name}.ref_q: missing")
             c.direction, c.direction_source = item["direction"], item["direction_source"]
+            c.wrap_suspect = item.get("wrap_suspect") is True
             c.skipped_frame_active = bool(item.get("skipped_frame_active", False))
             if c.direction not in (None, -1, 1):
                 raise ValueError(f"{name}: direction must be -1 or 1")
@@ -225,6 +235,8 @@ class CalibrationSession:
             row["effective_q_limit_rad"] = None
             if c.skipped_frame_active:
                 row["flags"].append("FRAME_ACTIVE_SKIPPED")
+            if c.wrap_suspect:
+                row["flags"].append("WRAP_SUSPECT")
             if c.ref_p is None:
                 row["flags"].append("NO_REFERENCE")
             if c.direction is None:

@@ -42,6 +42,7 @@ python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存�
 - 缺站立姿勢、方向或行程時工具會拒絕；`--allow-sim-only` 只用模擬提案（未掃行程），不建議上實機。
 - `max_velocity／max_torque／max_kp／max_kd` 是從 slot 6 複製的**提案值**（1.0 rad/s、3.0 Nm、Kp 20、Kd 2）：hip 與 thigh 的馬達力矩範圍不同，**你決定**；notes 檔有標註。
 - **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑：`--mapping-confirmed` 對整條腿；`--enable` 要**逐關節點名**，一次只開你要測的那顆，例如第 3 部分先測 3 號：`--mapping-confirmed --enable RR_calf --confirm-copied-limits`。只要被點名的關節有任何一個欄位是從 slot 6 複製來的，就必須加 `--confirm-copied-limits`，那是你對「這顆馬達用這些速度／力矩／Kp／Kd」的確認；沒加會被拒絕。`--enable` 一定要同時給 `--mapping-confirmed`（沒給會被拒絕）；`--mapping-confirmed` 是整條腿，三顆都要在第 1 部分量完方向與行程，任何一顆有旗標（`NO_TRAVEL`、`DIRECTION_NOT_MEASURED` 等）就整條被拒，補量再重跑。換下一顆（RR_thigh、RR_hip）再重跑一次（先移走舊檔）。**不要手改候選檔的 `mapping_confirmed`、`enabled_in_config`：** driver 只看 `enabled_in_config`，單顆即時模式不讀 `mapping_confirmed`，手改等於把 `DIRECTION_NOT_MEASURED`、`LIMITS_FROM_SIMULATION_ONLY` 的值直接送上馬達。
+- **候選檔的行為（10-04 深夜改，mock／離線）：** (1) 實測行程超出 URDF 限位（`OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT`）只是警告、記在 notes 的 `warnings`，不再擋；RR_thigh 10-01 量到 155.7°、URDF 只有 135°，擋的話整條腿永遠產生不出候選檔；有效限位仍是「模擬提案 ∩ 實測行程內縮 margin」。(2) 本腿以外的槽（含 slot 6）一律寫 `enabled_in_config`＝false，notes 的 `other_slots_disabled` 列出；slot 6 只當速度／力矩／Kp／Kd 的值來源。(3) `WRAP_SUSPECT`（相鄰兩筆原始 p 跳超過 π）與 `NEAR_P_MAX`（站立點或擋塊離 `mit_p_max` 0.3 rad 內）會擋 `--mapping-confirmed`／`--enable`：驅動器在 ±`mit_p_max` 是繞回還是飽和是 `UNKNOWN`，繞回會讓量方向量反、行程被撐成約 2×`mit_p_max`；ID 9（RL_calf）09-29 在 +2.94 rad、`mit_p_max` 3.2，最可能碰到，碰到就先量驅動器行為，不要繞過。(4) `--margin-deg` 只接受 0～45 的有限值。
 - 審過的候選檔如何成為正式 `config/motors.json`，由你手動複製；那一步我不做。
 
 ## 3. RR 單顆出力（`MOTION`，操作員執行）
@@ -73,10 +74,18 @@ ros2 launch dexmart_bringup system.launch.py motor_backend:=socketcan imu_backen
   joint_config_path:=$PWD/config/motors.${LEG^^}_candidate.json 2>&1 | tee -a "$D/launch.log"
 ```
 
+啟動後先確認 driver 載的是這一輪的候選檔（launch.log 不印 `joint_config_path`，週一是這個覆寫第一次在實機上用）：
+
+```bash
+ros2 param get /dexmart_motor_driver joint_config_path | tee -a "$D/launch_params.txt"   # 要是 $PWD/config/motors.${LEG^^}_candidate.json
+```
+
+**Enable 前看 `can0` 與 launch.log：** `ERROR-ACTIVE` 才開始；launch.log 出現 `unhealthy` 或 `Read-only CAN interface diagnostic failed` 就先不要出力（理由見 §4、§7）。`fault_latched` 沒有清除路徑：某顆回授的錯誤 nibble 出現一次，該顆到重啟 driver 前都不能 Enable；重啟要開新的證據資料夾。
+
 GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** `--allow-pose-ros`）。
 
 - 建議順序 3 號 calf → 2 號 thigh → 1 號 hip（建議值：calf 的機構最像 6 號；hip 最後）。
-- 每顆照 `2026-10-01_hmi_phase2_test.md` 第 3 節：進即時、按住讓它出力 1 秒（第一個命令＝目前位置）、5° 以內小步拖、**每次離開都按 Esc 或 F12，不靠逾時**。
+- 每顆照 `2026-10-01_hmi_phase2_test.md` 第 3 節：進即時、按住讓它出力 1 秒（第一個命令＝目前位置）、5° 以內小步拖、**每次離開都按 F12（全部放力）為主，Esc 為輔，不靠逾時**：Esc／Disable 在「之前已有一次 FD 送交成功」的 ID 上可能什麼都不再送（讀碼，未實測；只有 E-stop 與 F12 路徑會清掉這個記錄）。
 - 每顆確認：拖「正方向」時「實際」窗往同一邊動（方向對）；到限位前 GUI 會停（限位對）；位置與目標誤差合理。
 - 一顆做完才換下一顆；同時只有一顆出力。
 
@@ -94,7 +103,8 @@ MOTION driver 佔著 `can0` 時，`/motor/*` 只由操作員呼叫；Claude 的 
 
 - 不要按任何東西，等 30 秒；candump 看最後一個 MIT 之後多久出現該 ID 的 `FF…FD`。
 - 通過：0.5 秒內有 FD，連續 3 次（每次重開 GUI、重新出力）。
-- 失敗：超過 1 秒沒有 FD、腿仍在出力 → 實體急停優先。軟體做法：**先** `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`（鎖住 E-stop，讓 5 Hz 的 FC keep-alive 不再重送 FC；讀碼推論，未實測），再 `cansend can0 00N#FFFFFFFFFFFFFFFD`（N＝該 ID）。ERROR-PASSIVE 時 FD 送不出，鎖仍有效；candump 與 launch.log 交給 Claude。
+- 失敗：超過 1 秒沒有 FD、腿仍在出力 → 實體急停優先。軟體做法：**先** `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`（E-stop 對所有已知 ID 送 FD，並擋住再次 Enable；GUI 被殺後命令 0.35 s 逾時、keep-alive 本來就停了，所以它不是為了停 keep-alive；讀碼推論，未實測），再 `cansend can0 00N#FFFFFFFFFFFFFFFD`（N＝該 ID）。ERROR-PASSIVE 時 FD 送不出，鎖仍有效；candump 與 launch.log 交給 Claude。
+- **ERROR-WARNING 與 ERROR-PASSIVE 一樣會讓 driver 不送 FD（10-04 駕駛審查，讀碼；你選擇不改程式，用流程擋）：** driver 只要看到 can_state 不是 `ERROR-ACTIVE`（含 WARNING，REC≥96；硬體其實還能傳），或 `ip` 讀不到，就鎖 TX、清掉 enable、**不送 FD**，MIT 停送；E-stop、Disable、關機的 FD 都不送，要等回到 ERROR-ACTIVE 才補送。出力中發生 → 馬達停在最後一個命令，軟體 E-stop 無效，只剩實體急停或手動 `cansend`；驅動器停收 MIT 後怎麼動作是 `UNKNOWN`。所以每一輪開始前 `can0` 必須是 `ERROR-ACTIVE`，出力中 launch.log 一出現 `unhealthy` 就 F12＋實體急停（見 §7）。
 - **開始前看 `can0` 狀態：** 若是 ERROR-PASSIVE（REC 卡在 255、匯流排安靜時不會降），driver 的傳送互鎖（需要 ERROR-ACTIVE）不送 FD，**關機 FD 也送不出**；這是原本就有的限制，「ERROR-PASSIVE 時放行 FD」是否要改由你決定（10-04 夜你選擇不改，只記在這裡）。這種狀態下這一部分的結果不能判讀，而且只有實體急停可靠；先重設 `can0` 回 ERROR-ACTIVE 再做。
 - 10-04 離線已補一個可能的根因（狀態讀取先清掉 enable 旗標而不送 FD；`_armed` 補送，見 HANDOFF）。**這只是一個假設：mock 相位掃描 1240 組，修前漏送 66 組，修後 0 組，不代表實機已修好。** Gate C2 名稱保留，直到這一步在實機通過。
 
@@ -122,7 +132,7 @@ RR 全部做完才做；流程相同（第 1→3 部分）。要改的地方：�
 
 - 馬達在沒下命令時動，或動的方向、幅度與命令不符。
 - 位置接近限位、力矩回授異常大、異音或頂住的感覺。
-- `can0` 進 ERROR-PASSIVE／BUS-OFF，或 candump 出現錯誤幀。
+- `can0` 離開 ERROR-ACTIVE（**ERROR-WARNING、ERROR-PASSIVE、BUS-OFF 都算**），launch.log 出現 `unhealthy` 或 `Read-only CAN interface diagnostic failed`，或 candump 出現錯誤幀：driver 此時不送 FD，只有實體急停可靠。
 - GUI 顯示 stale、offline、fault，或命令一直被拒。
 - 任何你覺得不對的事。
 

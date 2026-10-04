@@ -980,6 +980,7 @@ CALIB_FLAGS = {   # calibrate.CalibrationSession.report flag -> plain words (the
     "OBSERVED_TRAVEL_INSIDE_PROPOSAL": "實測比提案窄",
     "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT": "實測超出 URDF 限位",
     "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE": "有效限位不含站立姿勢",
+    "WRAP_SUSPECT": "原始位置跳超過 180°：可能在 ±p_max 繞回，方向與行程不可信",
 }
 CALIB_OUTCOME = {"NO_REFERENCE": "先按「擷取站立姿勢」",
                  "NO_FEEDBACK": "沒有新鮮的原始回授（或 driver 已套用標定）",

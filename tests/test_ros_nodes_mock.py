@@ -268,7 +268,10 @@ def test_imu_rx_thread_failure_is_sticky_and_reported_as_error(harness, monkeypa
     imu._read_interface_status()
     harness.diagnostics.clear()
     imu._publish_diagnostics()
-    assert _wait_for(lambda: any(s.name == "dexmart/hi14_canopen" for s in harness.diagnostics))
-    status = next(s for s in harness.diagnostics if s.name == "dexmart/hi14_canopen")
-    assert status.level == DiagnosticStatus.ERROR
+    # A status published by the node's own timer before the failure can still be in flight after clear(): wait for the
+    # ERROR status itself instead of taking the first hi14 message (this flaked once under full-suite load).
+    def sticky_error():
+        return [s for s in harness.diagnostics if s.name == "dexmart/hi14_canopen" and s.level == DiagnosticStatus.ERROR]
+    assert _wait_for(sticky_error)
+    status = sticky_error()[0]
     assert "restart" in status.message and "bus vanished" in status.message

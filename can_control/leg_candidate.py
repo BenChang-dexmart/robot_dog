@@ -8,7 +8,8 @@ the driver with ``joint_config_path``. For each joint of the leg:
   captured in the stand pose: ``ref_p - direction * ref_q``),
 - the raw limits are ``zero_offset + direction * q`` of the effective q limit (proposal intersected with the observed
   travel, see ``CalibrationSession.report``), ordered low/high,
-- velocity, torque, Kp and Kd limits are copied from the already commissioned slot only where the target is still
+- every slot outside the leg is written with ``enabled_in_config`` False (slot 6 stays a value donor only)
+- velocity, torque, Kp and Kd limits are copied from the slot that has them (slot 6; not Gate-verified) only where the target is still
   null, and are a PROPOSAL for the other joints (the operator edits them),
 - ``enabled_in_config`` and ``mapping_confirmed`` stay False unless the operator passes ``--enable JOINT [JOINT ...]``
   (named joints only, never the whole leg implicitly; for the first bench run enable one joint per candidate file)
@@ -34,7 +35,11 @@ LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
 # A joint carrying any of these flags (or limits taken from the simulation only) is not verified on the bench, so the
 # candidate cannot be written enabled or mapping-confirmed: those two switches follow a physical check the data must back.
 UNVERIFIED_FLAGS = frozenset({"NO_REFERENCE", "NO_DIRECTION", "DIRECTION_NOT_MEASURED", "NO_TRAVEL", "SHORT_TRAVEL",
-                              "FRAME_ACTIVE_SKIPPED", "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT", "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE"})
+                              "FRAME_ACTIVE_SKIPPED", "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE", "WRAP_SUSPECT", "NEAR_P_MAX"})
+# OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT is a warning, not a blocker (operator decision 2026-10-04): the effective limit is
+# still the proposal intersected with the measured travel; a URDF narrower than the real joint says the model is off.
+WARNING_FLAGS = frozenset({"OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT", "OBSERVED_TRAVEL_INSIDE_PROPOSAL"})
+NEAR_P_MAX_RAD = 0.3  # a reference or stop this close to the drive's +-mit_p_max may have wrapped (drive behaviour UNKNOWN)
 
 
 MAX_MARGIN_DEG = 45.0  # a larger margin means the proposal or the sweep is wrong, not that the joint is safer
@@ -115,12 +120,15 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             if not limit[0] < c.ref_q < limit[1]:
                 raise CandidateError(f"{name}: the proposed limit {limit} does not contain the stand pose {c.ref_q:.4f} rad")
             source = "URDF-simulation proposal only (the stops were NOT swept)"
+        cur = by_name[name]
+        if cur.mit_p_max is not None and any(abs(v) > cur.mit_p_max - NEAR_P_MAX_RAD
+                                             for v in (c.ref_p, c.p_min, c.p_max) if v is not None):
+            row["flags"].append("NEAR_P_MAX")
         blockers = sorted(set(row["flags"]) & UNVERIFIED_FLAGS) + (["LIMITS_FROM_SIMULATION_ONLY"] if source.startswith("URDF") else [])
         if (name in enable or mapping_confirmed) and blockers:
             raise CandidateError(f"{name}: enabled_in_config / mapping_confirmed refused while {', '.join(blockers)}; "
                                  "measure it on the bench first")
         raw = sorted((c.zero_offset + c.direction * limit[0], c.zero_offset + c.direction * limit[1]))
-        cur = by_name[name]
         field_source = {}
         fields = {}
         for f in LIMIT_FIELDS:
@@ -147,9 +155,16 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             "direction_source": c.direction_source, "zero_offset_p": round(c.zero_offset, 6), "ref_p": c.ref_p, "ref_q_rad": c.ref_q, "q_limit_rad": limit, "limit_source": source,
             "raw_limit_p": [round(raw[0], 4), round(raw[1], 4)], "flags": row["flags"],
             "mit_p_max_rad": cur.mit_p_max,   # from the drive (07-23); decoding scale of every raw p above
-            "limit_fields": field_source, "unverified": blockers, "copied_limit_fields": copied,
+            "limit_fields": field_source, "unverified": blockers, "warnings": sorted(set(row["flags"]) & WARNING_FLAGS),
+            "copied_limit_fields": copied,
             "enabled_by_operator_flag": name in enable, "copied_limits_confirmed": bool(copied) and confirm_copied_limits and name in enable,
         }
+    # Only this leg may be enabled in a candidate file: one motor at a time is guaranteed by the file, not only by
+    # cutting power to the other slots (operator decision 2026-10-04). motors.json itself is untouched.
+    disabled = sorted(s for s, cfg in out.items() if cfg.joint_name not in names and cfg.enabled_in_config)
+    for slot in disabled:
+        out[slot] = replace(out[slot], enabled_in_config=False)
+    notes["other_slots_disabled"] = disabled
     notes["warning"] = ("copied limit values look like measured ones in the config file; see limit_fields"
                         if any("PROPOSAL" in v for j in notes["joints"].values() for v in j["limit_fields"].values()) else None)
     notes["operator_decisions_left"] = ["direction MEASURED on the bench (not DERIVED_UNVERIFIED)",

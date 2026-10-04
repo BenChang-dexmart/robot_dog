@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -147,7 +148,9 @@ def test_candidate_raw_limits_follow_zero_and_direction_and_stay_disabled_by_def
     assert (hip.max_velocity, hip.max_torque, hip.max_kp, hip.max_kd) == (1.0, 3.0, 20.0, 2.0)
     assert all("PROPOSAL" in v for v in notes["joints"]["RR_hip"]["limit_fields"].values())
     assert notes["warning"]
-    assert out[5] == base[5]                                   # slot 6 and every other slot are untouched
+    assert out[5] == replace(base[5], enabled_in_config=False)   # slot 6 is a value donor only: never enabled by a candidate
+    assert notes["other_slots_disabled"] == [6]               # slot_index 6 = FR_calf
+    assert all(out[i] == base[i] for i in range(12) if i not in (0, 1, 2, 5))
     assert [c for c in out if c.slot_index > 3 and c.slot_index != 6] == [c for c in base if c.slot_index > 3 and c.slot_index != 6]
 
 
@@ -226,7 +229,7 @@ def test_candidate_cli_enable_takes_joint_names(tmp_path):
         main(common + ["--out", str(tmp_path / "a.json"), "--enable", "RR_calf"])
     assert main(common + ["--out", str(tmp_path / "b.json"), "--enable", "RR_calf", "--confirm-copied-limits"]) == 0
     on = {c.joint_name for c in load_motor_configs(tmp_path / "b.json") if c.enabled_in_config}
-    assert on == {"FR_calf", "RR_calf"}                         # FR_calf is the already commissioned slot 6
+    assert on == {"RR_calf"}                                    # slot 6 (FR_calf) is written disabled in every candidate
 
 
 def test_candidate_refuses_missing_zero_or_direction_and_unswept_limits():
@@ -535,14 +538,54 @@ def test_a_stand_pose_on_the_edge_of_the_effective_limit_is_refused(edge):
         build_candidate(base_configs(), full_session(direction=1, span=(-0.7, 0.7)), prop, "RR")
 
 
-def test_enable_is_refused_when_the_travel_is_outside_the_urdf_limit():
+def test_travel_outside_the_urdf_limit_is_a_warning_not_a_blocker():
+    # Operator decision 2026-10-04: RR_thigh's measured travel (155.7 deg, 2026-10-01) is wider than the URDF range
+    # (135 deg), so this flag would block the whole leg forever; the effective limit is still clipped by the proposal.
     s = full_session(direction=1, span=(-0.7, 0.7))
     s.joints["RR_thigh"].p_min = 0.1 - 1.7                       # q -1.7 < the URDF limit -1.5708
     r = s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]["RR_thigh"]
     assert "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT" in r["flags"] and r["effective_q_limit_rad"] is not None
-    build_candidate(base_configs(), s, PROPOSAL, "RR")           # disabled candidate is fine
-    with pytest.raises(CandidateError, match="OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT"):
-        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True, confirm_copied_limits=True)
+    out, notes = build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True,
+                                 confirm_copied_limits=True)
+    thigh = notes["joints"]["RR_thigh"]
+    assert thigh["warnings"] == ["OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT"] and thigh["unverified"] == []
+    assert out[1].enabled_in_config and out[1].mapping_confirmed
+    lo, hi = PROPOSAL["legs"]["RR"]["joints"]["RR_thigh"]["proposed_q_limit_rad"]
+    assert out[1].min_position >= 0.1 + lo - 1e-6 and out[1].max_position <= 0.1 + hi + 1e-6   # still inside the proposal
+
+
+def test_a_raw_jump_larger_than_pi_marks_the_joint_wrap_suspect_and_blocks_it():
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    s.observe({"RR_calf": view(0.1 + 0.7)})
+    s.observe({"RR_calf": view(0.1 + 0.7 - 3.3)})                # a hand cannot move 3.3 rad between two status messages
+    r = s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]
+    assert "WRAP_SUSPECT" in r["RR_calf"]["flags"] and "WRAP_SUSPECT" not in r["RR_hip"]["flags"]
+    again = CalibrationSession.from_dict(json.loads(s.dumps()))
+    assert again.joints["RR_calf"].wrap_suspect                    # survives the session file
+    with pytest.raises(CandidateError, match="WRAP_SUSPECT"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", mapping_confirmed=True)
+
+
+def test_a_direction_measurement_that_jumps_more_than_pi_is_wrap_suspect():
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    assert s.capture_positive("RR_hip", {"RR_hip": view(0.1 + 3.3)}) == "OK"
+    assert s.joints["RR_hip"].wrap_suspect
+
+
+def test_a_reference_or_stop_near_the_drive_p_max_blocks_enable():
+    # RL_calf (ID 9) sat at about +2.94 rad on 2026-09-29 with mit_p_max 3.2: a sweep from there may wrap (UNKNOWN).
+    base = base_configs()
+    cfgs = {c.slot_index: c for c in base}
+    cfgs[3] = replace(cfgs[3], mit_p_max=3.2)                 # slot 3 = RR_calf
+    base = validate_motor_configs(cfgs.values())
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    s.joints["RR_calf"].ref_p, s.joints["RR_calf"].p_min, s.joints["RR_calf"].p_max = 2.94, 2.3, 3.1
+    out, notes = build_candidate(base, s, PROPOSAL, "RR")       # disabled candidate still writes, with the flag
+    assert "NEAR_P_MAX" in notes["joints"]["RR_calf"]["flags"] and "NEAR_P_MAX" in notes["joints"]["RR_calf"]["unverified"]
+    with pytest.raises(CandidateError, match="NEAR_P_MAX"):
+        build_candidate(base, s, PROPOSAL, "RR", mapping_confirmed=True)
+    far = full_session(direction=1, span=(-0.7, 0.7))             # ref 0.1 with p_max 12.5: no flag
+    assert "NEAR_P_MAX" not in build_candidate(base_configs(), far, PROPOSAL, "RR")[1]["joints"]["RR_calf"]["flags"]
 
 
 def test_enable_is_refused_when_a_joint_was_skipped_for_an_active_frame():
