@@ -105,6 +105,7 @@
 
 | 舊結論 | 現行 | 取代依據與日期 |
 |---|---|---|
+| `/motor/set_mapping` 維持「指派即 `mapping_confirmed=true`」（§2，2026-09-30）；P-23 的還原路徑「只能在 GUI（Discover → Assign）」 | `/motor/set_mapping` 只改 `motor_id`／`joint_name`，**一律寫 `mapping_confirmed=false`**；`enable_motor` 要求 `mapping_confirmed` 與六個安全限位非 null。**副作用：** 在 Mapping 分頁對已 commissioned 的 slot（目前 slot 6）按 Save，即使 ID 與名稱沒變也會取消確認並寫回 `motors.json`；還原只能由操作員在自己的終端機編輯 `config/motors.json`（Claude 不改 `motors.json`），GUI 重新指派不能還原。Mapping 分頁在馬達 Hold／Enable 時仍不要碰。mock／離線，未硬體驗證 | 操作員 2026-10-05 `/goal` 項目 3c（「不再自動設 `mapping_confirmed=True`」）；`reviewer-b` 指出副作用，維持原決定並登記於此 |
 | 「真實硬體只由使用者驅動；Claude 只準備指令」（§2，舊全域 `CLAUDE.md`）；「硬體授權只限單次操作、單次 session，絕不存成長期通行證」（`CLAUDE.md`） | 只有可能讓馬達運轉或出力的訊號由操作員逐次執行；其餘由 Claude 直接做、guard 逐一檢查；Gate A／B 是長期許可 | 操作員 2026-09-30；本檔 §3 同日決策列 |
 | 個人設定採 `acceptEdits`、停用 auto、Bash 沙箱（§3，2026-09-29） | 只適用舊帳號 `~/.claude-personal`；新帳號 `~/.claude` 採 auto 模式、不開沙箱（沙箱看不到 `can0`），全域 harness 改用 `~/claude-harness-v2` | 操作員 2026-09-30 |
 | 9 顆馬達可用、3 顆不可用 | 設備清單回報 12 顆在手；仍未做全匯流排探索 | progress 「OUTDATED_INFORMATION_FOUND」，2026-09-24 |

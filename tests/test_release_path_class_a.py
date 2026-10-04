@@ -155,3 +155,16 @@ def test_error_warning_locks_tx_clears_enable_and_sends_no_fd_until_error_active
     _bus(world, "ERROR-ACTIVE")
     world.step(0.02)
     assert world.payloads() == [FD]
+
+
+# --- 3c (set_mapping never confirms) ---------------------------------------------------------------------------
+def test_set_mapping_never_sets_mapping_confirmed():
+    world = World()
+    assert world.rt.manager.records[6].config.mapping_confirmed is True        # fixture slot is commissioned
+    world.rt.configure_motor_mapping(6, 6, "FR_calf")                          # what /motor/set_mapping calls
+    assert world.rt.manager.records[6].config.mapping_confirmed is False
+    world.feedback()
+    with pytest.raises(MotorRuntimeError, match="mapping_confirmed"):
+        world.rt.enable_motor("FR_calf")
+    world.rt.configure_motor_mapping(6, 6, "FR_calf", mapping_confirmed=True)  # only an explicit caller (rollback, tests)
+    assert world.rt.manager.records[6].config.mapping_confirmed is True

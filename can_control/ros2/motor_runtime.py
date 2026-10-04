@@ -498,7 +498,8 @@ class MitMotorRuntime:
     def configure_motor_mapping(self, slot_index: int, motor_id: int,
                                 joint_name: str,
                                 *, mapping_confirmed: bool | None = None) -> None:
-        """Assign a human-confirmed CAN ID to one slot; this is local config only."""
+        """Assign a CAN ID to one slot; local config only. mapping_confirmed is never set here unless the caller passes it
+        (the operator confirms the wiring by editing motors.json, not through /motor/set_mapping)."""
 
         if isinstance(motor_id, bool) or not isinstance(motor_id, int) or not (motor_id == 0 or 1 <= motor_id <= 0x0F):
             raise MotorRuntimeError("mapping supports ID 0x01 through 0x0F; use 0 to unassign")
@@ -511,7 +512,7 @@ class MitMotorRuntime:
                     slot_index,
                     None if motor_id == 0 else motor_id,
                     joint_name,
-                    mapping_confirmed=(motor_id != 0) if mapping_confirmed is None else mapping_confirmed,
+                    mapping_confirmed=False if mapping_confirmed is None else mapping_confirmed,
                 )
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc

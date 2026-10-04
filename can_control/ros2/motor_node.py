@@ -462,7 +462,8 @@ class MotorDriverNode(Node):
                 raise
             response.success = True
             response.message = (
-                "Local joint_name/motor_id mapping saved; no drive ID or EEPROM parameter was written."
+                "Local joint_name/motor_id mapping saved with mapping_confirmed=false (Enable stays refused until the operator "
+                "confirms the wiring in motors.json); no drive ID or EEPROM parameter was written."
             )
         except (MotorRuntimeError, OSError, ValueError) as exc:
             response.success = False

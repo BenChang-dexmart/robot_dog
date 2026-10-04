@@ -26,6 +26,7 @@ from typing import Any
 from .model import MotorView
 
 MIN_DIRECTION_DELTA_RAD = 0.05        # ~3 degrees; smaller moves cannot tell the sign from noise
+NEAR_P_MAX_RAD = 0.3  # a reference or stop this close to the drive's +-mit_p_max may have wrapped (drive behaviour UNKNOWN)
 WRAP_JUMP_RAD = math.pi  # a raw-p jump larger than this between samples cannot be a hand movement
 SHORT_TRAVEL_RAD = math.radians(10)   # a sweep shorter than this was probably not a full sweep
 MARGIN_DEG = 5.0
@@ -226,11 +227,14 @@ class CalibrationSession:
     def dumps(self) -> str:
         return json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n"
 
-    def report(self, proposal_joints: Mapping[str, Mapping[str, Any]], margin_deg: float = MARGIN_DEG) -> dict[str, Any]:
+    def report(self, proposal_joints: Mapping[str, Mapping[str, Any]], margin_deg: float = MARGIN_DEG,
+               p_max_by_joint: Mapping[str, float | None] | None = None) -> dict[str, Any]:
         """Compare the observed travel with the URDF-simulation proposal (``urdf_limits`` joints block).
 
         ``effective_q_limit_rad`` is the proposed limit intersected with the observed travel pulled in by ``margin_deg``
         (the leg's real stops are what the sweep found); it is None while data is missing.
+        ``p_max_by_joint`` (the drives' mit_p_max, from motors.json) adds NEAR_P_MAX; a joint without one gets the
+        non-blocking P_MAX_UNKNOWN (display only: leg_candidate still checks against the slot's own value).
         """
 
         margin = math.radians(margin_deg)
@@ -247,6 +251,13 @@ class CalibrationSession:
                 row["flags"].append("FRAME_ACTIVE_SKIPPED")
             if c.wrap_suspect:
                 row["flags"].append("WRAP_SUSPECT")
+            if p_max_by_joint is not None and any(v is not None for v in (c.ref_p, c.p_min, c.p_max)):
+                p_max = p_max_by_joint.get(name)
+                row["mit_p_max"] = p_max
+                if p_max is None:
+                    row["flags"].append("P_MAX_UNKNOWN")
+                elif any(abs(v) > p_max - NEAR_P_MAX_RAD for v in (c.ref_p, c.p_min, c.p_max) if v is not None):
+                    row["flags"].append("NEAR_P_MAX")
             if c.ref_p is None:
                 row["flags"].append("NO_REFERENCE")
             if c.direction is None:

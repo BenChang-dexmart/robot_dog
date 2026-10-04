@@ -660,3 +660,31 @@ def test_candidate_cli_refuses_when_only_the_notes_file_exists(tmp_path):
 def test_a_margin_that_would_widen_the_limit_is_refused(margin):
     with pytest.raises(CandidateError, match="margin-deg"):
         build_candidate(base_configs(), stand_session(1), STAND_PROPOSAL, "RR", margin_deg=margin)
+
+
+def test_report_flags_near_p_max_and_shows_unknown_without_blocking():
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    s.joints["RR_calf"].ref_p, s.joints["RR_calf"].p_min, s.joints["RR_calf"].p_max = 2.94, 2.3, 3.1
+    joints = PROPOSAL["legs"]["RR"]["joints"]
+    r = s.report(joints, p_max_by_joint={"RR_calf": 3.2, "RR_hip": 12.5, "RR_thigh": None})["joints"]
+    assert "NEAR_P_MAX" in r["RR_calf"]["flags"] and r["RR_calf"]["mit_p_max"] == 3.2
+    assert "NEAR_P_MAX" not in r["RR_hip"]["flags"] and "P_MAX_UNKNOWN" not in r["RR_hip"]["flags"]
+    assert "P_MAX_UNKNOWN" in r["RR_thigh"]["flags"] and r["RR_thigh"]["mit_p_max"] is None
+    from can_control.leg_candidate import UNVERIFIED_FLAGS
+    assert "P_MAX_UNKNOWN" not in UNVERIFIED_FLAGS            # display only, never a blocker
+    assert "NEAR_P_MAX" not in s.report(joints)["joints"]["RR_calf"]["flags"]   # no p_max map, old callers unchanged
+
+
+def test_candidate_notes_record_source_paths_and_sha256(tmp_path):
+    import hashlib
+    from can_control.leg_candidate import main
+    from can_control.motor_model import save_motor_configs
+    cal, prop, base = tmp_path / "cal.json", tmp_path / "prop.json", tmp_path / "motors.json"
+    cal.write_text(full_session().dumps(), encoding="utf-8")
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    save_motor_configs(base, base_configs())
+    out = tmp_path / "cand.json"
+    assert main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out)]) == 0
+    src = json.loads(out.with_suffix(".notes.json").read_text(encoding="utf-8"))["sources"]
+    for label, path in (("calibration", cal), ("proposal", prop), ("base", base)):
+        assert src[label] == {"path": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

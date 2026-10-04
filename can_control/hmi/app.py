@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
+from can_control.motor_model import load_motor_configs
+
 from . import mock_source, theme
 from .calibrate import (DERIVED_DIRECTIONS, MARGIN_DEG, MIN_DIRECTION_DELTA_RAD, SHORT_TRAVEL_RAD, CalibrationSession,
                         format_report, is_bench_source)
@@ -980,6 +982,8 @@ CALIB_FLAGS = {   # calibrate.CalibrationSession.report flag -> plain words (the
     "OBSERVED_TRAVEL_INSIDE_PROPOSAL": "實測比提案窄",
     "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT": "實測超出 URDF 限位",
     "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE": "有效限位不含站立姿勢",
+    "NEAR_P_MAX": "站立或行程端點離 ±p_max 太近（< 0.3 rad）：driver 在 ±p_max 是繞回還是飽和 UNKNOWN，行程不可信",
+    "P_MAX_UNKNOWN": "motors.json 這個 slot 沒有 mit_p_max：無法檢查是否靠近 ±p_max（UNKNOWN，不擋）",
     "WRAP_SUSPECT": "原始位置跳超過 180°：可能在 ±p_max 繞回，方向與行程不可信；按「清除行程」後重掃（也重量方向）",
 }
 CALIB_OUTCOME = {"NO_REFERENCE": "先按「擷取站立姿勢」",
@@ -1184,6 +1188,8 @@ class MainWindow(QMainWindow):
         self.calib_leg = CALIB_LEGS[0]
         self.calib_recording = False
         self.calib_proposal_path = Path(calib_proposal)
+        self.calib_p_max: dict[str, float | None] | None = None
+        self.calib_motors_path = Path(__file__).resolve().parents[2] / "config" / "motors.json"
         self.calib_proposal: tuple[dict | None, str | None] | None = None   # (document, note); read on page entry
         self.calib_result = ""
         self.calib_notice: str | None = None   # set when a backend/interface change dropped earlier captures
@@ -1746,6 +1752,7 @@ class MainWindow(QMainWindow):
         if key == "log":
             self._refresh_log()
         if key == "calib":
+            self.calib_p_max = None
             self.calib_proposal = None   # re-read lazily: the proposal file may have been (re)generated meanwhile
         self.refresh()
 
@@ -2396,6 +2403,15 @@ class MainWindow(QMainWindow):
         except (KeyError, TypeError, ValueError):
             return {}, note or f"提案檔沒有 {leg} 的站立角度（stand_q_rad），無法擷取"
 
+    def _calib_p_max(self) -> dict[str, float | None]:
+        """mit_p_max per joint name from motors.json (read-only; empty when unreadable, so every joint shows UNKNOWN)."""
+        try:
+            if self.calib_p_max is None:   # read once per calibration visit (the timer calls this 20x/s; the driver may be mid-write)
+                self.calib_p_max = {c.joint_name: c.mit_p_max for c in load_motor_configs(self.calib_motors_path)}
+        except (OSError, ValueError):
+            return {}
+        return self.calib_p_max
+
     def _calib_report(self, leg: str) -> tuple[dict, str | None]:
         if self.calib_proposal is None:
             path = self.calib_proposal_path
@@ -2414,9 +2430,9 @@ class MainWindow(QMainWindow):
                 note = f"提案檔沒有 {leg} 這條腿：{self.calib_proposal_path}"
         session = self.calib[leg]
         try:
-            return session.report(joints), note
+            return session.report(joints, p_max_by_joint=self._calib_p_max()), note
         except (KeyError, TypeError, ValueError, IndexError) as exc:   # a malformed joint entry in the proposal
-            return session.report({}), f"提案檔格式錯誤（{leg}）：{type(exc).__name__}: {exc}"
+            return session.report({}, p_max_by_joint=self._calib_p_max()), f"提案檔格式錯誤（{leg}）：{type(exc).__name__}: {exc}"
 
     def calib_set_leg(self, leg: str) -> None:
         """Switching leg stops recording: the other leg is standing still and would get a fake (zero-width) travel."""

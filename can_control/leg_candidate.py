@@ -23,12 +23,13 @@ No CAN, no ROS, no change to ``config/motors.json``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from dataclasses import replace
 from pathlib import Path
 
-from can_control.hmi.calibrate import CalibrationSession, _finite, is_bench_source
+from can_control.hmi.calibrate import NEAR_P_MAX_RAD, CalibrationSession, _finite, is_bench_source
 from can_control.motor_model import MotorConfig, MotorModelError, load_motor_configs, save_motor_configs
 
 LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
@@ -39,7 +40,6 @@ UNVERIFIED_FLAGS = frozenset({"NO_REFERENCE", "NO_DIRECTION", "DIRECTION_NOT_MEA
 # OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT is a warning, not a blocker (operator decision 2026-10-04): the effective limit is
 # still the proposal intersected with the measured travel; a URDF narrower than the real joint says the model is off.
 WARNING_FLAGS = frozenset({"OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT", "OBSERVED_TRAVEL_INSIDE_PROPOSAL"})
-NEAR_P_MAX_RAD = 0.3  # a reference or stop this close to the drive's +-mit_p_max may have wrapped (drive behaviour UNKNOWN)
 
 
 MAX_MARGIN_DEG = 45.0  # a larger margin means the proposal or the sweep is wrong, not that the joint is safer
@@ -204,14 +204,20 @@ def main(argv: list[str] | None = None) -> int:
     for existing in (out, notes_out):
         if existing.exists():
             raise SystemExit(f"{existing} already exists; move or delete it first (a reviewed candidate is never overwritten)")
-    raw = json.loads(args.calibration.read_text(encoding="utf-8"))
+    sources = {}
+    for label, path in (("calibration", args.calibration), ("proposal", args.proposal), ("base", args.base)):
+        data = path.read_bytes()
+        sources[label] = {"path": str(path.resolve()), "sha256": hashlib.sha256(data).hexdigest()}
+        if label == "calibration":
+            raw = json.loads(data.decode("utf-8"))
+        elif label == "proposal":
+            proposal = json.loads(data.decode("utf-8"))
     if raw.get("gui_source", "ROS") != "ROS":
         raise SystemExit(f"the calibration file came from the {raw['gui_source']} GUI source, not a bench capture")
     try:
         session = CalibrationSession.from_dict(raw)
     except (KeyError, TypeError, ValueError) as exc:
         raise SystemExit(f"calibration file refused: {type(exc).__name__}: {exc}")
-    proposal = json.loads(args.proposal.read_text(encoding="utf-8"))
     try:
         configs, notes = build_candidate(load_motor_configs(args.base), session, proposal, args.leg,
                                          margin_deg=args.margin_deg, allow_sim_only=args.allow_sim_only,
@@ -219,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
                                          confirm_copied_limits=args.confirm_copied_limits)
     except CandidateError as exc:
         raise SystemExit(f"candidate not written: {exc}")
+    notes["sources"] = sources   # which files this candidate was built from (the operator can check them later)
     save_motor_configs(out, configs)
     notes_out.write_text(json.dumps(notes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {out} and {notes_out}")
