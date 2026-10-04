@@ -222,6 +222,12 @@ class MotorManager:
         self._require_online_supported(record)
         if not record.config.enabled_in_config:
             raise MotorManagerError("motor slot is disabled in config")
+        if not record.config.mapping_confirmed:
+            raise MotorManagerError("mapping_confirmed is false")
+        missing = [name for name in ("min_position", "max_position", "max_velocity", "max_torque", "max_kp", "max_kd")
+                   if getattr(record.config, name) is None]
+        if missing:
+            raise MotorManagerError(f"safety limits not configured: {', '.join(missing)}")
         if record.config.mit_limits is None:
             raise MotorManagerError("MIT ranges (07-23/24/25) have not been configured")
         if record.state.fault_latched or record.state.error_code != 0:

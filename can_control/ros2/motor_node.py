@@ -366,6 +366,18 @@ class MotorDriverNode(Node):
             torque_ff=message.torque_ff,
         )
 
+    @staticmethod
+    def _release_message(status: str, head: str) -> str:
+        text = {
+            "mock": "mock backend, no physical CAN frame was sent.",
+            "sent": "FD (Exit Motor Mode) sent.",
+            "pending": "FD 未送出 (send failed, retried at 10 Hz until it goes out); watch /diagnostics fd_pending_ids.",
+            "bus_not_ready": "FD 未送出: CAN bus is not transmit-ready; FD goes out when the bus is ERROR-ACTIVE again "
+                             "(/diagnostics armed_ids lists IDs still owing FD). Use the physical E-stop if hardware must stop.",
+            "blocked_by_policy": "FD 未送出: RX_ONLY policy blocked all CAN TX. Use the physical E-stop if hardware must stop.",
+        }[status]
+        return f"{head}; {text}"
+
     def _set_enable(self, request: SetMotorEnable.Request, response: SetMotorEnable.Response):
         try:
             if request.enable:
@@ -373,14 +385,7 @@ class MotorDriverNode(Node):
                 response.message = "Enable requested; actual servo state is not reported by MIT feedback."
             else:
                 self.runtime.disable_motor(request.joint_name)
-                if self.backend == "socketcan" and self.runtime.tx_policy == "RX_ONLY":
-                    response.message = (
-                        "Requested state cleared; RX_ONLY policy blocked all CAN TX, so no FD disable was sent."
-                    )
-                elif self.backend == "mock":
-                    response.message = "Mock requested state cleared; no physical CAN frame was sent."
-                else:
-                    response.message = "Disable requested; best-effort MIT Exit Motor Mode is subject to bus readiness."
+                response.message = self._release_message(self.runtime.release_status(request.joint_name), "Disable")
             response.success = True
         except (MotorRuntimeError, ValueError) as exc:
             response.success = False
@@ -391,15 +396,7 @@ class MotorDriverNode(Node):
         try:
             if request.stop:
                 self.runtime.emergency_stop()
-                if self.backend == "mock":
-                    response.message = "Mock software E-stop latched and targets cleared; no physical CAN frame was sent."
-                elif self.runtime.tx_policy == "RX_ONLY":
-                    response.message = (
-                        "Software E-stop latched and targets cleared; RX_ONLY policy blocked all CAN TX, "
-                        "so no FD disable was sent. Use the physical E-stop if hardware must stop."
-                    )
-                else:
-                    response.message = "Software E-stop latched, targets cleared, best-effort FD disable requested."
+                response.message = self._release_message(self.runtime.release_status(), "Software E-stop latched, targets cleared")
             else:
                 self.runtime.reset_estop()
                 response.message = "Software E-stop reset; motors remain disabled."
@@ -691,6 +688,8 @@ class MotorDriverNode(Node):
             KeyValue(key="scheduler_running", value=str(metrics.scheduler_running).lower()),
             KeyValue(key="scheduler_faults", value=str(metrics.scheduler_faults)),
             KeyValue(key="fd_pending_ids", value=",".join(f"{i:#04x}" for i in metrics.fd_pending_ids) or "none"),
+            KeyValue(key="armed_ids", value=",".join(f"{i:#04x}" for i in metrics.armed_ids) or "none"),
+            KeyValue(key="transmit_ready", value=str(metrics.transmit_ready).lower()),
             KeyValue(key="enable_keepalive_hz", value=f"{self.runtime.keepalive_hz:g}"),
             KeyValue(key="rejected_commands", value=str(self._command_rejections)),
         ]

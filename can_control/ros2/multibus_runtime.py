@@ -263,6 +263,14 @@ class MultiBusMotorRuntime:
     def disable_motor(self, joint_name: str) -> None:
         self.buses[self._bus_of_joint(joint_name)].disable_motor(joint_name)
 
+    _RELEASE_RANK = ("sent", "mock", "pending", "bus_not_ready", "blocked_by_policy")
+
+    def release_status(self, joint_name: str | None = None) -> str:
+        """Worst release outcome over the joint's bus (or every bus when no joint is given, E-stop reaches all of them)."""
+
+        names = [self._bus_of_joint(joint_name)] if joint_name else list(self.buses)
+        return max((self.buses[n].release_status() for n in names), key=self._RELEASE_RANK.index, default="sent")
+
     # ---------------------------------------------------------------- fan-out
     def emergency_stop(self) -> None:
         """Latch the E-stop on every bus even if one bus raises."""
@@ -389,6 +397,7 @@ class MultiBusMotorRuntime:
             scheduler_running=all(m.scheduler_running for m in considered),
             scheduler_faults=sum(m.scheduler_faults for m in per_bus.values()),
             fd_pending_ids=tuple(sorted({i for m in per_bus.values() for i in m.fd_pending_ids})),
+            armed_ids=tuple(sorted({i for m in per_bus.values() for i in m.armed_ids})),
         )
 
 

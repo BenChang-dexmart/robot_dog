@@ -48,6 +48,7 @@ class RuntimeMetrics:
     scheduler_running: bool
     scheduler_faults: int
     fd_pending_ids: tuple[int, ...] = ()   # FD that failed to go out and is still being retried
+    armed_ids: tuple[int, ...] = ()        # IDs sent FC with no successful FD since (the drive may hold torque)
 
 
 class MitMotorRuntime:
@@ -128,6 +129,7 @@ class MitMotorRuntime:
         # Motors that got an FC and no FD since. Whoever clears requested_enable (stale feedback in a status
         # read, a stale command check, a bus fault), the scheduler still owes these an FD (2026-10-04, C2).
         self._armed: set[int] = set()
+        self._last_explicit_fd: dict[int, float] = {}   # rate limit of explicit Disable FD, see _explicit_exit_locked
         self._rx_total = 0
         self._tx_total = 0
         self._malformed_rx = 0
@@ -326,7 +328,37 @@ class MitMotorRuntime:
             self.manager.request_disable(record.config.slot_index)
             self._command_updated.pop(record.config.slot_index, None)
             if self.backend == "socketcan" and record.config.runtime_supported:
-                self._send_exit_locked(record.config.motor_id)
+                self._explicit_exit_locked(record.config.motor_id)
+
+    def release_status(self, joint_name: str | None = None) -> str:
+        """What an explicit Disable/E-stop could do on the wire right now (for the reply text)."""
+
+        with self._lock:
+            if self.backend != "socketcan":
+                return "mock"
+            if self.tx_policy == "RX_ONLY":
+                return "blocked_by_policy"
+            if not self._transmit_ready:
+                return "bus_not_ready"
+            return "pending" if self._fd_pending else "sent"
+
+    def _explicit_exit_locked(self, motor_id: int | None) -> None:
+        """FD for an explicit operator release.
+
+        Not coalesced with an earlier FD (the drive may be enabled again), but at most 10 Hz per ID: a GUI hold that
+        re-stages a DISABLED command at 20 Hz must not flood the bus. A release that cannot go out now (bus not
+        ready) is owed: the ID is armed, so the scheduler sends the FD when the bus is ERROR-ACTIVE again.
+        """
+
+        if motor_id is None:
+            return
+        now = self._clock()
+        if now - self._last_explicit_fd.get(motor_id, -1e9) >= 0.1:
+            self._last_explicit_fd[motor_id] = now
+            self._last_disabled.discard(motor_id)
+        if not self._transmit_ready and self.tx_policy != "RX_ONLY":
+            self._armed.add(motor_id)
+        self._send_exit_locked(motor_id)
 
     def apply_command(self, joint_name: str, command: MotorCommand) -> None:
         """Validate at the core safety boundary and stage for the cyclic worker."""
@@ -337,7 +369,7 @@ class MitMotorRuntime:
                 self.manager.request_disable(record.config.slot_index)
                 self._command_updated.pop(record.config.slot_index, None)
                 if self.backend == "socketcan" and record.config.runtime_supported:
-                    self._send_exit_locked(record.config.motor_id)
+                    self._explicit_exit_locked(record.config.motor_id)
                 return
             if self.backend == "socketcan" and self.tx_policy != "MOTION":
                 raise MotorRuntimeError(f"movement is blocked by {self.tx_policy} TX policy")
@@ -556,6 +588,7 @@ class MitMotorRuntime:
                 scheduler_running=self.backend == "socketcan" and self._running.is_set(),
                 scheduler_faults=self._scheduler_faults,
                 fd_pending_ids=tuple(sorted(self._fd_pending)),
+                armed_ids=tuple(sorted(self._armed)),
             )
 
     def step_scheduler_once(self, *, now: float | None = None) -> int:

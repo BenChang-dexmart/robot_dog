@@ -182,6 +182,8 @@ def validate_motor_command(
             raise PanelSafetyError("position safety limit exceeded")
 
     if command.mode is ControlMode.VELOCITY:
+        if command.kp != 0.0:
+            raise PanelSafetyError("kp must be 0 in VELOCITY mode (a position term would bypass the range check)")
         # A velocity target has no position bound of its own (Kp is typically 0), so the raw
         # safety range is enforced against the latest feedback instead. The runtime scheduler
         # re-validates every cycle, so a held velocity command stops at the boundary.
