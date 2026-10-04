@@ -126,8 +126,9 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             row["flags"].append("NEAR_P_MAX")
         blockers = sorted(set(row["flags"]) & UNVERIFIED_FLAGS) + (["LIMITS_FROM_SIMULATION_ONLY"] if source.startswith("URDF") else [])
         if (name in enable or mapping_confirmed) and blockers:
-            raise CandidateError(f"{name}: enabled_in_config / mapping_confirmed refused while {', '.join(blockers)}; "
-                                 "measure it on the bench first")
+            hint = ("the joint sits within NEAR_P_MAX_RAD of the drive's +-mit_p_max; find out whether the drive wraps or "
+                    "saturates there before trusting this sweep" if "NEAR_P_MAX" in blockers else "measure it on the bench first")
+            raise CandidateError(f"{name}: enabled_in_config / mapping_confirmed refused while {', '.join(blockers)}; {hint}")
         raw = sorted((c.zero_offset + c.direction * limit[0], c.zero_offset + c.direction * limit[1]))
         field_source = {}
         fields = {}
@@ -225,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         print("WARNING: " + notes["warning"] + " -- the operator confirms or edits them.")
     for name, j in notes["joints"].items():
         if j["unverified"] or j["copied_limit_fields"]:
+            if j["warnings"]:
+                print(f"WARNING {name}: {', '.join(j['warnings'])} (recorded, not blocking)")
             print(f"NOTE {name}: unverified ({', '.join(j['unverified']) or '-'}); limits copied from another slot "
                   f"({', '.join(j['copied_limit_fields']) or '-'}); enabled_in_config={j['enabled_by_operator_flag']}.")
     return 0

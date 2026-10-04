@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FENCE_TEST = "tests/test_tx_policy_fence.py"
 FENCE_FILES = (
     "can_control/fence_stamp.py",
+    "can_control/interface_status.py",   # its can_state / listen_only decide the TX interlock
     "can_control/mit_codec.py",
     "can_control/motor_manager.py",   # Enable gate and command validation live here, not only in the runtime
     "can_control/motor_model.py",

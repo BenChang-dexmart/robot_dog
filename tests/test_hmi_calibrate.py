@@ -566,6 +566,25 @@ def test_a_raw_jump_larger_than_pi_marks_the_joint_wrap_suspect_and_blocks_it():
         build_candidate(base_configs(), s, PROPOSAL, "RR", mapping_confirmed=True)
 
 
+def test_clear_travel_also_clears_the_wrap_evidence_but_keeps_pose_and_direction():
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    s.observe({"RR_calf": view(0.1 + 0.7)})
+    s.observe({"RR_calf": view(0.1 + 0.7 - 3.3)})
+    assert s.joints["RR_calf"].wrap_suspect
+    s.clear_travel()
+    c = s.joints["RR_calf"]
+    assert not c.wrap_suspect and c.last_p is None and c.p_min is None and c.p_max is None
+    assert c.ref_p is not None and c.direction_source == "MEASURED"
+    assert "WRAP_SUSPECT" not in s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]["RR_calf"]["flags"]
+
+
+def test_a_non_boolean_wrap_suspect_in_a_session_file_is_refused():
+    data = json.loads(full_session().dumps())
+    data["joints"]["RR_hip"]["wrap_suspect"] = 1
+    with pytest.raises(ValueError, match="wrap_suspect"):
+        CalibrationSession.from_dict(data)
+
+
 def test_a_direction_measurement_that_jumps_more_than_pi_is_wrap_suspect():
     s = full_session(direction=1, span=(-0.7, 0.7))
     assert s.capture_positive("RR_hip", {"RR_hip": view(0.1 + 3.3)}) == "OK"

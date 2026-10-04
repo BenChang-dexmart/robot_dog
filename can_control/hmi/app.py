@@ -980,7 +980,7 @@ CALIB_FLAGS = {   # calibrate.CalibrationSession.report flag -> plain words (the
     "OBSERVED_TRAVEL_INSIDE_PROPOSAL": "實測比提案窄",
     "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT": "實測超出 URDF 限位",
     "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE": "有效限位不含站立姿勢",
-    "WRAP_SUSPECT": "原始位置跳超過 180°：可能在 ±p_max 繞回，方向與行程不可信",
+    "WRAP_SUSPECT": "原始位置跳超過 180°：可能在 ±p_max 繞回，方向與行程不可信；按「清除行程」後重掃（也重量方向）",
 }
 CALIB_OUTCOME = {"NO_REFERENCE": "先按「擷取站立姿勢」",
                  "NO_FEEDBACK": "沒有新鮮的原始回授（或 driver 已套用標定）",
@@ -2484,9 +2484,8 @@ class MainWindow(QMainWindow):
 
     def calib_clear(self) -> None:
         leg = self.calib_leg
-        for c in self.calib[leg].joints.values():
-            c.p_min = c.p_max = None
-        self.calib_result = f"{leg} 行程已清除（站立姿勢與方向保留）"
+        self.calib[leg].clear_travel()
+        self.calib_result = f"{leg} 行程已清除（站立姿勢與方向保留；繞回疑慮一併清除，重掃一次）"
         self.event_signal.emit({"event": "calib_clear", "service": "校準・清除行程", "success": True, "origin": "GUI",
                                 "message": self.calib_result, "leg": leg})
         self.refresh()

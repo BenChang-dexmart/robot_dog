@@ -273,5 +273,6 @@ def test_imu_rx_thread_failure_is_sticky_and_reported_as_error(harness, monkeypa
     def sticky_error():
         return [s for s in harness.diagnostics if s.name == "dexmart/hi14_canopen" and s.level == DiagnosticStatus.ERROR]
     assert _wait_for(sticky_error)
-    status = sticky_error()[0]
+    assert imu._rx_failed                                          # the flag itself, not only a message that may predate clear()
+    status = sticky_error()[-1]
     assert "restart" in status.message and "bus vanished" in status.message

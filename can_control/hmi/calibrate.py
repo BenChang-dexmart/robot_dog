@@ -95,8 +95,15 @@ class CalibrationSession:
             self.joints[name] = JointCalib(name, direction=d, direction_source=None if d is None else "DERIVED_UNVERIFIED")
 
     def has_data(self) -> bool:
-        return any(c.ref_p is not None or c.p_min is not None or c.p_max is not None
-                   or c.direction_source == "MEASURED" for c in self.joints.values())
+        return any(c.ref_p is not None or c.p_min is not None or c.p_max is not None or c.wrap_suspect
+                   or c.last_p is not None or c.direction_source == "MEASURED" for c in self.joints.values())
+
+    def clear_travel(self) -> None:
+        """Forget the sweep (p_min/p_max) and the wrap evidence that came with it; the stand pose and the direction stay.
+        The operator's way back after a wrapped or power-cycled sweep without restarting the GUI."""
+        for c in self.joints.values():
+            c.p_min = c.p_max = None
+            c.wrap_suspect, c.last_p = False, None
 
     def reset_data(self) -> None:
         """Forget every capture (stand pose, travel, measured direction); derived directions come back."""
@@ -207,7 +214,10 @@ class CalibrationSession:
             if c.ref_q is None:
                 raise ValueError(f"{name}.ref_q: missing")
             c.direction, c.direction_source = item["direction"], item["direction_source"]
-            c.wrap_suspect = item.get("wrap_suspect") is True
+            wrap = item.get("wrap_suspect", False)
+            if not isinstance(wrap, bool):
+                raise ValueError(f"{name}.wrap_suspect: not a boolean ({wrap!r})")
+            c.wrap_suspect = wrap
             c.skipped_frame_active = bool(item.get("skipped_frame_active", False))
             if c.direction not in (None, -1, 1):
                 raise ValueError(f"{name}: direction must be -1 or 1")
