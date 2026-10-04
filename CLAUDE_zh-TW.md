@@ -49,7 +49,7 @@
 `.claude/hooks/can_guard.py` 是實作安全規則的 PreToolUse 防護（永不回 allow；任何內部錯誤 → ask；稽核紀錄 `~/.local/state/dexmart/guard.jsonl`）。全域的 `~/claude-harness-v2` 在任何目錄都執行同一份 guard。hook、skill 與 TX 圍籬檔案清單、guard 完整的 deny／ask 清單與 guard 測試：`docs/HARNESS.md`（英文）。
 
 已知限制——harness 是防護層，不是安全系統本身：
-- 本檔與 `.claude/settings.json` 只有在本目錄啟動 `claude` 時才會載入（上層 `Dexmart/` 或子目錄不會）；`.claude/settings.local.json` 從 git 根目錄（`Dexmart/`）載入。
+- 本檔與 `.claude/settings.json` 只有在本目錄啟動 `claude` 時才會載入（上層 `Dexmart/` 或子目錄不會）；`.claude/settings.local.json` 是本 repo 自己的本機檔（2026-10-03 拆分後 robot_dog 自己就是 git 根；該檔以 `.git/info/exclude` 排除、不追蹤），同樣只從這裡載入。
 - guard 看得到指令文字，以及指令直接指名的腳本與 `python -m` 模組；不追 import，也看不到產生出來的程式碼。若 hook 本身無法執行，只剩備援 `deny` 規則。
 - 修改 harness（`.claude/`、`~/.claude` 設定、`~/claude-harness*`）一定跳提示；auto 模式的分類器會拒絕 Claude 自己修改 harness（`[Self-Modification]`），除非操作員明確要求。
 - 真正的安全邊界是程式碼層的 TX 圍籬（預設 `RX_ONLY`；`FD_ONLY` 只放行 FD）、fence stamp 與實體 E-stop。

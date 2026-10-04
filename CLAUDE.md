@@ -47,7 +47,7 @@ Operator policy of 2026-09-30 (`docs/PROJECT_MEMORY.md`): only signals that can 
 `.claude/hooks/can_guard.py` is the PreToolUse guard that implements the Safety rules (never returns allow; any internal error → ask; audit log `~/.local/state/dexmart/guard.jsonl`). The global `~/claude-harness-v2` runs the same guard from any directory. Hook, skill and TX-fence file inventory, the guard's full deny/ask list and the guard tests: `docs/HARNESS.md`.
 
 Known limits — the harness is a guard layer, not the safety system:
-- This file and `.claude/settings.json` load only when `claude` starts in this directory (not in the parent `Dexmart/` or a subdirectory); `.claude/settings.local.json` loads from the git root (`Dexmart/`).
+- This file and `.claude/settings.json` load only when `claude` starts in this directory (not in the parent `Dexmart/` or a subdirectory); `.claude/settings.local.json` is this repo's own local file (robot_dog has been its own git root since the 2026-10-03 split; the file is untracked via `.git/info/exclude`), so it also loads only from here.
 - The guard sees command text plus the scripts and `python -m` modules a command names; it does not follow imports or generated code. If the hook cannot run, only the backup `deny` rules remain.
 - Edits to the harness (`.claude/`, `~/.claude` settings, `~/claude-harness*`) always prompt; the auto-mode classifier refuses Claude's own harness changes (`[Self-Modification]`) unless the operator explicitly asks.
 - The real safety boundary is the code-level TX fence (`RX_ONLY` default, `FD_ONLY` passes only FD), the fence stamp and the physical E-stop.
