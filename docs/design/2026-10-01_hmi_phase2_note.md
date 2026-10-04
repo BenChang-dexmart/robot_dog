@@ -286,3 +286,37 @@ ROS 來源：一個 `SingleThreadedExecutor` 執行緒；20 Hz 斜坡＋`Command
 - 標定來源（driver 經 IDL 回報，或 GUI 讀檔）與 driver 座標是否已套用標定（§18.2）：待之後 driver／IDL 任務。
 - 多顆同步的 MOCK 截圖用的是截圖專用的模擬設定（`screens.CommissionedSim`：複製 slot 6 的限位、虛構標定），不代表任何 slot 的真實值。
 - 姿勢檔目前不記 driver 限位；載入時 URDF 範圍外的值夾住並寫出，driver 限位外的值在送出時夾住並標「＊」。
+
+## 19. 校準頁（2026-10-04；**全部 mock／離線**）
+
+**目的：** 週一台架：操作員用手把一條腿擺到站立姿勢（`stand_q_rad`，目前＝URDF 零位 0／0／0）、量每顆的方向、用手掃過全行程，GUI 只讀回授、存成報告，交給 `can_control/leg_candidate.py` 產生候選設定（操作員審過才手動複製；`config/motors.json` 不碰）。邏輯在 `can_control/hmi/calibrate.py`（已有測試，頁面不改它的行為）。
+
+**任務與優先序：** 層級 1＝這頁不送命令、馬達出力時不要用手掃、資料是否新鮮、driver 是否已套用標定；層級 2＝三顆關節的目前 p、站立 p、方向（來源）、實測範圍；層級 3＝模擬提案、有效限位、旗標、存檔路徑與下一步指令。
+
+**版面（左導覽「校準」，診斷與 IMU 之間）：** 上方一列＝腿（RR｜RL，分段鈕）＋狀態晶片（唯讀、記錄中、資料來源）；左卡＝五步說明＋中性提醒晶片（橙色只留給「馬達可能出力」提示列，DESIGN.md §3）；右卡＝動作（擷取站立姿勢、記錄行程開／關、清除行程、儲存）與結果／停用原因；下方卡＝每顆一列的表（含「量方向」）。整頁放在捲動區內（同診斷頁），1280×720 不裁切。
+
+**狀態：**
+
+| 狀態 | 判斷 | 畫面 |
+|---|---|---|
+| 沒有新鮮回授 | `/motor_status` 超過 0.5 s 沒更新（`fresh_status()`），或該關節 `MotorView.fresh` 為假 | 晶片 `stale`；目前 p 顯示「--」；擷取站立姿勢、量方向停用並寫出原因（不用快取的舊狀態） |
+| driver 已套用標定 | 該腿任一關節 `frame_active` | caution 提示列「此關節 driver 已套用標定，位置不是原始 p，無法在這頁校準」；該列目前 p 顯示「--」 |
+| 馬達可能出力 | GUI 自己在出力（單顆／姿勢），或 driver 回報該腿任一關節 `requested_enable` 或暫存命令 | 橙色提示「不要用手掃」；記錄行程暫停（不把命令造成的運動當成行程） |
+| 提案檔不存在／讀取失敗／沒有這條腿 | 每次進入本頁重讀 | 提案、有效限位欄「--」＋一行說明（錯誤原文） |
+| 已存檔 | 寫出 `.json`＋`.txt` | 顯示路徑與下一步指令（可選取，不執行） |
+
+**安全：** 頁面不呼叫 `send_enable`／`send_command`／`send_estop`／`send_poll`，沒有快捷鍵；Esc／F12 照舊。換頁照舊釋放出力。離開本頁不清除校準資料；關窗不刪已存檔案。
+
+**視覺：** 只用現有元件與 token（`card`、`Segmented`、`Chip`、caution 提示列、`theme.number_font`）；新增一個導覽圖示 `calib`（量角器，24 px 描邊，同其他圖示）。缺值顯示「--」（照規格；其他頁用「—」）。
+
+### 19.1 實作結果（2026-10-04；**全部 mock／離線**，沒有 CAN、沒有 driver、沒有 ROS 節點）
+
+- **程式：** `app.py`（`CalibPage`、`MainWindow.calib_*`／`_refresh_calib`、`NavRail.ITEMS` 加「校準」、`MainWindow(calib_proposal=…)` 可注入提案檔路徑、`calib_saved` 在回覆列顯示「已存檔」）、`theme.py`（圖示 `calib`）、`screens.py`（`--only calib`、`--calib-proposal`、截圖專用 `FramedSim`）。`calibrate.py` 由協調者另外改了：session 有 `backend`／`interface`（頁面在每次擷取與記錄時從最新的 `/motor_status` 原文填入；**來源換了就清掉先前的零位、方向與行程**）、重抓零位時抓不到的關節丟掉舊零點、`skipped_frame_active` 跟最新狀態、`category` 跟 backend。存檔 `.txt` 標頭同樣跟 backend（MOCK 或非 SOCKETCAN 寫「不是台架量測」）。
+- **行為細節：** 換腿會關掉「記錄行程」（靜止的另一條腿會被記成零寬行程）；GUI 出力中或 driver 回報該腿 `requested_enable`／暫存命令時，記錄暫停並顯示橙色提示；存檔用 `open("x")`，不覆寫；MOCK／非 ROS 來源存的 JSON 會加 `gui_source` 並把 `category` 改成 simulated data，`.txt` 標「模擬資料，不是台架量測」。
+- **測試：** `tests/test_hmi_calibrate_page.py`（offscreen，10 項）：導覽位置、擷取／量方向／記錄與表格內容、舊狀態不擷取且畫面寫出、`frame_active` 提示與不擷取、driver 回報 Enable 時暫停記錄、存檔兩個檔案＋日誌＋下一步指令、MOCK 存成 `backend: MOCK`、頁面不呼叫任何 `send_*`、提案檔不存在／壞檔／格式錯誤／缺腿、換腿保留資料並關記錄。
+- **截圖（`docs/design/screens/cal_*.png`，MOCK）：** `python3 -m can_control.hmi.screens OUT --log-dir DIR --only calib --calib-proposal <提案檔>`；強制深色比對 `None`。兩輪看圖修正：旗標欄太窄換成三行（縮短表頭與旗標文字）、下一步指令擠高動作卡（移到表格下方全寬）、表格說明改成 (i) 提示、斷線時晶片仍寫「記錄行程中」（改「記錄中・等待新鮮回授」）、換腿後靜止的腿被記成行程（換腿關記錄）。
+- **已知：** 1280×720 出現 driver Enable 提示列時，下一步指令要往下捲（整頁在捲動區內）。純 `SimSource` 不會設 `frame_active`，提示列只在截圖專用 `FramedSim` 與測試裡出現。
+
+### 19.2 參考姿勢改成站立姿勢（2026-10-04 晚；mock／離線）
+
+操作員要求週一「把腿用到站立，和模擬站立角度比對再修正」。`calibrate.py`：`zero_p` 改名 `ref_p`，每顆加 `ref_q`（那個姿勢的 URDF 關節角），`zero_offset ＝ ref_p − direction × ref_q`（要有方向）；`capture_zero` 改 `capture_reference(views, ref_q)`；schema 1→2（舊檔拒收）；旗標 `NO_ZERO`→`NO_REFERENCE`、`EFFECTIVE_LIMIT_EXCLUDES_ZERO`→`EFFECTIVE_LIMIT_EXCLUDES_REFERENCE`（有效限位要包住站立角度，不再是 0）。頁面：按鈕「擷取站立姿勢」，站立角度從提案檔 `stand_q_rad` 讀，步驟卡第 1 步動態顯示；提案檔沒有站立角度就拒絕擷取並寫原因。`leg_candidate.py` 用 `zero_offset` 屬性換算原始限位。站立角度目前＝0（見 `docs/design/2026-10-04_urdf_sim_limits.md` §6），所以和先前零位流程的數字相同，但程式支援任何站立角度。截圖 `docs/design/screens/cal_*.png` 已用新版重拍（mock，`--calib-proposal config/motors.urdf_limits_proposal.json`，深色比對 `None`）。 檢查與審查見 HANDOFF。

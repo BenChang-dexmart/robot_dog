@@ -1,0 +1,373 @@
+"""Offline: bench calibration against the URDF zero pose and the candidate config built from it (mock/offline).
+
+No CAN, no ROS. The numbers are synthetic; they check the arithmetic and the fail-closed rules, not any real leg.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+
+import pytest
+
+from can_control.hmi.calibrate import CalibrationSession, format_report
+from can_control.hmi.model import MotorView
+from can_control.leg_candidate import CandidateError, build_candidate
+from can_control.motor_model import MotorConfig, default_motor_configs, validate_motor_configs
+
+JOINTS = ("RR_hip", "RR_thigh", "RR_calf")
+REF0 = {n: 0.0 for n in JOINTS}   # reference pose = q 0: the old zero-pose numbers stay valid
+PROPOSAL = {"legs": {"RR": {"joints": {
+    "RR_hip": {"stand_q_rad": 0.0, "urdf_limit_rad": [-1.5708, 1.5708], "proposed_q_limit_rad": [-1.0, 1.2]},
+    "RR_thigh": {"stand_q_rad": 0.0, "urdf_limit_rad": [-1.5708, 0.7854], "proposed_q_limit_rad": [-0.6, 0.5]},
+    "RR_calf": {"stand_q_rad": 0.0, "urdf_limit_rad": [-1.0821, 1.0821], "proposed_q_limit_rad": [-0.9, 0.9]},
+}}}}
+
+
+def view(position, *, fresh=True, frame=False) -> MotorView:
+    return MotorView(slot_index=1, joint_name="x", motor_id=1, enabled_in_config=False, state="ONLINE", online=fresh,
+                     feedback_valid=fresh, feedback_stale=not fresh, feedback_age=0.01, requested_enable=False,
+                     fault=False, error_code=0, error_text="", position=position if fresh else None,
+                     frame_active=frame)
+
+
+def views(**p):
+    return {n: view(v) for n, v in p.items()}
+
+
+def session(direction=None, backend="SOCKETCAN"):
+    return CalibrationSession(JOINTS, direction, backend=backend, interface="can0")
+
+
+def sweep(s, name, lo, hi, others):
+    for p in (lo, hi):
+        s.observe({**others, name: view(p)})
+
+
+def test_zero_is_captured_only_for_fresh_joints_without_an_active_frame():
+    s = session()
+    done = s.capture_reference({"RR_hip": view(0.5), "RR_thigh": view(0.5, fresh=False), "RR_calf": view(0.5, frame=True)}, REF0)
+    assert done == {"RR_hip": True, "RR_thigh": False, "RR_calf": False}
+    assert s.joints["RR_hip"].ref_p == 0.5 and s.joints["RR_thigh"].ref_p is None
+    assert s.joints["RR_calf"].skipped_frame_active
+
+
+def test_direction_is_measured_from_the_positive_move_and_a_small_move_is_refused():
+    s = session({"RR_hip": -1})
+    s.capture_reference(views(RR_hip=0.2), REF0)
+    assert s.joints["RR_hip"].direction_source == "DERIVED_UNVERIFIED"
+    assert s.capture_positive("RR_hip", views(RR_hip=0.21)) == "TOO_SMALL"
+    assert s.joints["RR_hip"].direction_source == "DERIVED_UNVERIFIED"
+    assert s.capture_positive("RR_hip", views(RR_hip=0.6)) == "OK"
+    assert (s.joints["RR_hip"].direction, s.joints["RR_hip"].direction_source) == (1, "MEASURED")
+    assert s.capture_positive("RR_calf", views(RR_calf=1.0)) == "NO_REFERENCE"
+    assert s.capture_positive("RR_thigh", {"RR_thigh": view(1.0, fresh=False)}) == "NO_REFERENCE"
+
+
+def test_observe_keeps_the_raw_min_and_max_and_ignores_stale_or_framed_joints():
+    s = session()
+    s.observe(views(RR_hip=0.3))
+    s.observe(views(RR_hip=-0.4))
+    s.observe({"RR_hip": view(5.0, fresh=False), "RR_thigh": view(9.0, frame=True)})
+    assert (s.joints["RR_hip"].p_min, s.joints["RR_hip"].p_max) == (-0.4, 0.3)
+    assert s.joints["RR_thigh"].p_min is None
+
+
+def full_session(direction=-1, zero=0.1, span=(-1.4, 1.3)):
+    s = session()
+    s.capture_reference({n: view(zero) for n in JOINTS}, REF0)
+    for n in JOINTS:
+        s.joints[n].direction, s.joints[n].direction_source = direction, "MEASURED"
+        s.observe({n: view(zero + span[0])})
+        s.observe({n: view(zero + span[1])})
+    return s
+
+
+def test_report_converts_the_travel_to_q_and_intersects_with_the_proposal():
+    s = full_session(direction=-1)
+    r = s.report(PROPOSAL["legs"]["RR"]["joints"], margin_deg=5)["joints"]["RR_hip"]
+    # q = -(p - 0.1); p travel [-1.3, 1.4] -> q [1.4, -1.3], ordered low/high
+    assert r["observed_q_rad"] == [-1.3, 1.4]
+    margin = math.radians(5)
+    lo, hi = r["effective_q_limit_rad"]
+    assert lo == pytest.approx(max(-1.0, r["observed_q_rad"][0] + margin), abs=1e-4)
+    assert hi == pytest.approx(min(1.2, r["observed_q_rad"][1] - margin), abs=1e-4)
+    assert r["flags"] == []
+
+
+def test_report_flags_a_mechanical_stop_inside_the_simulated_limit():
+    s = full_session(direction=1, span=(-0.3, 0.3))
+    r = s.report(PROPOSAL["legs"]["RR"]["joints"], margin_deg=5)["joints"]["RR_calf"]
+    assert "OBSERVED_TRAVEL_INSIDE_PROPOSAL" in r["flags"]
+    lo, hi = r["effective_q_limit_rad"]
+    assert lo == pytest.approx(-0.3 + math.radians(5), abs=1e-4) and hi == pytest.approx(0.3 - math.radians(5), abs=1e-4)
+
+
+def test_report_never_fabricates_a_limit_from_missing_data():
+    s = session({"RR_hip": 1})
+    s.capture_reference(views(RR_hip=0.0), REF0)
+    r = s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]
+    assert r["RR_hip"]["effective_q_limit_rad"] is None and "NO_TRAVEL" in r["RR_hip"]["flags"]
+    assert "DIRECTION_NOT_MEASURED" in r["RR_hip"]["flags"]
+    assert {"NO_REFERENCE", "NO_DIRECTION", "NO_TRAVEL"} <= set(r["RR_thigh"]["flags"])
+    assert "RR_thigh" in format_report(s.report(PROPOSAL["legs"]["RR"]["joints"]))
+
+
+def test_a_short_sweep_is_flagged():
+    s = full_session(span=(-0.05, 0.05))
+    assert "SHORT_TRAVEL" in s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]["RR_hip"]["flags"]
+
+
+def test_session_round_trips_through_json():
+    s = full_session()
+    again = CalibrationSession.from_dict(json.loads(s.dumps()))
+    assert again.joints == s.joints
+    with pytest.raises(ValueError):
+        CalibrationSession.from_dict({"schema": 1, "joints": {}})
+
+
+def base_configs():
+    cfgs = {c.slot_index: c for c in default_motor_configs()}
+    for slot, name, mid in ((1, "RR_hip", 1), (2, "RR_thigh", 2), (3, "RR_calf", 3), (6, "FR_calf", 6)):
+        cfgs[slot] = MotorConfig(slot_index=slot, joint_name=name, motor_id=mid, mit_p_max=12.5, mit_v_max=65.0, mit_t_max=18.0)
+    cfgs[6] = MotorConfig(slot_index=6, joint_name="FR_calf", motor_id=6, min_position=-1.02, max_position=0.29,
+                          max_velocity=1.0, max_torque=3.0, max_kp=20.0, max_kd=2.0, enabled_in_config=True,
+                          mapping_confirmed=True, mit_p_max=3.2, mit_v_max=65.0, mit_t_max=60.0)
+    return validate_motor_configs(cfgs.values())
+
+
+def test_candidate_raw_limits_follow_zero_and_direction_and_stay_disabled_by_default():
+    base = base_configs()
+    out, notes = build_candidate(base, full_session(direction=-1, zero=0.1), PROPOSAL, "RR")
+    hip = next(c for c in out if c.joint_name == "RR_hip")
+    assert hip.direction == -1 and hip.zero_offset == 0.1
+    lo, hi = notes["joints"]["RR_hip"]["q_limit_rad"]
+    assert hip.min_position == pytest.approx(0.1 - hi, abs=1e-4) and hip.max_position == pytest.approx(0.1 - lo, abs=1e-4)
+    assert not hip.enabled_in_config and not hip.mapping_confirmed
+    assert (hip.max_velocity, hip.max_torque, hip.max_kp, hip.max_kd) == (1.0, 3.0, 20.0, 2.0)
+    assert all("PROPOSAL" in v for v in notes["joints"]["RR_hip"]["limit_fields"].values())
+    assert notes["warning"]
+    assert out[5] == base[5]                                   # slot 6 and every other slot are untouched
+    assert [c for c in out if c.slot_index > 3 and c.slot_index != 6] == [c for c in base if c.slot_index > 3 and c.slot_index != 6]
+
+
+def test_candidate_enable_flags_are_explicit_operator_choices():
+    out, _ = build_candidate(base_configs(), full_session(span=(-0.7, 0.7)), PROPOSAL, "RR", mapping_confirmed=True,
+                             enable=True)
+    assert all(c.enabled_in_config and c.mapping_confirmed for c in out if c.joint_name.startswith("RR_"))
+
+
+def test_candidate_refuses_missing_zero_or_direction_and_unswept_limits():
+    s = full_session()
+    s.joints["RR_thigh"].ref_p = None
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), s, PROPOSAL, "RR")
+    s = session({n: 1 for n in JOINTS})
+    s.capture_reference({n: view(0.0) for n in JOINTS}, REF0)
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), s, PROPOSAL, "RR")      # direction only DERIVED, travel never swept
+    out, notes = build_candidate(base_configs(), s, PROPOSAL, "RR", allow_sim_only=True)
+    assert "NOT swept" in notes["joints"]["RR_hip"]["limit_source"]
+    assert "LIMITS_FROM_SIMULATION_ONLY" in notes["joints"]["RR_hip"]["unverified"]
+    assert not any(c.enabled_in_config or c.mapping_confirmed for c in out if c.joint_name.startswith("RR_"))
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), full_session(), PROPOSAL, "RL")
+
+
+def test_candidate_cli_never_writes_motors_json(tmp_path):
+    from can_control.leg_candidate import main
+    cal = tmp_path / "cal.json"
+    cal.write_text(full_session().dumps(), encoding="utf-8")
+    prop = tmp_path / "prop.json"
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    base = tmp_path / "motors.json"
+    from can_control.motor_model import save_motor_configs
+    save_motor_configs(base, base_configs())
+    with pytest.raises(SystemExit):
+        main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(base)])
+    out = tmp_path / "cand.json"
+    assert main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out)]) == 0
+    assert out.exists() and out.with_suffix(".notes.json").exists()
+
+
+def test_candidate_refuses_a_mock_or_unlabelled_session():
+    for backend in ("MOCK", None):
+        s = full_session()
+        s.backend = backend
+        with pytest.raises(CandidateError, match="backend"):
+            build_candidate(base_configs(), s, PROPOSAL, "RR")
+
+
+def test_session_keeps_backend_and_interface_through_json():
+    again = CalibrationSession.from_dict(json.loads(full_session().dumps()))
+    assert (again.backend, again.interface) == ("SOCKETCAN", "can0")
+
+
+@pytest.mark.parametrize("flag", ["measured", "swept", "sim_only"])
+def test_enable_and_mapping_confirmed_are_refused_for_unverified_joints(flag):
+    s = full_session(span=(-0.7, 0.7))
+    kwargs = {"mapping_confirmed": True, "enable": True}
+    if flag == "measured":
+        s.joints["RR_thigh"].direction_source = "DERIVED_UNVERIFIED"
+    elif flag == "swept":
+        s.joints["RR_calf"].p_max = s.joints["RR_calf"].p_min + 0.05          # SHORT_TRAVEL
+    else:
+        s = session({n: 1 for n in JOINTS})
+        s.capture_reference({n: view(0.0) for n in JOINTS}, REF0)
+        kwargs["allow_sim_only"] = True
+    with pytest.raises(CandidateError, match="refused|no usable"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", **kwargs)
+    if flag != "swept":                      # a short sweep leaves no usable limit at all: refused even when disabled
+        build_candidate(base_configs(), s, PROPOSAL, "RR", **{k: v for k, v in kwargs.items() if k == "allow_sim_only"})
+
+
+def test_candidate_errors_are_candidate_errors_not_tracebacks():
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), full_session(), {"legs": {}}, "RR")
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), full_session(zero=20.0), PROPOSAL, "RR")   # raw limit outside the drive range
+
+
+def test_limit_fields_are_labelled_per_field():
+    base = base_configs()
+    cfg = next(c for c in base if c.joint_name == "RR_hip")
+    from dataclasses import replace as dc_replace
+    idx = [i for i, c in enumerate(base) if c is cfg][0]
+    base[idx] = dc_replace(cfg, max_velocity=0.5)
+    _, notes = build_candidate(base, full_session(), PROPOSAL, "RR")
+    fields = notes["joints"]["RR_hip"]["limit_fields"]
+    assert fields["max_velocity"] == "kept from the config" and "PROPOSAL" in fields["max_torque"]
+
+
+def test_recapturing_zero_drops_the_zero_of_a_joint_that_cannot_be_captured_now():
+    s = session()
+    s.capture_reference(views(RR_hip=0.1, RR_thigh=0.2, RR_calf=0.3), REF0)
+    s.capture_reference({"RR_hip": view(0.5), "RR_thigh": view(0.2, fresh=False), "RR_calf": view(0.3)}, REF0)
+    assert (s.joints["RR_hip"].ref_p, s.joints["RR_thigh"].ref_p, s.joints["RR_calf"].ref_p) == (0.5, None, 0.3)
+
+
+def test_frame_active_skip_follows_the_latest_status_and_direction_capture_notes_it():
+    s = session()
+    s.capture_reference({"RR_hip": view(0.1, frame=True)}, REF0)
+    assert s.joints["RR_hip"].skipped_frame_active
+    s.capture_reference({"RR_hip": view(0.1)}, REF0)
+    assert not s.joints["RR_hip"].skipped_frame_active
+    s.capture_positive("RR_hip", {"RR_hip": view(0.4, frame=True)})
+    assert s.joints["RR_hip"].skipped_frame_active
+
+
+def test_report_has_an_effective_limit_key_even_without_a_proposal_and_saved_category_follows_the_backend():
+    s = full_session()
+    assert s.report({})["joints"]["RR_hip"]["effective_q_limit_rad"] is None
+    assert "BENCH" in s.to_dict()["category"]
+    s.backend = "MOCK"
+    assert "NOT a bench measurement" in s.to_dict()["category"]
+
+
+def test_candidate_cli_refuses_to_overwrite_and_non_ros_gui_files(tmp_path):
+    from can_control.leg_candidate import main
+    from can_control.motor_model import save_motor_configs
+    prop = tmp_path / "prop.json"
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    base = tmp_path / "base.json"
+    save_motor_configs(base, base_configs())
+    cal = tmp_path / "cal.json"
+    cal.write_text(full_session().dumps(), encoding="utf-8")
+    out = tmp_path / "cand.json"
+    args = ["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out)]
+    assert main(args) == 0
+    with pytest.raises(SystemExit, match="already exists"):
+        main(args)
+    data = json.loads(full_session().dumps())
+    data["gui_source"] = "MOCK"
+    cal.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SystemExit, match="MOCK"):
+        main(args[:-1] + [str(tmp_path / "cand2.json")])
+
+
+# ---- the reference pose is a stand pose, not q = 0 ------------------------------------------------------------------
+STAND = {"RR_hip": 0.0, "RR_thigh": math.radians(-75), "RR_calf": math.radians(20)}
+STAND_PROPOSAL = {"legs": {"RR": {"joints": {
+    "RR_hip": {"stand_q_rad": STAND["RR_hip"], "urdf_limit_rad": [-1.5708, 1.5708], "proposed_q_limit_rad": [-1.0, 1.0]},
+    "RR_thigh": {"stand_q_rad": STAND["RR_thigh"], "urdf_limit_rad": [-1.5708, 0.7854], "proposed_q_limit_rad": [-1.4, 0.5]},
+    "RR_calf": {"stand_q_rad": STAND["RR_calf"], "urdf_limit_rad": [-1.0821, 1.0821], "proposed_q_limit_rad": [-0.3, 1.0]},
+}}}}
+
+
+def stand_session(direction=1, ref=2.0, span=(-0.3, 0.9)):
+    s = session()
+    s.capture_reference({n: view(ref) for n in JOINTS}, STAND)
+    for n in JOINTS:
+        s.joints[n].direction, s.joints[n].direction_source = direction, "MEASURED"
+        s.observe({n: view(ref + span[0])})
+        s.observe({n: view(ref + span[1])})
+    return s
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_zero_offset_comes_from_the_stand_angle_and_the_direction(direction):
+    s = stand_session(direction)
+    c = s.joints["RR_thigh"]
+    assert c.ref_q == pytest.approx(STAND["RR_thigh"])
+    assert c.zero_offset == pytest.approx(2.0 - direction * STAND["RR_thigh"])
+    assert c.zero_offset + direction * c.ref_q == pytest.approx(2.0)      # the stand pose maps back to the captured p
+    s.joints["RR_thigh"].direction = None
+    assert s.joints["RR_thigh"].zero_offset is None                        # no direction, no zero offset
+
+
+def test_observed_q_is_measured_from_the_stand_angle():
+    r = stand_session(1).report(STAND_PROPOSAL["legs"]["RR"]["joints"], margin_deg=5)["joints"]["RR_thigh"]
+    assert r["observed_q_rad"] == [round(STAND["RR_thigh"] - 0.3, 4), round(STAND["RR_thigh"] + 0.9, 4)]
+    assert r["zero_offset"] == pytest.approx(2.0 + 1.309, abs=1e-3)
+    lo, hi = r["effective_q_limit_rad"]
+    assert lo < STAND["RR_thigh"] < hi and "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE" not in r["flags"]
+
+
+def test_effective_limit_that_misses_the_stand_pose_is_flagged_and_refused():
+    s = session()
+    s.capture_reference({n: view(2.0) for n in JOINTS}, STAND)
+    for n in JOINTS:
+        s.joints[n].direction, s.joints[n].direction_source = 1, "MEASURED"
+        s.observe({n: view(3.2)})
+        s.observe({n: view(3.8)})                                         # sweep never reached the stand p (2.0)
+    r = s.report(STAND_PROPOSAL["legs"]["RR"]["joints"])["joints"]["RR_thigh"]
+    assert "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE" in r["flags"] and r["effective_q_limit_rad"] is None
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), s, STAND_PROPOSAL, "RR")
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_candidate_raw_limits_use_the_stand_derived_zero_offset_and_contain_the_captured_p(direction):
+    out, notes = build_candidate(base_configs(), stand_session(direction), STAND_PROPOSAL, "RR")
+    thigh = next(c for c in out if c.joint_name == "RR_thigh")
+    assert thigh.zero_offset == pytest.approx(2.0 - direction * STAND["RR_thigh"], abs=1e-5)
+    assert thigh.min_position < 2.0 < thigh.max_position                  # the raw p of the stand pose is inside
+    lo, hi = notes["joints"]["RR_thigh"]["q_limit_rad"]
+    edges = sorted((thigh.zero_offset + direction * lo, thigh.zero_offset + direction * hi))
+    assert thigh.min_position == pytest.approx(edges[0], abs=1e-4) and thigh.max_position == pytest.approx(edges[1], abs=1e-4)
+    assert notes["joints"]["RR_thigh"]["ref_p"] == 2.0 and notes["joints"]["RR_thigh"]["ref_q_rad"] == pytest.approx(STAND["RR_thigh"])
+
+
+def test_reference_survives_json_and_a_joint_without_a_stand_angle_is_not_captured():
+    again = CalibrationSession.from_dict(json.loads(stand_session(1).dumps()))
+    assert again.joints["RR_calf"].ref_q == pytest.approx(STAND["RR_calf"]) and again.joints["RR_calf"].ref_p == 2.0
+    s = session()
+    done = s.capture_reference({n: view(1.0) for n in JOINTS}, {"RR_hip": 0.0})
+    assert done == {"RR_hip": True, "RR_thigh": False, "RR_calf": False}
+    assert s.joints["RR_thigh"].ref_p is None
+
+
+def test_candidate_refuses_a_session_whose_stand_angle_differs_from_the_proposal():
+    other = json.loads(json.dumps(STAND_PROPOSAL))
+    other["legs"]["RR"]["joints"]["RR_thigh"]["stand_q_rad"] = 0.0          # regenerated with another stand pose
+    with pytest.raises(CandidateError, match="stand angle"):
+        build_candidate(base_configs(), stand_session(1), other, "RR")
+
+
+def test_sim_only_candidate_refuses_a_proposed_limit_that_misses_the_stand_pose():
+    s = session({n: 1 for n in JOINTS})
+    s.capture_reference({n: view(2.0) for n in JOINTS}, STAND)
+    narrow = json.loads(json.dumps(STAND_PROPOSAL))
+    narrow["legs"]["RR"]["joints"]["RR_thigh"]["proposed_q_limit_rad"] = [-0.5, 0.5]    # excludes -1.309
+    with pytest.raises(CandidateError, match="stand pose"):
+        build_candidate(base_configs(), s, narrow, "RR", allow_sim_only=True)

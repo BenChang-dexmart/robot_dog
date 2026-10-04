@@ -12,12 +12,15 @@ Design: docs/design/2026-10-01_hmi_phase2_note.md (phase 1: docs/design/2026-10-
 from __future__ import annotations
 
 import argparse
+import json
 import math
+import shlex
 import signal
 import statistics
 import sys
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -28,10 +31,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import theme
+from . import mock_source, theme
+from .calibrate import (DERIVED_DIRECTIONS, MARGIN_DEG, MIN_DIRECTION_DELTA_RAD, SHORT_TRAVEL_RAD, CalibrationSession,
+                        format_report)
 from .charts import StripChart
 from .live import STIFFNESS, LiveController
-from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint
+from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
 from .oplog import OpLog
 from .pose import PoseController, why_not_member
 from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
@@ -212,7 +217,7 @@ class ReplyBar(QFrame):
         self.verdict.set("已接受" if ok else "被拒", "accent" if ok else "danger", "check" if ok else "cross")
         if ev["event"] in ("release", "estop", "disable", "stop") and ok:
             self.verdict.set("已執行", "neutral")
-        elif ev["event"] == "pose_saved":
+        elif ev["event"] in ("pose_saved", "calib_saved"):
             self.verdict.set("已存檔", "neutral", "check")
         elif ev["event"] == "refused":
             self.verdict.set("未送出", "caution", "warn")
@@ -226,8 +231,8 @@ class ReplyBar(QFrame):
 
 
 class NavRail(QFrame):
-    ITEMS = [("pose", "pose", "姿勢"), ("table", "diag", "總表"), ("diag", "poll", "診斷"), ("imu", "imu", "IMU"),
-             ("advanced", "discover", "進階"), ("log", "log", "日誌")]
+    ITEMS = [("pose", "pose", "姿勢"), ("table", "diag", "總表"), ("diag", "poll", "診斷"), ("calib", "calib", "校準"),
+             ("imu", "imu", "IMU"), ("advanced", "discover", "進階"), ("log", "log", "日誌")]
     changed = Signal(str)
 
     def __init__(self, parent=None) -> None:
@@ -961,12 +966,203 @@ class LogPage(QWidget):
         lay.addWidget(self.table, 1)
 
 
+# ---- calibration page (design note §19; logic in calibrate.py; read-only, never sends) ------------------------------
+CALIB_LEGS = ("RR", "RL")
+CALIB_KINDS = ("hip", "thigh", "calf")
+CALIB_PROPOSAL = Path(__file__).resolve().parents[2] / "config" / "motors.urdf_limits_proposal.json"
+CALIB_FLAGS = {   # calibrate.CalibrationSession.report flag -> plain words (the code stays in the tooltip)
+    "FRAME_ACTIVE_SKIPPED": "driver 已套用標定，未採用",
+    "NO_REFERENCE": "還沒擷取站立姿勢",
+    "NO_DIRECTION": "沒有方向",
+    "DIRECTION_NOT_MEASURED": "方向未實測",
+    "NO_TRAVEL": "還沒記錄行程",
+    "SHORT_TRAVEL": f"行程太短（< {math.degrees(SHORT_TRAVEL_RAD):.0f}°）",
+    "OBSERVED_TRAVEL_INSIDE_PROPOSAL": "實測比提案窄",
+    "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT": "實測超出 URDF 限位",
+    "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE": "有效限位不含站立姿勢",
+}
+CALIB_OUTCOME = {"NO_REFERENCE": "先按「擷取站立姿勢」",
+                 "NO_FEEDBACK": "沒有新鮮的原始回授（或 driver 已套用標定）",
+                 "TOO_SMALL": f"移動太小（< {math.degrees(MIN_DIRECTION_DELTA_RAD):.1f}°）：往 URDF 正方向再多轉一點、停住再按"}
+CALIB_STEPS = ("把腿用手擺成站立姿勢（角度見提案檔，載入後顯示在這裡）。",
+               "按「擷取站立姿勢」。",
+               "把某個關節往 URDF 正方向轉一下、停住，再按它那一列的「量方向」。",
+               "打開「記錄行程」，用手把每個關節慢慢掃過全行程。",
+               "按「儲存」。")
+
+
+def repo_relative(path: Path) -> Path:
+    try:
+        return path.resolve().relative_to(Path(__file__).resolve().parents[2])
+    except ValueError:
+        return path
+
+
+def cnum(v: float | None, digits: int = 4) -> str:
+    return "--" if v is None else num(v, digits)
+
+
+def cdeg_range(pair) -> str:
+    return "--" if pair is None or any(v is None for v in pair) else f"{deg(pair[0])}～{deg(pair[1])}"
+
+
+def callout(kind: str) -> QLabel:
+    """Tinted line with a coloured left edge (the existing caution / warning note style)."""
+    w = label("", "reason", wrap=True)
+    w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    w.setStyleSheet(f"color: {T[kind + '_text']}; background: {T[kind + '_subtle']}; "
+                    f"border-left: 3px solid {T[kind]}; padding: 4px 8px;")
+    w.hide()
+    return w
+
+
+class CalibPage(QWidget):
+    """Leg stand pose, direction and hand-swept travel. Every control here only reads /motor_status or writes a file."""
+
+    HEAD = ("關節", "目前 p（原始）", "站立 p", "方向", "實測 p 範圍", "實測 q 範圍", "模擬提案 q 範圍", "有效限位",
+            "旗標", "")
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        inner = QWidget()
+        inner.setObjectName("root")
+        scroll.setWidget(inner)
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        lay.setSpacing(SP["m"])
+        head = QHBoxLayout()
+        head.setSpacing(SP["s"])
+        head.addWidget(label("腿", "section"))
+        self.leg = Segmented([(leg, f"{leg}　{mock_source.LEG_ZH[leg]}") for leg in CALIB_LEGS], CALIB_LEGS[0])
+        head.addWidget(self.leg)
+        head.addStretch(1)
+        self.feed, self.rec = Chip(), Chip()
+        self.readonly = Chip("唯讀・不送命令", "neutral")
+        self.source = Chip()
+        for c in (self.feed, self.rec, self.readonly, self.source):
+            head.addWidget(c)
+        lay.addLayout(head)
+        self.frame_note = callout("caution")
+        self.hazard_note = callout("warning")
+        lay.addWidget(self.frame_note)
+        lay.addWidget(self.hazard_note)
+        row = QHBoxLayout()
+        row.setSpacing(SP["l"])
+        steps, sl = card("步驟")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(SP["s"])
+        grid.setVerticalSpacing(SP["xs"])
+        for i, text in enumerate(CALIB_STEPS):
+            n = label(f"{i + 1}", "section")
+            grid.addWidget(n, i, 0, Qt.AlignmentFlag.AlignTop)
+            step = label(text, "secondary", wrap=True)
+            if i == 0:
+                self.stand_step = step    # refreshed with the stand angles from the proposal file
+            grid.addWidget(step, i, 1)
+        grid.setColumnStretch(1, 1)
+        sl.addLayout(grid)
+        sl.addWidget(Chip("這一頁不送任何命令；馬達出力時不要用手掃", "neutral", "warn"))
+        sl.addStretch(1)
+        row.addWidget(steps, 1)
+        acts, al = card("動作")
+        r1 = QHBoxLayout()
+        r1.setSpacing(SP["s"])
+        self.capture = QPushButton("擷取站立姿勢")
+        self.capture.setProperty("kind", "primary")
+        self.capture.setToolTip("記錄這條腿每顆關節目前的原始 p 當作站立姿勢（URDF 站立角度見提案檔；只讀回授，不送命令）")
+        r1.addWidget(self.capture)
+        r1.addSpacing(SP["m"])
+        r1.addWidget(label("記錄行程", "section"))
+        self.record = Segmented([("off", "關"), ("on", "記錄中")], "off")
+        r1.addWidget(self.record)
+        self.clear = QPushButton("清除行程")
+        self.clear.setToolTip("清掉這條腿已記錄的原始行程（站立姿勢與方向保留）")
+        r1.addWidget(self.clear)
+        r1.addStretch(1)
+        self.save = QPushButton("儲存")
+        self.save.setToolTip("寫出 calibration_<腿>_<時間>.json 與 .txt 到操作日誌資料夾；不改 config/motors.json")
+        r1.addWidget(self.save)
+        al.addLayout(r1)
+        for b in (self.capture, self.clear, self.save):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.reason = label("", "reason", wrap=True)      # why something is disabled, on screen
+        al.addWidget(self.reason)
+        self.result = label("", "secondary", wrap=True)   # outcome of the last capture / direction / save
+        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        al.addWidget(self.result)
+        self.proposal_note = label("", "reason", wrap=True)
+        self.proposal_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        al.addWidget(self.proposal_note)
+        al.addStretch(1)
+        row.addWidget(acts, 1)
+        lay.addLayout(row)
+        tab, tl = card()
+        th = QHBoxLayout()
+        th.addWidget(label("每顆關節", "eyebrow"))
+        th.addWidget(info_tip(
+            "p 是原始回授（rad）；q＝站立角度 ＋ 方向 ×（p − 站立 p），角度以度顯示。\n"
+            "模擬提案來自 URDF／CAD 碰撞掃描（PROVISIONAL，不是硬體真值）。\n"
+            f"有效限位＝模擬提案與實測行程（兩端各內縮 {MARGIN_DEG:g}°）的交集；缺資料時是「--」。\n"
+            "方向晶片：實測＝這次在台架上量的；推導・未驗證＝由 10-01 手掃與 URDF 軸推得，還沒量。"))
+        th.addStretch(1)
+        tl.addLayout(th)
+        g = QGridLayout()
+        g.setHorizontalSpacing(SP["m"])
+        g.setVerticalSpacing(SP["s"])
+        for c, text in enumerate(self.HEAD):
+            g.addWidget(label(text, "caption"), 0, c)
+        g.addWidget(rule(), 1, 0, 1, len(self.HEAD))
+        self.rows: dict[str, dict[str, QWidget]] = {}
+        for r, kind in enumerate(CALIB_KINDS, start=2):
+            cells: dict[str, QWidget] = {"joint": QLabel("")}
+            cells["joint"].setFont(theme.app_font(FS["body"], QFont.Weight.DemiBold))
+            for key in ("p", "zero", "dir", "p_range", "q_range", "prop", "eff"):
+                cells[key] = QLabel("--")
+                cells[key].setFont(theme.number_font(FS["caption"] + 1, QFont.Weight.Normal))
+                cells[key].setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            cells["flags"] = label("", "reason", wrap=True)
+            cells["flags"].setMinimumWidth(120)
+            cells["dir_src"] = Chip()
+            dir_box = QWidget()
+            dl = QHBoxLayout(dir_box)
+            dl.setContentsMargins(0, 0, 0, 0)
+            dl.setSpacing(SP["xs"])
+            dl.addWidget(cells["dir"])
+            dl.addWidget(cells["dir_src"])
+            dl.addStretch(1)
+            cells["measure"] = QPushButton("量方向")
+            cells["measure"].setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            for c, w in enumerate((cells["joint"], cells["p"], cells["zero"], dir_box, cells["p_range"], cells["q_range"],
+                                   cells["prop"], cells["eff"], cells["flags"], cells["measure"])):
+                g.addWidget(w, r, c, Qt.AlignmentFlag.AlignVCenter)
+            self.rows[kind] = cells
+        g.setColumnStretch(8, 1)
+        tl.addLayout(g)
+        self.saved = label("下一步（在 robot_dog/ 執行；只產生候選檔，不寫 config/motors.json）：", "caption", wrap=True)
+        tl.addWidget(self.saved)
+        self.hint = QLabel("")
+        self.hint.setProperty("role", "mono")
+        self.hint.setWordWrap(True)
+        self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.hint.setStyleSheet(f"background: {T['surface_sunken']}; border-radius: 6px; padding: 6px 10px;")
+        tl.addWidget(self.hint)
+        lay.addWidget(tab)
+        lay.addStretch(1)
+
+
 # ---- main window -----------------------------------------------------------------------------------
 class MainWindow(QMainWindow):
     event_signal = Signal(object)
 
     def __init__(self, source: BaseSource, *, oplog: OpLog | None = None, view_factory=build_views,
-                 poses_dir: Path = POSES_DIR, allow_pose_ros: bool = False) -> None:
+                 poses_dir: Path = POSES_DIR, allow_pose_ros: bool = False,
+                 calib_proposal: Path = CALIB_PROPOSAL) -> None:
         super().__init__()
         self.setWindowTitle(f"DEXMART 四足 — 操作介面（{source.label}）")
         self.setMinimumSize(1280, 720)
@@ -980,6 +1176,17 @@ class MainWindow(QMainWindow):
                                    allow_ros=allow_pose_ros)
         self.poses_dir = Path(poses_dir)
         self.loaded_pose = None
+        # calibration page (§19): one session per leg, kept across page and leg switches; files go to the op-log folder
+        # backend / interface are filled from the status on every capture and observation (_calib_stamp)
+        self.calib = {leg: CalibrationSession([f"{leg}_{k}" for k in CALIB_KINDS], DERIVED_DIRECTIONS)
+                      for leg in CALIB_LEGS}
+        self.calib_leg = CALIB_LEGS[0]
+        self.calib_recording = False
+        self.calib_proposal_path = Path(calib_proposal)
+        self.calib_proposal: tuple[dict | None, str | None] | None = None   # (document, note); read on page entry
+        self.calib_result = ""
+        self.calib_notice: str | None = None   # set when a backend/interface change dropped earlier captures
+        self.calib_saved: dict[str, Path] = {}
         source.set_ticker(self._tick)
         if source.label == "ROS":
             source.observer = self._observe   # freshness judged on the executor thread, not on Qt
@@ -1086,8 +1293,11 @@ class MainWindow(QMainWindow):
         self.log_page = LogPage()
         self.imu_page = ImuPage()
         self.imu_page.source.set(self.source.label, "neutral")
+        self.calib_page = CalibPage()
+        self._wire_calib()
         self.page_widgets = {"pose": self.pose_page, "table": self.table_page, "diag": self.diag_page,
-                             "imu": self.imu_page, "advanced": self.adv_page, "log": self.log_page}
+                             "calib": self.calib_page, "imu": self.imu_page, "advanced": self.adv_page,
+                             "log": self.log_page}
         for w in self.page_widgets.values():
             self.pages.addWidget(w)
 
@@ -1203,6 +1413,17 @@ class MainWindow(QMainWindow):
         idx = a.combo.findData("FR_calf_joint")
         a.combo.setCurrentIndex(max(idx, 0))
 
+    def _wire_calib(self) -> None:
+        p = self.calib_page
+        p.source.set(self.source.label, "neutral")
+        p.leg.changed.connect(self.calib_set_leg)
+        p.record.changed.connect(lambda k: self.calib_set_recording(k == "on"))
+        p.capture.clicked.connect(self.calib_capture)
+        p.clear.clicked.connect(self.calib_clear)
+        p.save.clicked.connect(self.calib_save)
+        for kind, cells in p.rows.items():
+            cells["measure"].clicked.connect(lambda _=False, k=kind: self.calib_direction(f"{self.calib_leg}_{k}"))
+
     def _shortcuts(self) -> None:
         self.keys = GlobalKeys(lambda: self.on_esc("釋放（Esc）"), self.software_estop, self)
         QApplication.instance().installEventFilter(self.keys)
@@ -1222,6 +1443,10 @@ class MainWindow(QMainWindow):
         self.status = s
         if self.source.observer is None:   # the ROS source already fed the controllers on its own thread
             self._observe(s)
+        # calibration travel: Qt thread (the page reads the session here too); never while anything may be powered
+        if self.calib_recording and self._calib_hazard(s) is None:
+            self._calib_stamp(self.calib[self.calib_leg], s)
+            self.calib[self.calib_leg].observe(self._calib_views(s))
 
     def _on_imu(self, v: ImuView) -> None:
         if not all(math.isfinite(x) for x in v.rpy_deg):
@@ -1245,7 +1470,7 @@ class MainWindow(QMainWindow):
             self.log_banner.msg.setText(f"操作日誌寫入失敗，累計 {self.log_failed} 筆沒寫入（GUI 照常運作；"
                                         f"重開 GUI 才清除）：{self.oplog.error}")
         self.log_rows.appendleft((time.strftime("%H:%M:%S"), ev))
-        if ev["event"] in ("reply", "refused", "estop", "release", "source_error", "stop", "pose_saved"):
+        if ev["event"] in ("reply", "refused", "estop", "release", "source_error", "stop", "pose_saved", "calib_saved"):
             self.reply.show_event(ev)
         if self.page == "log":
             self._refresh_log()
@@ -1510,7 +1735,8 @@ class MainWindow(QMainWindow):
         self.rail.buttons[key].setChecked(True)
         self.pages.setCurrentWidget(self.page_widgets[key])
         self.top.title.setText({"pose": "姿勢控制", "table": "關節總表", "diag": "時序與匯流排診斷",
-                                "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌"}[key])
+                                "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌",
+                                "calib": "校準：站立姿勢與行程"}[key])
         if key == "pose":
             c.new_page_entry()
             self.target = {j: 0.0 for j in self.joints}   # page entry: target = actual (anchor q=0 <-> p)
@@ -1518,6 +1744,8 @@ class MainWindow(QMainWindow):
             self._adv_load_position()
         if key == "log":
             self._refresh_log()
+        if key == "calib":
+            self.calib_proposal = None   # re-read lazily: the proposal file may have been (re)generated meanwhile
         self.refresh()
 
     # ---- 3D camera ---------------------------------------------------------------------------------
@@ -1551,6 +1779,8 @@ class MainWindow(QMainWindow):
             self._refresh_advanced(now)
         elif self.page == "imu":
             self._refresh_imu(now)
+        elif self.page == "calib":
+            self._refresh_calib(now)
 
     def _imu_fresh(self, now: float) -> bool:
         return self.imu_view is not None and now - self.imu_view.received <= IMU_STALE_S
@@ -2123,6 +2353,250 @@ class MainWindow(QMainWindow):
             set_row(p.table, r, [stamp, ev["event"], ev.get("joint") or "", ev.get("service", ""),
                                  "" if ev.get("success") is None else ("成功" if ev["success"] else "失敗"),
                                  ev.get("origin", ""), ev.get("message", "")])
+
+    # ---- calibration page (§19): reads /motor_status, writes files, never calls a send_* --------------------------
+    @staticmethod
+    def _calib_views(s: DriverStatus) -> dict:
+        return {slot_joint(j): mv for j, mv in s.motors.items()}
+
+    def _calib_fresh_views(self, session: CalibrationSession) -> dict:
+        """Views for a capture: empty unless /motor_status is fresh (the last message stays in self.status forever)."""
+        if not self.fresh_status() or self.status is None:
+            return {}
+        self._calib_stamp(session, self.status)
+        return self._calib_views(self.status)
+
+    def _calib_stamp(self, session: CalibrationSession, s: DriverStatus) -> None:
+        """Backend and interface verbatim from the status the data came from (leg_candidate refuses non-SOCKETCAN).
+        A change of backend or interface drops what this session captured before (see CalibrationSession.stamp)."""
+        if session.stamp(s.backend, s.interface):
+            self.calib_notice = (f"driver 的 backend／介面變了（現在 {s.backend}／{s.interface or '無'}）："
+                                 "先前擷取的站立姿勢、方向和行程已清除，請重新量")
+
+    def _calib_hazard(self, s: DriverStatus | None) -> str | None:
+        """Why the selected leg may be powered (hand-sweeping is unsafe and travel would be commanded motion)."""
+        c, pz = self.controller, self.pose
+        if c.held or c.pending or pz.active:
+            return "GUI 正在出力或等待 Enable（單顆／姿勢模式）"
+        names = [n for n in self.calib[self.calib_leg].joints
+                 if s is not None and (mv := s.motors.get(urdf_joint(n))) is not None
+                 and (mv.requested_enable or mv.mode != DISABLED_MODE)]
+        return f"driver 回報 {'、'.join(names)} 已要求 Enable 或有暫存命令" if names else None
+
+    def _calib_stand_q(self, leg: str) -> tuple[dict[str, float], str | None]:
+        """Stand angles (rad, URDF joint angle) per slot joint from the proposal file; empty plus the reason if absent."""
+        _, note = self._calib_report(leg)   # loads the proposal once
+        doc = self.calib_proposal[0] if self.calib_proposal else None
+        try:
+            return {n: float(j["stand_q_rad"]) for n, j in doc["legs"][leg]["joints"].items()}, None
+        except (KeyError, TypeError, ValueError):
+            return {}, note or f"提案檔沒有 {leg} 的站立角度（stand_q_rad），無法擷取"
+
+    def _calib_report(self, leg: str) -> tuple[dict, str | None]:
+        if self.calib_proposal is None:
+            path = self.calib_proposal_path
+            try:
+                self.calib_proposal = (json.loads(path.read_text(encoding="utf-8")), None)
+            except FileNotFoundError:
+                self.calib_proposal = (None, f"提案檔不存在：{path}")
+            except (OSError, ValueError) as exc:
+                self.calib_proposal = (None, f"提案檔讀取失敗：{type(exc).__name__}: {exc}")
+        doc, note = self.calib_proposal
+        joints = {}
+        if doc is not None:
+            try:
+                joints = doc["legs"][leg]["joints"]
+            except (KeyError, TypeError):
+                note = f"提案檔沒有 {leg} 這條腿：{self.calib_proposal_path}"
+        session = self.calib[leg]
+        try:
+            return session.report(joints), note
+        except (KeyError, TypeError, ValueError, IndexError) as exc:   # a malformed joint entry in the proposal
+            return session.report({}), f"提案檔格式錯誤（{leg}）：{type(exc).__name__}: {exc}"
+
+    def calib_set_leg(self, leg: str) -> None:
+        """Switching leg stops recording: the other leg is standing still and would get a fake (zero-width) travel."""
+        if leg == self.calib_leg:
+            return
+        self.calib_leg = leg
+        self.calib_result = "換腿：「記錄行程」已關閉" if self.calib_recording else ""
+        self.calib_recording = False
+        self.refresh()
+
+    def calib_set_recording(self, on: bool) -> None:
+        self.calib_recording = on
+        self.refresh()
+
+    def calib_capture(self) -> None:
+        leg = self.calib_leg
+        session = self.calib[leg]
+        stand_q, stand_note = self._calib_stand_q(leg)
+        if not stand_q:   # no stand angles: touch nothing (a capture would wipe the references already taken)
+            self.calib_result = f"{leg} 沒有擷取：{stand_note}"
+            self.refresh()
+            return
+        done = session.capture_reference(self._calib_fresh_views(session), stand_q)
+        ref = {n: session.joints[n].ref_p for n, ok in done.items() if ok}
+        missed = [n for n, ok in done.items() if not ok]
+        notice, self.calib_notice = self.calib_notice, None
+        if stand_note:
+            notice = f"{notice}。{stand_note}" if notice else stand_note
+        msg = (notice + "。" if notice else "") + f"{leg} 擷取站立姿勢：{len(ref)}／{len(done)} 顆"
+        if missed:
+            msg += f"；沒有擷取（沒有新鮮的原始回授）：{'、'.join(missed)}"
+        if missed:
+            msg += "（這些關節先前的站立姿勢已清除）"
+        self.calib_result = msg
+        # event name kept from before the stand-pose change: oplog readers match on it
+        self.event_signal.emit({"event": "calib_zero", "service": "校準・擷取站立姿勢", "success": bool(ref),
+                                "origin": "GUI", "message": msg, "leg": leg, "ref_p": ref})
+        self.refresh()
+
+    def calib_direction(self, name: str) -> None:
+        session = self.calib[self.calib_leg]
+        outcome = session.capture_positive(name, self._calib_fresh_views(session))
+        c = session.joints[name]
+        msg = (f"{name} 方向：{c.direction:+d}（實測）".replace("-", "−") if outcome == "OK" else
+               f"{name} 沒有量到方向：{CALIB_OUTCOME[outcome]}")
+        self.calib_result = msg
+        self.event_signal.emit({"event": "calib_direction", "service": "校準・量方向", "success": outcome == "OK",
+                                "origin": "GUI", "joint": name, "outcome": outcome, "direction": c.direction,
+                                "message": msg})
+        self.refresh()
+
+    def calib_clear(self) -> None:
+        leg = self.calib_leg
+        for c in self.calib[leg].joints.values():
+            c.p_min = c.p_max = None
+        self.calib_result = f"{leg} 行程已清除（站立姿勢與方向保留）"
+        self.event_signal.emit({"event": "calib_clear", "service": "校準・清除行程", "success": True, "origin": "GUI",
+                                "message": self.calib_result, "leg": leg})
+        self.refresh()
+
+    def calib_save(self) -> None:
+        leg = self.calib_leg
+        session = self.calib[leg]
+        report, note = self._calib_report(leg)
+        data = session.to_dict()
+        mock = self.source.label != "ROS" or str(data.get("backend")).upper() != "SOCKETCAN"   # same test as to_dict
+        data["gui_source"] = self.source.label
+        if mock:   # the session's category text says bench capture; simulated data must never read as a measurement
+            data["category"] = f"{self.source.label} simulated data (offline); NOT a bench measurement; " \
+                               "NOT approved for config/motors.json"
+        header = ["# 手動台架量測，GUI 唯讀，尚未核准寫入 config/motors.json" if not mock
+                  else "# 模擬或未標示來源的資料，不是台架量測；尚未核准寫入 config/motors.json",
+                  f"# 腿 {leg}・資料來源 {self.source.label}" +
+                  f"・backend {data.get('backend') or 'UNKNOWN'}・介面 {data.get('interface') or '（無）'}",
+                  f"# 時間 {data['created']}",
+                  f"# 模擬提案：{note or self.calib_proposal_path}",
+                  f"# q = ref_q + direction × (p − ref_p)（站立姿勢）；有效限位內縮 {report['margin_deg']:g}°", ""]
+        folder = self.oplog.folder
+        base = folder / f"calibration_{leg}_{time.strftime('%Y%m%d_%H%M%S')}"
+        out = base.with_suffix(".json")
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with out.open("x", encoding="utf-8") as fh:   # "x": never overwrite an earlier save
+                fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            with base.with_suffix(".txt").open("x", encoding="utf-8") as fh:
+                fh.write("\n".join(header) + format_report(report) + "\n")
+        except OSError as exc:
+            self.calib_result = f"儲存失敗：{type(exc).__name__}: {exc}"
+            self.event_signal.emit({"event": "calib_save_failed", "service": "校準・儲存", "success": False,
+                                    "origin": "GUI", "message": self.calib_result, "leg": leg})
+            self.refresh()
+            return
+        self.calib_saved[leg] = out
+        self.calib_result = f"已存 {out.name} 與 .txt（完整路徑在下方指令）"
+        self.event_signal.emit({"event": "calib_saved", "service": "校準・儲存", "success": True, "origin": "GUI",
+                                "message": f"已存校準：{out}（與 .txt）", "leg": leg, "path": str(out)})
+        self.refresh()
+
+    def _refresh_calib(self, now: float) -> None:
+        p, leg, s = self.calib_page, self.calib_leg, self.status
+        session = self.calib[leg]
+        fresh = self.fresh_status()
+        report, note = self._calib_report(leg)
+        p.leg.buttons[leg].setChecked(True)
+        p.record.buttons["on" if self.calib_recording else "off"].setChecked(True)
+        if fresh:
+            p.feed.set(f"回授新鮮・{s.backend}", "neutral")
+        else:
+            p.feed.set("沒有新鮮回授・" + ("從未收到 /motor_status" if s is None else
+                                       f"/motor_status {s.age(now):.1f} 秒沒更新"), "stale")
+        hazard = self._calib_hazard(s if fresh else None)
+        if not self.calib_recording:
+            p.rec.set("行程：未記錄", "neutral")
+        elif hazard:
+            p.rec.set(f"記錄暫停・{leg}", "caution", "warn")
+        elif not fresh:
+            p.rec.set(f"記錄中・等待新鮮回授・{leg}", "stale")
+        else:
+            p.rec.set(f"記錄行程中・{leg}", "neutral", "poll")
+        p.hazard_note.setText(f"{hazard}：馬達可能出力，不要用手掃。" + ("記錄行程暫停中。" if self.calib_recording else "")
+                              if hazard else "")
+        p.hazard_note.setVisible(bool(hazard))
+        views = self._calib_views(s) if fresh else {}
+        framed = [n for n in session.joints if (mv := views.get(n)) is not None and mv.frame_active]
+        p.frame_note.setText(f"此關節 driver 已套用標定，位置不是原始 p，無法在這頁校準：{'、'.join(framed)}" if framed else "")
+        p.frame_note.setVisible(bool(framed))
+        has_zero = any(c.ref_p is not None for c in session.joints.values())
+        has_travel = any(c.p_min is not None for c in session.joints.values())
+        stand_q, stand_note = self._calib_stand_q(leg)
+        p.capture.setEnabled(fresh and bool(stand_q))
+        p.clear.setEnabled(has_travel)
+        p.save.setEnabled(has_zero or has_travel)
+        reasons = []
+        if not fresh:
+            reasons.append("沒有新鮮回授：「擷取站立姿勢」與「量方向」停用（不會用舊的回授）。靜止的馬達可能不回授："
+                           "先確認沒有馬達承重，再到診斷頁開安全輪詢（送 FD）。")
+        if not has_zero:
+            reasons.append("「量方向」要先擷取站立姿勢；「儲存」要先有站立姿勢或行程。")
+        p.reason.setText("\n".join(reasons))
+        p.reason.setVisible(bool(reasons))
+        p.result.setText(self.calib_result)
+        p.result.setVisible(bool(self.calib_result))
+        p.proposal_note.setText(note or f"模擬提案：{repo_relative(self.calib_proposal_path)}")
+        p.stand_step.setText(
+            "把腿用手擺成站立姿勢（URDF 關節角，腿不承重）：" +
+            "、".join(f"{kind} {math.degrees(stand_q[f'{leg}_{kind}']):+.0f}°" for kind in CALIB_KINDS) +
+            "。提案檔 stand 區塊寫有腳底位置與膝蓋方向，擺的時候對照 3D 目標窗。" if stand_q else f"提案檔沒有站立角度，無法擷取：{stand_note}")
+        saved = self.calib_saved.get(leg)
+        p.saved.setVisible(saved is not None)
+        p.hint.setText(f"python3 -m can_control.leg_candidate --leg {leg} --calibration {shlex.quote(str(saved))}"
+                       if saved else "")
+        p.hint.setVisible(saved is not None)
+        for kind, cells in p.rows.items():
+            name = f"{leg}_{kind}"
+            c, r = session.joints[name], report["joints"][name]
+            mv = views.get(name)
+            live = mv is not None and mv.fresh and not mv.frame_active
+            paint_label(cells["joint"], name, "text")
+            cells["joint"].setToolTip(joint_zh(urdf_joint(name)))
+            paint_label(cells["p"], cnum(mv.position) if live else "--", "text" if live else "stale")
+            cells["p"].setToolTip("" if live else "沒有新鮮回授" if mv is None or not mv.fresh else
+                                  "driver 已套用標定：位置是 q，不是原始 p")
+            paint_label(cells["zero"], cnum(c.ref_p), "text")
+            paint_label(cells["dir"], "--" if c.direction is None else f"{c.direction:+d}".replace("-", "−"), "text")
+            src = {"MEASURED": ("實測", "neutral", "check"),
+                   "DERIVED_UNVERIFIED": ("推導・未驗證", "caution", "warn")}.get(c.direction_source)
+            cells["dir_src"].setVisible(src is not None)
+            if src:
+                cells["dir_src"].set(*src)
+                cells["dir_src"].setToolTip(c.direction_source)
+            paint_label(cells["p_range"], "--" if c.p_min is None or c.p_max is None else
+                        f"{num(c.p_min, 3)}～{num(c.p_max, 3)}", "text")
+            for key, field in (("q_range", "observed_q_rad"), ("prop", "proposed_q_limit_rad"),
+                               ("eff", "effective_q_limit_rad")):
+                paint_label(cells[key], cdeg_range(r.get(field)), "text")
+            flags = r["flags"]
+            paint_label(cells["flags"], "、".join(CALIB_FLAGS.get(f, f) for f in flags) or "齊全",
+                        "caution_text" if flags else "text_secondary")
+            cells["flags"].setToolTip("\n".join(flags) or "OK")
+            m = cells["measure"]
+            why = ("沒有新鮮回授" if not fresh else "先擷取站立姿勢" if c.ref_p is None else
+                   "沒有新鮮的原始回授" if not live else None)
+            m.setEnabled(why is None)
+            m.setToolTip(why or f"{name} 往 URDF 正方向轉一下、停住後按：比較目前 p 與站立 p 的正負")
 
     def closeEvent(self, e) -> None:  # noqa: N802
         if getattr(self, "_closed", False):   # a second Ctrl-C must not shut the source down twice

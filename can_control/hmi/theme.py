@@ -296,6 +296,8 @@ _SVG = {
     "plug": '<path d="M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4"/>',
     "imu": '<circle cx="12" cy="12" r="8"/><path d="M4 12h16 M12 4c3 3 3 13 0 16"/>',
     "reset": '<path d="M4 12a8 8 0 1 0 2.4-5.7 M4 4v4h4"/>',
+    "calib": '<path d="M3 18h18 M3 18a9 9 0 0 1 18 0"/><path d="M12 18l4.5-5.5 M12 9v2 M5.6 11.6l1.4 1.4 '
+             'M18.4 11.6l-1.4 1.4"/>',   # protractor + needle: the calibration page
 }
 
 

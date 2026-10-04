@@ -1,0 +1,289 @@
+{
+  "generated_by": "can_control.urdf_limits (offline; no CAN, no ROS)",
+  "generated_at": "2026-10-04T11:46:02+08:00",
+  "category": "DERIVED from URDF kinematics + CAD meshes; PROVISIONAL; NOT hardware verified",
+  "not_written_to": "config/motors.json (enabled_in_config is the real enable gate)",
+  "frame": "q = URDF joint angle in rad; the bench reference is the STAND pose (stand_q_rad); raw motor limits need zero_offset and direction from the bench (can_control/leg_candidate.py)",
+  "urdf": {
+    "path": "/home/ben.chang@dexmart.local/桌面/Dexmart/robot_dog/can_control/hmi/assets/cra373/cra373.urdf",
+    "sha256": "e24b80bbb38b8343bd14536a3b628ff20fb272b60a16999a7d9cd5004e175f38"
+  },
+  "method": {
+    "surface_spacing_m": 0.008,
+    "voxel_m": 0.005,
+    "clearance_m": 0.008,
+    "grid_step_deg": 5.0,
+    "margin_deg": 5.0,
+    "pairs": [
+      "hip-calf",
+      "hip-foot",
+      "thigh-foot",
+      "base-thigh",
+      "base-calf",
+      "base-foot"
+    ],
+    "not_modelled": [
+      "ground / stand height",
+      "other legs",
+      "harness and cables",
+      "torque and gravity",
+      "real mechanical hard stops (measure on the bench)",
+      "neighbouring links: base-hip, hip-thigh, thigh-calf (knee folding onto the thigh)",
+      "poses between the grid nodes"
+    ],
+    "unchecked_pairs_note": "a pair that touches at q = 0 (base-thigh) is not checked: hip and thigh limits carry no thigh-versus-body check",
+    "box_meaning": "every grid node inside the box is free in the proxy (not every pose)"
+  },
+  "legs": {
+    "RR": {
+      "leg": "RR",
+      "grid_poses": 27972,
+      "colliding_poses": 1226,
+      "pair_stats": {
+        "nominal_distance_m": {
+          "hip-calf": 0.1585,
+          "hip-foot": 0.2314,
+          "thigh-foot": 0.1674,
+          "base-thigh": 0.0,
+          "base-calf": 0.035,
+          "base-foot": 0.035
+        },
+        "unchecked_pairs": [
+          "base-thigh"
+        ],
+        "poses_flagged_first_by_pair": {
+          "hip-calf": 0,
+          "hip-foot": 0,
+          "thigh-foot": 0,
+          "base-thigh": 0,
+          "base-calf": 1123,
+          "base-foot": 103
+        }
+      },
+      "stand": {
+        "q_deg": {
+          "hip": 0.0,
+          "thigh": 0.0,
+          "calf": 0.0
+        },
+        "q_rad": {
+          "hip": 0.0,
+          "thigh": 0.0,
+          "calf": 0.0
+        },
+        "foot_below_thigh_joint_m": 0.292,
+        "foot_behind_thigh_joint_m": 0.008,
+        "knee_behind_thigh_joint_m": 0.148,
+        "margin_to_urdf_limit_deg": {
+          "hip": 90.0,
+          "thigh": 45.0,
+          "calf": 62.0
+        },
+        "node_free": true,
+        "neighbourhood_free": true,
+        "base_distance_m_capped_at_0.03": {
+          "base-thigh": 0.0,
+          "base-calf": 0.035,
+          "base-foot": 0.035
+        },
+        "note": "kinematic only; base-thigh is UNCHECKED; no centre of mass, torque or ground model"
+      },
+      "joints": {
+        "RR_hip": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "single_axis_free_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "collision_free_box_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "proposed_q_limit_rad": [
+            -1.4835,
+            1.4835
+          ],
+          "proposed_q_limit_deg": [
+            -85.0,
+            85.0
+          ]
+        },
+        "RR_thigh": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.5708,
+            0.7854
+          ],
+          "single_axis_free_rad": [
+            -1.5708,
+            0.7854
+          ],
+          "collision_free_box_rad": [
+            -0.9599,
+            0.7854
+          ],
+          "proposed_q_limit_rad": [
+            -0.8727,
+            0.6981
+          ],
+          "proposed_q_limit_deg": [
+            -50.0,
+            40.0
+          ]
+        },
+        "RR_calf": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.0821,
+            1.0821
+          ],
+          "single_axis_free_rad": [
+            -1.0821,
+            1.0821
+          ],
+          "collision_free_box_rad": [
+            -0.6109,
+            1.0821
+          ],
+          "proposed_q_limit_rad": [
+            -0.5236,
+            0.9948
+          ],
+          "proposed_q_limit_deg": [
+            -30.0,
+            57.0
+          ]
+        }
+      }
+    },
+    "RL": {
+      "leg": "RL",
+      "grid_poses": 27972,
+      "colliding_poses": 1289,
+      "pair_stats": {
+        "nominal_distance_m": {
+          "hip-calf": 0.1585,
+          "hip-foot": 0.2314,
+          "thigh-foot": 0.1674,
+          "base-thigh": 0.0,
+          "base-calf": 0.035,
+          "base-foot": 0.035
+        },
+        "unchecked_pairs": [
+          "base-thigh"
+        ],
+        "poses_flagged_first_by_pair": {
+          "hip-calf": 0,
+          "hip-foot": 0,
+          "thigh-foot": 0,
+          "base-thigh": 0,
+          "base-calf": 1203,
+          "base-foot": 86
+        }
+      },
+      "stand": {
+        "q_deg": {
+          "hip": 0.0,
+          "thigh": 0.0,
+          "calf": 0.0
+        },
+        "q_rad": {
+          "hip": 0.0,
+          "thigh": 0.0,
+          "calf": 0.0
+        },
+        "foot_below_thigh_joint_m": 0.292,
+        "foot_behind_thigh_joint_m": 0.008,
+        "knee_behind_thigh_joint_m": 0.148,
+        "margin_to_urdf_limit_deg": {
+          "hip": 90.0,
+          "thigh": 45.0,
+          "calf": 62.0
+        },
+        "node_free": true,
+        "neighbourhood_free": true,
+        "base_distance_m_capped_at_0.03": {
+          "base-thigh": 0.0,
+          "base-calf": 0.035,
+          "base-foot": 0.035
+        },
+        "note": "kinematic only; base-thigh is UNCHECKED; no centre of mass, torque or ground model"
+      },
+      "joints": {
+        "RL_hip": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "single_axis_free_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "collision_free_box_rad": [
+            -1.5708,
+            1.5708
+          ],
+          "proposed_q_limit_rad": [
+            -1.4835,
+            1.4835
+          ],
+          "proposed_q_limit_deg": [
+            -85.0,
+            85.0
+          ]
+        },
+        "RL_thigh": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.5708,
+            0.7854
+          ],
+          "single_axis_free_rad": [
+            -1.5708,
+            0.7854
+          ],
+          "collision_free_box_rad": [
+            -0.9599,
+            0.7854
+          ],
+          "proposed_q_limit_rad": [
+            -0.8727,
+            0.6981
+          ],
+          "proposed_q_limit_deg": [
+            -50.0,
+            40.0
+          ]
+        },
+        "RL_calf": {
+          "stand_q_rad": 0.0,
+          "urdf_limit_rad": [
+            -1.0821,
+            1.0821
+          ],
+          "single_axis_free_rad": [
+            -1.0821,
+            1.0821
+          ],
+          "collision_free_box_rad": [
+            -0.6109,
+            1.0821
+          ],
+          "proposed_q_limit_rad": [
+            -0.5236,
+            0.9948
+          ],
+          "proposed_q_limit_deg": [
+            -30.0,
+            57.0
+          ]
+        }
+      }
+    }
+  }
+}

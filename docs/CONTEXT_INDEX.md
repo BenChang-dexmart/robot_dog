@@ -34,6 +34,7 @@
 | E 歷史 | `docs/archive/`（索引：`docs/archive/README.md`） | 已被取代的研究、checklist、backlog | 只供追溯，不是操作程序或當前狀態 |
 | E 計畫（未必已實作） | `docs/superpowers/plans/` | 實作計畫草案 | **計畫不代表已實作** |
 | F 工作狀態 | `docs/HANDOFF.md` | 目前目標、阻塞、下一步、驗收條件、本次 session 檢查 | 交接狀態（易變，先確認日期） |
+| F 提案（離線） | `docs/design/2026-10-04_urdf_sim_limits.md`、`config/motors.urdf_limits_proposal.json`、`docs/checklists/2026-10-05_monday_rr_rl_bench.md` | RR／RL 腿的 URDF 模擬限位提案（取代做法 A「以台架實測為準」，兩者取交集）與週一台架步驟 | `PROVISIONAL`，mock／離線，未寫入 `config/motors.json`；準備文件，不是證據 |
 | F 工作狀態 | `docs/todolist.md`、`docs/checklists/` | 操作員待辦與台架準備清單 | 準備文件，不是證據 |
 | F 長期記憶 | `docs/PROJECT_MEMORY.md` | 穩定偏好、決策與理由、陷阱、被取代的結論 | 決策脈絡；不放硬體數值 |
 | 原廠資料 | `Robot dog tech file/` | 原廠 PDF（CANopen v8、OMX MIT Mode v7、PJI106、HI14）；再散布權利待確認 | 協定與規格 |

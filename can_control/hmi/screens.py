@@ -48,6 +48,16 @@ class RosLabelledSim(SimSource):
     label = "ROS"
 
 
+class FramedSim(SimSource):
+    """Screenshot rig ONLY (MOCK): RR_calf reports frame_active, as a driver that already applies a calibration would
+    (the plain SimSource never sets it). Shows the calibration page's refusal; nothing is sent or written."""
+
+    def snapshot(self, now):
+        status = super().snapshot(now)
+        status.motors["RR_calf_joint"].frame_active = True
+        return status
+
+
 def pump(app: QApplication, seconds: float) -> None:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -149,12 +159,14 @@ def frozen_dark_diff(app: QApplication, win, src: SimSource | None) -> str:
     return f"rows {ys[0]}..{ys[-1]} ({len(ys)} rows), first x {min(xs)}"
 
 
-def new_window(app, size, log_dir, factory=None, source_cls=SimSource, poses_dir=None):
+def new_window(app, size, log_dir, factory=None, source_cls=SimSource, poses_dir=None, calib_proposal=None):
     src = source_cls()
     src.command_timeout_s = 30.0   # grabs block the Qt thread > 0.35 s; the sim would time the hold out like the driver
     kw = {} if factory is None else {"view_factory": factory}
     if poses_dir is not None:
         kw["poses_dir"] = poses_dir
+    if calib_proposal is not None:
+        kw["calib_proposal"] = calib_proposal
     win = MainWindow(src, oplog=OpLog(log_dir, source=src.label), **kw)
     win.controller.gui_stale_s = 30.0   # same reason: a grab is not a frozen GUI
     win.pose.gui_stale_s = 30.0
@@ -169,6 +181,8 @@ def main(argv=None) -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--log-dir", type=Path, required=True)
     ap.add_argument("--only", default="")
+    ap.add_argument("--calib-proposal", type=Path, help="URDF limits proposal for the calib scene (default: none, "
+                    "shows the missing-file state); generate one with urdf_limits --out <somewhere outside config/>")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     app = make_app()
@@ -449,6 +463,73 @@ def main(argv=None) -> int:
         app.setPalette(theme.light_palette())
         report.append(f"dark diff pose_save_dialog: {'None' if light == dark else 'DIFFERS'}")
         dlg.close()
+        win.close()
+
+    if want("calib"):   # design note §19; MOCK: the sweep below moves the simulated positions by hand
+        def shot(win, name, dark=False):
+            settle(app, win)
+            if dark:
+                app.setPalette(theme.forced_dark_palette())
+                settle(app, win)
+            win.grab().save(str(args.out / f"cal_{name}.png"))
+            if dark:
+                app.setPalette(theme.light_palette())
+                settle(app, win)
+            report.append(f"calib {name}: {args.out / f'cal_{name}.png'}")
+
+        def no_3d():
+            raise RuntimeError("3D is not used on the calibration page")
+
+        missing = args.out / "no_such_proposal.json"
+        win, src = new_window(app, (1280, 720), args.log_dir, factory=no_3d, calib_proposal=missing)
+        win.set_page("calib")
+        pump(app, 0.4)
+        shot(win, "empty_1280x720")
+        win.close()
+        win, src = new_window(app, (1280, 720), args.log_dir, factory=no_3d, calib_proposal=args.calib_proposal or missing)
+        win.set_page("calib")
+        pump_fresh(app, win)
+        win.calib_capture()
+        src.state["RR_hip"]["p"] += 0.3            # "toward the URDF positive side" (MOCK)
+        pump(app, 0.1)                              # a status carrying the moved position must arrive first
+        pump_fresh(app, win)
+        win.calib_direction("RR_hip")
+        src.state["RR_hip"]["p"] -= 0.3
+        win.calib_set_recording(True)
+        zero = {j: src.state[j]["p"] for j in ("RR_hip", "RR_thigh", "RR_calf")}
+        for i in range(60):                         # a hand sweep: hip and thigh wide, calf barely moved
+            w = math.sin(i / 59 * 2 * math.pi)
+            for j, amp in (("RR_hip", 1.3), ("RR_thigh", 0.6), ("RR_calf", 0.05)):
+                src.state[j]["p"] = zero[j] + amp * w
+            pump(app, 0.025)
+        pump_fresh(app, win)
+        win.calib_save()
+        pump(app, 0.2)
+        shot(win, "data_1280x720")
+        shot(win, "data_1280x720_dark", dark=True)
+        report.append(f"dark diff calib data: {frozen_dark_diff(app, win, src)}")
+        src.timer.start(), src.tick_timer.start(), win.timer.start()
+        src.state["RR_hip"]["enabled"] = True        # MOCK only: the simulated driver reports requested_enable
+        pump_fresh(app, win)
+        shot(win, "hazard_1280x720")
+        src.state["RR_hip"]["enabled"] = False
+        src.paused = True
+        pump(app, 1.2)
+        shot(win, "stale_1280x720")
+        src.paused = False
+        win.calib_set_leg("RL")
+        pump_fresh(app, win)
+        win.resize(1366, 768)
+        pump(app, 0.2)
+        shot(win, "rl_1366x768")
+        win.close()
+        win, src = new_window(app, (1280, 720), args.log_dir, factory=no_3d, source_cls=FramedSim, calib_proposal=args.calib_proposal or missing)
+        win.set_page("calib")
+        pump_fresh(app, win)
+        win.calib_capture()
+        pump(app, 0.2)
+        shot(win, "frame_active_1280x720")
+        shot(win, "frame_active_1280x720_dark", dark=True)
         win.close()
 
     if want("degraded"):
