@@ -870,6 +870,13 @@ def test_the_repo_checklist_scripts_pass_the_guard(script):
     assert bash(f"bash docs/checklists/{script}", STAMPED) is None
 
 
+def test_a_syntax_check_of_a_script_written_in_the_same_command_is_not_a_run(tmp_path):
+    target = tmp_path / "new.sh"
+    assert bash(f"printf '%s' hi > {target} && bash -n {target}") is None
+    assert bash(f"printf '%s' hi > {target} && bash -o noexec {target}") is None
+    assert bash(f"printf '%s' hi > {target} && bash {target}") in ("deny", "ask")  # without -n it still asks
+
+
 def test_a_script_written_and_run_by_one_command_is_asked_about(tmp_path):
     target = tmp_path / "new.sh"
     assert bash(f"printf '%s' hi > {target} && bash {target}") in ("deny", "ask")

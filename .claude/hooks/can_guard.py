@@ -928,6 +928,8 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int,
                 continue
             if SHELL_C_FLAG.match(arg):
                 return []  # command_units already expanded the string
+            if arg == "-o" and args[i + 1:i + 2] == ["noexec"] or re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", arg):
+                return hits  # `bash -n F` only parses F: nothing runs, so F is not read as a program
             if arg in ("-o", "-O", "+o", "+O"):
                 i += 2
                 continue
