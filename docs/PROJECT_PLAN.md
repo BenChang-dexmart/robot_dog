@@ -66,7 +66,7 @@ ros2_ws/src/
 | `/imu/euler` | `geometry_msgs/msg/Vector3Stamped` | Debug Euler XYZ in degrees. |
 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | Rates, age, error/drop counters, stale/fault/E-stop and quaternion norm. |
 
-Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/discover`, `/motor/safe_feedback_poll`, `/motor/set_mapping`. `Set Zero` is not exposed. Motor configuration persistence is local JSON only; no drive EEPROM writes are performed.
+Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/discover`, `/motor/safe_feedback_poll`, `/motor/set_mapping`. `Set Zero` is not exposed. The Disable and E-stop replies say whether FD went out (`FD 未送出` when RX_ONLY blocks it, the bus is not transmit-ready, or the send failed and is being retried); an explicit Disable always sends FD, at most 10 Hz per ID, and one that cannot go out is sent when the bus is ERROR-ACTIVE again. `/diagnostics` of the motor node carries `fd_pending_ids`, `armed_ids` (IDs sent FC with no FD since) and `transmit_ready`. Motor configuration persistence is local JSON only; no drive EEPROM writes are performed.
 
 ## Defaults and safety boundary
 
@@ -74,7 +74,7 @@ Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/
 - CAN interfaces default blank. Bitrates default to motor 1,000,000 and IMU 500,000. HI14 node ID defaults 8. Control rate defaults 50 Hz.
 - `motor_tx_policy=RX_ONLY`: real SocketCAN may be opened for RX and interface diagnostics, but every transmit path including shutdown is blocked.
 - `FD_ONLY`: central transport fence permits exactly `FF FF FF FF FF FF FF FD`; no FC, FE or MIT command payload can pass.
-- `MOTION`: explicit transmit policy for a separately authorized motion gate. Enable/command still require configured slot, fresh feedback, no fault, limits and non-latched E-stop.
+- `MOTION`: explicit transmit policy for a separately authorized motion gate. Enable/command still require configured slot, `mapping_confirmed`, fresh feedback, no fault, limits and non-latched E-stop.
 - Enter Motor Mode is a deliberate Enable service action. Movement is a separate command. Enable never reuses a stale target.
 - Position target initialization uses current position. NaN/Inf and all unconfigured/out-of-range safety values are rejected.
 - Feedback faults latch, clear desired state and block new movement. Missing IDs remain unassigned. Actual enable status is not inferred from feedback.
@@ -84,11 +84,11 @@ Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/
 
 ### Motor configuration (`config/motors.json`)
 
-Twelve slots, `slot_index` 1–12, named `{leg}_{joint}` (`FL/FR/RL/RR` × `hip/thigh/calf`, inner to outer). Per slot:
+Twelve slots, `slot_index` 1–12. Slots 1–10 are named `{leg}_{joint}` (`FL/FR/RL/RR` × `hip/thigh/calf`, inner to outer; as of 2026-10-05 the file holds RR 1–3, FR 4–6, RL 7–9, FL_hip 10); slots 11–12 are still generic (`Joint 11`, `Joint 12`; `default_motor_configs` makes all twelve generic). Per slot:
 
 - `motor_id` — CAN node ID (command `0x00N`, feedback `0x01N`), or null when no motor is assigned. IDs are globally unique across buses.
-- `enabled_in_config` — the only gate that lets the driver Enable or command the slot. `mapping_confirmed` records that the physical joint identity was verified; it enables nothing by itself.
-- `min_position`/`max_position`/`max_velocity`/`max_torque`/`max_kp`/`max_kd` — safety limits in the **raw** motor position frame. Null means uncommissioned: every command is rejected. `VELOCITY` commands are also bounded by the position limits (feedback must be inside them; at a boundary no command may push outward).
+- `enabled_in_config` — the only gate that lets the driver Enable or command the slot. `mapping_confirmed` records that the physical joint identity was verified; `enable_motor` refuses a slot without it (since 2026-10-05). `/motor/set_mapping` only changes `motor_id`/`joint_name` and always writes `mapping_confirmed` false; the operator confirms wiring by editing the file.
+- `min_position`/`max_position`/`max_velocity`/`max_torque`/`max_kp`/`max_kd` — safety limits in the **raw** motor position frame. Null means uncommissioned: every command is rejected and Enable is refused (all six must be non-null). `VELOCITY` commands must have `kp` 0 and are also bounded by the position limits (feedback must be inside them; at a boundary no command may push outward).
 - `mit_p_max`/`mit_v_max`/`mit_t_max` — the drive's MIT quantization ranges (`07-23/24/25`, from a CAN read or an A_HMI export). The runtime encodes and decodes with them; null means unread and refuses Enable and commands instead of assuming a default.
 - `direction`/`zero_offset` — joint frame `q = direction*(p − zero_offset)` used for `/joint_states` and joint-frame commands. They must be set together; both null = identity. Limits are not transformed.
 - `bus` — optional bus name for `motor_can_interfaces`; unset means the single motor bus.
