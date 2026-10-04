@@ -1,13 +1,14 @@
 """Test-session hook: write the TX fence stamp (can_control/fence_stamp.py).
 
-The stamp is written only when every test function in tests/test_tx_policy_fence.py ran and passed (none
-deselected, skipped or left out by a node id, no --collect-only) and the whole session passed. The PreToolUse
+The stamp is written only when every test (every parameter too) in tests/test_tx_policy_fence.py ran and
+passed (none deselected, skipped or left out by a node id, no --collect-only) and the whole session passed. The PreToolUse
 guard reads it before it allows a socketcan motor launch.
 """
 
 from __future__ import annotations
 
-import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,9 +36,12 @@ def pytest_runtest_logreport(report):
         _PASSED.add(report.nodeid)
 
 
-def _fence_test_names() -> set:
-    tree = ast.parse(_FENCE_TEST.read_text())
-    return {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")}
+def _fence_node_ids() -> set:
+    """Every test id in the fence file, from a separate collection, so that a run that picked some parameters of a
+    parametrized test (or some tests by node id) is told apart from a full run."""
+    out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", str(_FENCE_TEST)],
+                         cwd=fence_stamp.PROJECT_ROOT, capture_output=True, text=True, timeout=120)
+    return {line for line in out.stdout.splitlines() if "::" in line} if out.returncode == 0 else set()
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -46,9 +50,8 @@ def pytest_sessionfinish(session, exitstatus):
     if session.config.option.collectonly:
         return
     ran = {item.nodeid for item in session.items if _is_fence_test(item)}
-    # every collected fence test passed, and together they cover every test function in the file (a node id or
-    # -k that leaves some out is not a full run)
-    if not ran or ran != _PASSED or {n.split("::")[-1].split("[")[0] for n in ran} != _fence_test_names():
+    # every fence test in the file ran and passed (a node id, a parameter pick or -k that leaves some out is not a full run)
+    if not ran or ran != _PASSED or ran != _fence_node_ids():
         return
     try:
         fence_stamp.write_stamp()

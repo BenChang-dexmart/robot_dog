@@ -130,12 +130,13 @@ READ_ONLY_TOOLS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", 
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||&|\n")
 SUBSHELL = re.compile(r"\$\(|`|<\(|>\(")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-HEREDOC = re.compile(r"""(?<!<)<<(?!<)-?\s*((?:\\?\w|'[^']*'|"[^"]*")+)""")  # the delimiter word, may be part-quoted
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)-?\s*((?:\\?[A-Za-z_]|'[^']*'|"[^"]*")(?:\\?\w|'[^']*'|"[^"]*")*)""")  # delimiter word, may be part-quoted; `<<3` is a shift
 HARMLESS_REDIRECT = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")
 REDIRECT = re.compile(r"(?:\d*|&)(>>|>\|?)(?!&)\s*(\"[^\"]*\"|'[^']*'|[^\s;&|<>'\"]+)")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 PYTHON = re.compile(r"^python3?(?:\.\d+)?$")
 SHELLS = {"bash", "sh", "dash", "zsh", "rbash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "yash"}
+SHELL_WORD = re.compile(r"^(?:/(?:[\w.+-]+/)*)?(?:" + "|".join(sorted(SHELLS)) + r")$")  # a shell by name or absolute path
 STDIN_DEVICES = {"-", "/dev/stdin", "/proc/self/fd/0", "/dev/fd/0"}  # a script argument that means "read stdin"
 SAFE_PRODUCERS = {"cat", "echo", "printf", "true", ":", "tee"}  # stages whose output a shell reads that need no reading
 NOT_LAUNCHERS = {  # commands whose later arguments only name a shell: no extra unit is made from them
@@ -155,6 +156,7 @@ WRAPPER_OPTIONS_WITH_ARG = {
 MAX_DEPTH = 3
 MAX_SCRIPT_DEPTH = 6  # scripts that run scripts; deeper is not read, so it is asked about
 MAX_SCRIPT_FILES = 40  # distinct files read for one command; more is asked about
+MAX_TOTAL_SCRIPT_BYTES = 2_000_000  # text read for one command (about 3 s per MB to judge); more is asked about
 MAX_SCRIPT_BYTES = 1_000_000
 
 Hit = tuple[str, str]
@@ -288,6 +290,9 @@ def strip_heredocs(command: str) -> tuple[str, list[str]]:
             while i < len(lines) and lines[i].strip() != delimiter:
                 body.append(lines[i])
                 i += 1
+            if i >= len(lines):  # no terminator: `echo "<<EOF"`, a commit message, a comment. Check the lines as commands.
+                kept += body
+                continue
             i += 1  # the terminator line
             head = line[:match.start()].split()
             if head and Path(strip_wrappers(head)[0] if strip_wrappers(head) else head[0]).name in SHELLS:
@@ -321,19 +326,27 @@ def join_continuations(command: str) -> str:
                 raw_delimiter = match.group(1)
                 delimiter = re.sub(r"""['"\\]""", "", raw_delimiter)
                 quoted = raw_delimiter != delimiter
+                mark_out, mark_i, found = len(out), i, False
                 while i < n:
                     end = source.find("\n", i)
                     end = n if end < 0 else end
-                    line = source[i:end]
-                    while not quoted and line.endswith("\\") and end < n:  # joined before the terminator test
+                    pieces = [source[i:end]]
+                    while not quoted and pieces[-1].endswith("\\") and end < n:  # joined before the terminator test
                         nxt_end = source.find("\n", end + 1)
                         nxt_end = n if nxt_end < 0 else nxt_end
-                        line = line[:-1] + source[end + 1:nxt_end]
+                        pieces[-1] = pieces[-1][:-1]
+                        pieces.append(source[end + 1:nxt_end])
                         end = nxt_end
+                    line = "".join(pieces)
                     out.append(line + ("\n" if end < n else ""))
                     i = end + 1
                     if line.strip() == delimiter:
+                        found = True
                         break
+                if not found:  # no terminator: not a here-document (`echo "<<EOF"`); process the lines normally
+                    del out[mark_out:]
+                    i = mark_i
+                    break
                 line_start = len(out)
             continue
         if comment:
@@ -519,7 +532,7 @@ def command_units(command: str, depth: int = 0) -> list[list[str]]:
         units.append(words)
         if Path(words[0]).name not in SHELLS | MENTION_ONLY_TOOLS | NOT_LAUNCHERS:
             for j in range(1, len(words)):  # `setsid bash F`, `busybox sh F`, `find -exec bash {} \;`: the shell runs
-                if Path(words[j]).name in SHELLS:
+                if SHELL_WORD.match(words[j]):
                     units.append(words[j:])
                     break
     return units
@@ -629,7 +642,10 @@ def read_text(path: Path) -> str | None:
     """A text file's content (up to MAX_SCRIPT_BYTES); None for binaries and unreadable paths."""
     try:
         if path.is_file() and path.stat().st_size <= MAX_SCRIPT_BYTES:
-            data = path.read_bytes()
+            with path.open("rb") as handle:  # st_size can be 0 for /proc files: never read without a limit
+                data = handle.read(MAX_SCRIPT_BYTES + 1)
+            if len(data) > MAX_SCRIPT_BYTES:
+                return None
             return None if b"\0" in data[:4096] else data.decode("utf-8", errors="replace")
     except (OSError, ValueError):
         pass
@@ -983,6 +999,7 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int,
     return hits
 
 
+_BYTES = [0]  # text analyzed so far for this command
 _ANALYZED: dict[str, tuple[str | None, str]] = {}  # per top-level decision: script path -> its decision
 
 
@@ -992,8 +1009,9 @@ def analyze_script(path: Path, text: str, state, depth: int) -> tuple[str | None
     key = str(path)
     if key in _ANALYZED:
         return _ANALYZED[key]
-    if depth >= MAX_SCRIPT_DEPTH or len(_ANALYZED) >= MAX_SCRIPT_FILES:
-        return "ask", f"scripts run scripts too deeply or too many ({path.name}); the guard stopped reading."
+    _BYTES[0] += len(text)
+    if depth >= MAX_SCRIPT_DEPTH or len(_ANALYZED) >= MAX_SCRIPT_FILES or _BYTES[0] > MAX_TOTAL_SCRIPT_BYTES:
+        return "ask", f"scripts run scripts too deeply, too many or too large ({path.name}); the guard stopped reading."
     _ANALYZED[key] = (None, "")  # while it is being read: a call back into it adds nothing new
     _ANALYZED[key] = decide_bash(text, state, path.parent, depth + 1)
     return _ANALYZED[key]
@@ -1129,6 +1147,7 @@ def launch_files(units: list[list[str]], cwd: Path) -> list[tuple[str, Path]]:
 def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | None, str]:
     if depth == 0:
         _ANALYZED.clear()
+        _BYTES[0] = 0
     hits = bash_hits(command, state, cwd, depth)
     # The shell deletes backslash-newline (`cans\<newline>end` is `cansend`) except inside comments and quoted
     # here-documents, where the next line still runs on its own. Without parsing the quoting, judge both readings.
@@ -1136,6 +1155,15 @@ def decide_bash(command: str, state, cwd: Path, depth: int = 0) -> tuple[str | N
     if joined != command:
         hits += bash_hits(joined, state, cwd, depth)
     return combine(hits)
+
+
+def xargs_command(words: list[str]) -> str:
+    """The program name xargs / parallel runs: the first word after its options."""
+    with_arg = {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "-j", "-S", "-N"}
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in with_arg else 1
+    return Path(words[i]).name if i < len(words) else ""
 
 
 def unresolved_program_hits(words: list[str]) -> list[Hit]:
@@ -1151,7 +1179,7 @@ def unresolved_program_hits(words: list[str]) -> list[Hit]:
                 break
     elif tool == "eval" and any(w.lstrip().startswith(("$", "`")) or "$(" in w or "`" in w for w in words[1:]):
         reason = "`eval` runs text produced by a substitution or variable"
-    elif tool in {"xargs", "parallel"} and any(Path(w).name in SHELLS for w in words[1:]):
+    elif tool in {"xargs", "parallel"} and xargs_command(words) in SHELLS:
         reason = f"`{tool}` hands lines of stdin to a shell"
     return [("ask", f"{reason}; the guard cannot read that text. Run the command or script by name.")] if reason else []
 
@@ -1270,7 +1298,10 @@ def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
         hits += unit_hits(words, state, cwd)
         hits += script_hits(words, command, cwd, state, depth, written)
         hits += unresolved_program_hits(words)
-        if VARIABLE_COMMAND.match(words[0]) and ("/" not in words[0] or words[0].startswith(("$(", "`"))):
+        if words[0].startswith(("$(", "`")):
+            hits.append(("ask", f"the command name {words[0]!r} is produced by a substitution; the guard cannot tell "
+                                "which program runs. Write the program name or path."))
+        elif VARIABLE_COMMAND.match(words[0]) and "/" not in words[0]:
             hits.append(("deny", f"the command name {words[0]!r} comes from a variable; the guard cannot tell which "
                                  "program runs (it could be cansend). Write the program name."))
         if Path(words[0]).name not in MENTION_ONLY_TOOLS:

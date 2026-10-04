@@ -27,6 +27,14 @@ def test_single_node_id_writes_no_stamp(tmp_path):
     assert out.returncode == 0 and not stamped
 
 
+def test_one_parameter_of_each_test_writes_no_stamp(tmp_path):
+    ids = [line for line in _run(tmp_path, FENCE, "--collect-only")[0].stdout.splitlines() if "::" in line]
+    first_per_function = list({i.split("[")[0]: i for i in reversed(ids)}.values())
+    assert len(first_per_function) < len(ids), "the fence file has no parametrized test any more: adjust this test"
+    out, stamped = _run(tmp_path, *first_per_function)
+    assert out.returncode == 0 and not stamped
+
+
 def test_full_file_writes_stamp(tmp_path):
     out, stamped = _run(tmp_path, FENCE)
     assert out.returncode == 0 and stamped

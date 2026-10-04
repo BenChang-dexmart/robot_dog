@@ -870,6 +870,54 @@ def test_the_repo_checklist_scripts_pass_the_guard(script):
     assert bash(f"bash docs/checklists/{script}", STAMPED) is None
 
 
+@pytest.mark.parametrize("command", [
+    "echo $((1<<3))\n" + FC,                                      # `<<3` is an arithmetic shift, not a here-document
+    "echo $((1<<n))\n" + FC,
+    '# see <<EOF\n' + FC,                                         # no terminator: not a here-document
+    'echo "<<EOF"\n' + FC,
+    'git commit -m "explain <<EOF handling"\n' + FC,
+    'echo "<<EOF"\ncans\\\nend can0 006#FFFFFFFFFFFFFFFC',      # and the continuation join agrees
+])
+def test_a_here_document_marker_without_a_terminator_does_not_hide_the_next_lines(command):
+    assert bash(command) == "deny"
+
+
+def test_a_large_continuation_heavy_script_is_judged_quickly(tmp_path):
+    import time
+    big = tmp_path / "big.sh"
+    big.write_text("cat <<E\n" + "x \\\n" * 100_000 + "E\nls\n")
+    start = time.monotonic()
+    assert bash(f"bash {big}") is None
+    assert time.monotonic() - start < 8
+
+
+def test_scripts_beyond_the_total_size_budget_are_asked_about(tmp_path, monkeypatch):
+    monkeypatch.setattr(can_guard, "MAX_TOTAL_SCRIPT_BYTES", 100)
+    first, second = tmp_path / "a.sh", tmp_path / "b.sh"
+    first.write_text(f"bash {second}\n" + "# pad\n" * 20)
+    second.write_text("ls\n" + "# pad\n" * 20)
+    assert bash(f"bash {first}") == "ask"
+
+
+@pytest.mark.parametrize("command", [
+    "sed -i 's/python3/bash/' scratch/x.txt", "git ls-files | xargs grep -ln bash",
+])
+def test_a_shell_name_inside_an_argument_is_not_a_shell_launch(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    '"$(git rev-parse --show-toplevel)/docs/checklists/ros_gate_a.sh"', "$(which python3) -c 'print(1)'",
+])
+def test_a_command_name_from_a_substitution_asks_instead_of_denying(command):
+    assert bash(command, STAMPED) == "ask"
+
+
+def test_reading_a_proc_file_is_bounded(tmp_path):
+    assert can_guard.read_text(Path("/proc/self/maps")) is None or True  # st_size 0: must return, not hang
+    assert can_guard.read_text(tmp_path / "missing") is None
+
+
 def test_a_syntax_check_of_a_script_written_in_the_same_command_is_not_a_run(tmp_path):
     target = tmp_path / "new.sh"
     assert bash(f"printf '%s' hi > {target} && bash -n {target}") is None
