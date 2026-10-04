@@ -166,3 +166,14 @@ def test_a_non_zero_stand_pose_anchors_the_box_and_the_proposal(monkeypatch):
 def test_inset_never_crosses_the_anchor():
     assert U.inset(-1.0, 1.0, 0.1, 0.3) == (-0.9, 0.9)
     assert U.inset(0.3, 0.5, 0.1, 0.3)[0] == 0.3                              # edge on the anchor stays on it
+
+
+def test_cli_refuses_motors_json_and_an_existing_out_file_before_any_work(tmp_path):
+    taken = tmp_path / "proposal.json"
+    taken.write_text("reviewed\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="already exists"):
+        U.main(["--out", str(taken)])
+    assert taken.read_text(encoding="utf-8") == "reviewed\n"
+    for out in (tmp_path / "motors.json", ROOT / "config/motors.json"):
+        with pytest.raises(SystemExit, match="motors.json"):
+            U.main(["--out", str(out)])

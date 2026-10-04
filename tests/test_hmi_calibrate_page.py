@@ -365,3 +365,144 @@ def test_missing_stand_angle_keeps_earlier_references_and_disables_the_button(pa
     win.calib_capture()
     assert [c.ref_p for c in win.calib["RR"].joints.values()] == [0.1, 0.2, 0.3]     # nothing was wiped
     assert "站立角度" in win.calib_result and "沒有擷取" in win.calib_result
+
+
+# ---- review follow-up 2026-10-04 -------------------------------------------------------------------------------------
+POS = {"RR_hip": 0.1, "RR_thigh": 0.2, "RR_calf": 0.3}
+
+
+def test_capture_and_direction_are_disabled_and_ignored_while_the_driver_reports_an_enable(page):
+    win, _, _ = page
+    feed(win, status(POS))
+    win.calib_capture()
+    before = {n: (c.ref_p, c.direction_source) for n, c in win.calib["RR"].joints.items()}
+    moved = {"RR_hip": 0.9, "RR_thigh": 0.8, "RR_calf": 0.7}
+    feed(win, status(moved, RR_hip={"enable": True}))
+    p = win.calib_page
+    assert not p.capture.isEnabled()
+    assert all(not cells["measure"].isEnabled() for cells in p.rows.values())
+    assert "不要用手轉" in p.rows["hip"]["measure"].toolTip()
+    win.calib_capture()
+    win.calib_direction("RR_thigh")
+    assert {n: (c.ref_p, c.direction_source) for n, c in win.calib["RR"].joints.items()} == before
+    assert "已要求 Enable" in win.calib_result
+    feed(win, status(moved))
+    assert p.capture.isEnabled() and p.rows["thigh"]["measure"].isEnabled()
+    win.calib_direction("RR_thigh")
+    assert win.calib["RR"].joints["RR_thigh"].direction_source == "MEASURED"
+
+
+def test_capture_and_direction_are_ignored_while_the_gui_holds_a_command(page):
+    win, _, _ = page
+    feed(win, status(POS))
+    win.controller.pending = urdf_joint("RR_hip")
+    try:
+        win.refresh()
+        assert not win.calib_page.capture.isEnabled()
+        win.calib_capture()
+        assert all(c.ref_p is None for c in win.calib["RR"].joints.values())
+    finally:
+        win.controller.pending = None
+
+
+def test_a_source_change_while_recording_shows_the_notice_at_once(page):
+    win, _, _ = page
+    feed(win, status(POS))
+    win.calib_capture()
+    win.calib_set_recording(True)
+    feed(win, status({"RR_hip": 0.5, "RR_thigh": 0.2, "RR_calf": 0.3}, backend="SOCKETCAN", interface="can0"))
+    assert win.calib["RR"].joints["RR_hip"].ref_p is None
+    assert "已清除" in win.calib_page.result.text() and win.calib_page.result.isVisible()
+
+
+def test_a_source_change_while_measuring_a_direction_shows_the_notice(page):
+    win, _, _ = page
+    feed(win, status(POS))
+    win.calib_capture()
+    feed(win, status({"RR_hip": 0.9, "RR_thigh": 0.2, "RR_calf": 0.3}, backend="SOCKETCAN", interface="can0"))
+    win.calib_direction("RR_hip")
+    text = win.calib_page.result.text()
+    assert "已清除" in text and "沒有量到方向" in text
+
+
+def test_a_proposal_without_a_joint_says_so_instead_of_blaming_the_feedback(page):
+    win, _, tmp = page
+    prop = tmp / "proposal.json"
+    doc = json.loads(prop.read_text(encoding="utf-8"))
+    del doc["legs"]["RR"]["joints"]["RR_calf"]
+    prop.write_text(json.dumps(doc), encoding="utf-8")
+    win.calib_proposal = None
+    feed(win, status(POS))
+    win.calib_capture()
+    assert "提案檔缺這些關節的站立角度）：RR_calf" in win.calib_result
+    assert "沒有新鮮的原始回授" not in win.calib_result
+
+
+def test_a_stale_joint_is_still_blamed_on_the_feedback(page):
+    win, _, _ = page
+    feed(win, status(POS, RR_calf={"fresh": False}))
+    win.calib_capture()
+    assert "沒有新鮮的原始回授）：RR_calf" in win.calib_result and "提案檔缺" not in win.calib_result
+
+
+def test_a_non_finite_stand_angle_in_the_proposal_is_not_captured(page):
+    win, _, tmp = page
+    prop = tmp / "proposal.json"
+    doc = json.loads(prop.read_text(encoding="utf-8"))
+    doc["legs"]["RR"]["joints"]["RR_hip"]["stand_q_rad"] = float("nan")
+    prop.write_text(json.dumps(doc), encoding="utf-8")
+    win.calib_proposal = None
+    feed(win, status(POS))
+    assert not win.calib_page.capture.isEnabled()
+    win.calib_capture()
+    assert all(c.ref_p is None for c in win.calib["RR"].joints.values())
+
+
+def _save_with(win, tmp, **status_kw):
+    feed(win, status(POS, **status_kw))
+    win.calib_capture()
+    win.calib_save()
+    return json.loads(sorted((tmp / "logs").glob("calibration_RR_*.json"))[-1].read_text(encoding="utf-8"))
+
+
+def test_save_from_a_non_ros_source_is_never_labelled_a_bench_capture_even_on_socketcan(page):
+    win, _, tmp = page                                   # RecordingSource: label MOCK
+    data = _save_with(win, tmp, backend="SOCKETCAN", interface="can0")
+    assert data["backend"] == "SOCKETCAN" and data["gui_source"] == "MOCK"
+    assert "NOT a bench measurement" in data["category"] and "MOCK simulated data" in data["category"]
+    txt = sorted((tmp / "logs").glob("calibration_RR_*.txt"))[0].read_text(encoding="utf-8")
+    assert "不是台架量測" in txt
+    from can_control.leg_candidate import main
+    cal = sorted((tmp / "logs").glob("calibration_RR_*.json"))[0]
+    with pytest.raises(SystemExit, match="MOCK"):
+        main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(tmp / "proposal.json"),
+              "--out", str(tmp / "cand.json")])
+
+
+def test_save_on_a_virtual_can_interface_is_never_labelled_a_bench_capture(page):
+    win, _, tmp = page
+    win.source.label = "ROS"                             # a ROS source whose driver sits on vcan0
+    try:
+        data = _save_with(win, tmp, backend="SOCKETCAN", interface="vcan0")
+    finally:
+        win.source.label = "MOCK"
+    assert "NOT a bench measurement" in data["category"]
+    txt = sorted((tmp / "logs").glob("calibration_RR_*.txt"))[-1].read_text(encoding="utf-8")
+    assert "不是台架量測" in txt
+
+
+def test_the_source_chip_is_caution_unless_it_is_ros_on_real_socketcan(page):
+    win, _, _ = page
+    chip = win.calib_page.source
+    feed(win, status(POS))
+    assert chip._kind == "caution" and chip._text == "MOCK"
+    win.source.label = "ROS"
+    try:
+        feed(win, status(POS, backend="SOCKETCAN", interface="can0"))
+        assert chip._kind == "neutral"
+        feed(win, status(POS, backend="SOCKETCAN", interface="vcan0"))
+        assert chip._kind == "caution"
+        feed(win, status(POS, backend="MOCK"))
+        assert chip._kind == "caution"
+    finally:
+        win.source.label = "MOCK"

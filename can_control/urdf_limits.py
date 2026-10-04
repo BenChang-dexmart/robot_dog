@@ -424,6 +424,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--margin-deg", type=float, default=MARGIN_DEG)
     parser.add_argument("--clearance-m", type=float, default=CLEARANCE_M)
     args = parser.parse_args(argv)
+    if args.out.resolve() == (root / "config/motors.json").resolve() or args.out.name == "motors.json":
+        raise SystemExit("refusing to write config/motors.json; this tool only writes a proposal file")
+    if args.out.exists():
+        raise SystemExit(f"{args.out} already exists; move or delete it first (a reviewed proposal is never overwritten)")
     doc = build_document(tuple(args.legs), step_deg=args.step_deg, margin_deg=args.margin_deg,
                          clearance=args.clearance_m)
     args.out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

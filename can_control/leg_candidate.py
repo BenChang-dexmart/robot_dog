@@ -23,7 +23,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from can_control.hmi.calibrate import CalibrationSession
+from can_control.hmi.calibrate import CalibrationSession, is_bench_source
 from can_control.motor_model import MotorConfig, MotorModelError, load_motor_configs, save_motor_configs
 
 LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
@@ -40,9 +40,10 @@ class CandidateError(ValueError):
 def build_candidate(base: list[MotorConfig], session: CalibrationSession, proposal: dict, leg: str, *,
                     margin_deg: float = 5.0, allow_sim_only: bool = False, mapping_confirmed: bool = False,
                     enable: bool = False) -> tuple[list[MotorConfig], dict]:
-    if str(session.backend).upper() != "SOCKETCAN":
-        raise CandidateError(f"the session was captured against backend {session.backend!r}, not SOCKETCAN "
-                             "(a mock or unlabelled capture cannot become a candidate)")
+    if not is_bench_source(session.backend, session.interface):
+        raise CandidateError(f"the session was captured against backend {session.backend!r} on interface "
+                             f"{session.interface!r}, not real SOCKETCAN (a mock, unlabelled or vcan/vxcan capture "
+                             "cannot become a candidate)")
     names = [n for n in session.joints if n.startswith(f"{leg}_")]
     if not names:
         raise CandidateError(f"the session has no {leg} joint")
@@ -139,12 +140,17 @@ def main(argv: list[str] | None = None) -> int:
     out = args.out or root / f"config/motors.{args.leg}_candidate.json"
     if out.resolve() == args.base.resolve() or out.name == "motors.json":
         raise SystemExit("refusing to write config/motors.json; the operator copies a reviewed candidate by hand")
-    if out.exists():
-        raise SystemExit(f"{out} already exists; move or delete it first (a reviewed candidate is never overwritten)")
+    notes_out = out.with_suffix(".notes.json")
+    for existing in (out, notes_out):
+        if existing.exists():
+            raise SystemExit(f"{existing} already exists; move or delete it first (a reviewed candidate is never overwritten)")
     raw = json.loads(args.calibration.read_text(encoding="utf-8"))
     if raw.get("gui_source", "ROS") != "ROS":
         raise SystemExit(f"the calibration file came from the {raw['gui_source']} GUI source, not a bench capture")
-    session = CalibrationSession.from_dict(raw)
+    try:
+        session = CalibrationSession.from_dict(raw)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(f"calibration file refused: {type(exc).__name__}: {exc}")
     proposal = json.loads(args.proposal.read_text(encoding="utf-8"))
     try:
         configs, notes = build_candidate(load_motor_configs(args.base), session, proposal, args.leg,
@@ -153,8 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     except CandidateError as exc:
         raise SystemExit(f"candidate not written: {exc}")
     save_motor_configs(out, configs)
-    out.with_suffix(".notes.json").write_text(json.dumps(notes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {out} and {out.with_suffix('.notes.json')}")
+    notes_out.write_text(json.dumps(notes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {out} and {notes_out}")
     if notes["warning"]:
         print("WARNING: " + notes["warning"] + " -- the operator confirms or edits them.")
     for name, j in notes["joints"].items():

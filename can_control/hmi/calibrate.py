@@ -33,6 +33,31 @@ MARGIN_DEG = 5.0
 DERIVED_DIRECTIONS = {"RR_hip": -1, "RR_thigh": 1, "RR_calf": 1}
 
 
+def is_bench_source(backend: str | None, interface: str | None) -> bool:
+    """True only for real SocketCAN. ``vcan*`` / ``vxcan*`` are virtual buses (no motor behind them); ``slcan*`` is a
+    physical adapter and stays a bench source. A multi-bus string (``front=can0,rear=vcan1``) is a bench source only
+    when every bus is real; an empty interface is never a bench source."""
+
+    if str(backend).upper() != "SOCKETCAN":
+        return False
+    buses = [part.rsplit("=", 1)[-1].strip().lower() for part in str(interface or "").split(",")]
+    return all(b and not b.startswith(("vcan", "vxcan")) for b in buses)
+
+
+def _finite(value: Any, what: str) -> float | None:
+    """A number read from a file is a trust boundary: None stays None, NaN / inf / non-numbers are refused."""
+
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: not a number ({value!r})") from None
+    if isinstance(value, bool) or not math.isfinite(out):
+        raise ValueError(f"{what}: not a finite number ({value!r})")
+    return out
+
+
 @dataclass
 class JointCalib:
     name: str                              # slot joint name, e.g. "RR_hip"
@@ -91,7 +116,8 @@ class CalibrationSession:
 
     @staticmethod
     def _usable(view: MotorView | None) -> bool:
-        return view is not None and view.fresh and not view.frame_active
+        return (view is not None and view.fresh and not view.frame_active
+                and view.position is not None and math.isfinite(view.position))
 
     def _note_skipped(self, views: Mapping[str, MotorView]) -> None:
         for name, calib in self.joints.items():
@@ -120,7 +146,7 @@ class CalibrationSession:
         done = {}
         for name, calib in self.joints.items():
             view = views.get(name)
-            done[name] = self._usable(view) and name in ref_q
+            done[name] = self._usable(view) and name in ref_q and math.isfinite(float(ref_q[name]))
             # A joint that cannot be captured now loses its old reference: references from different moments in one
             # session would mix poses.
             calib.ref_p = view.position if done[name] else None  # type: ignore[union-attr]
@@ -152,7 +178,7 @@ class CalibrationSession:
             "schema": 2,
             "created": datetime.now().astimezone().isoformat(timespec="seconds"),
             "category": ("MANUAL BENCH calibration capture (GUI, read-only); NOT yet approved for config/motors.json"
-                         if str(self.backend).upper() == "SOCKETCAN"
+                         if is_bench_source(self.backend, self.interface)
                          else "simulated or unlabelled data; NOT a bench measurement"),
             "backend": self.backend, "interface": self.interface,
             "joints": {n: {"ref_p": c.ref_p, "ref_q": c.ref_q, "p_min": c.p_min, "p_max": c.p_max, "direction": c.direction,
@@ -167,7 +193,10 @@ class CalibrationSession:
         session = cls(list(data["joints"]), backend=data.get("backend"), interface=data.get("interface"))
         for name, item in data["joints"].items():
             c = session.joints[name]
-            c.ref_p, c.ref_q, c.p_min, c.p_max = item["ref_p"], float(item["ref_q"]), item["p_min"], item["p_max"]
+            c.ref_p, c.p_min, c.p_max = (_finite(item[k], f"{name}.{k}") for k in ("ref_p", "p_min", "p_max"))
+            c.ref_q = _finite(item["ref_q"], f"{name}.ref_q")
+            if c.ref_q is None:
+                raise ValueError(f"{name}.ref_q: missing")
             c.direction, c.direction_source = item["direction"], item["direction_source"]
             c.skipped_frame_active = bool(item.get("skipped_frame_active", False))
             if c.direction not in (None, -1, 1):

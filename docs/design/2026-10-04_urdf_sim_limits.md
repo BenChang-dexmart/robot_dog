@@ -7,7 +7,7 @@
 ## 1. 產物與重新產生
 
 - 輸出：`config/motors.urdf_limits_proposal.json`（RR、RL 兩條腿）。
-- 產生：`python3 -m can_control.urdf_limits`（約 3 分鐘；參數 `--step-deg`、`--margin-deg`、`--clearance-m`）。純離線，不開 CAN、不開 ROS。
+- 產生：`python3 -m can_control.urdf_limits`（約 3 分鐘；參數 `--step-deg`、`--margin-deg`、`--clearance-m`）。純離線，不開 CAN、不開 ROS。`--out` 不得是 `config/motors.json`，且已存在的檔不會覆寫（預設輸出檔已存在，重新產生前先移走舊檔）。
 - 不放進 `config/motors.derived_proposal.json` 的原因：那個檔由 `joint_frame_derivation.py` 整檔重寫，加進去會在下次產生時消失，也會動到它的測試。
 
 ## 2. 方法（點雲近似，不是精確碰撞引擎）

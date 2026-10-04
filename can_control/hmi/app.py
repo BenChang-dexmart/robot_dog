@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from . import mock_source, theme
 from .calibrate import (DERIVED_DIRECTIONS, MARGIN_DEG, MIN_DIRECTION_DELTA_RAD, SHORT_TRAVEL_RAD, CalibrationSession,
-                        format_report)
+                        format_report, is_bench_source)
 from .charts import StripChart
 from .live import STIFFNESS, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
@@ -2388,7 +2388,10 @@ class MainWindow(QMainWindow):
         _, note = self._calib_report(leg)   # loads the proposal once
         doc = self.calib_proposal[0] if self.calib_proposal else None
         try:
-            return {n: float(j["stand_q_rad"]) for n, j in doc["legs"][leg]["joints"].items()}, None
+            q = {n: float(j["stand_q_rad"]) for n, j in doc["legs"][leg]["joints"].items()}
+            if not all(math.isfinite(v) for v in q.values()):
+                raise ValueError("stand_q_rad is not finite")
+            return q, None
         except (KeyError, TypeError, ValueError):
             return {}, note or f"提案檔沒有 {leg} 的站立角度（stand_q_rad），無法擷取"
 
@@ -2427,9 +2430,16 @@ class MainWindow(QMainWindow):
         self.calib_recording = on
         self.refresh()
 
+    def _calib_hazard_now(self) -> str | None:
+        return self._calib_hazard(self.status if self.fresh_status() else None)
+
     def calib_capture(self) -> None:
         leg = self.calib_leg
         session = self.calib[leg]
+        if hazard := self._calib_hazard_now():   # same rule as recording: touch no session data while powered
+            self.calib_result = f"{leg} 沒有擷取：{hazard}（馬達可能出力，不要用手擺）"
+            self.refresh()
+            return
         stand_q, stand_note = self._calib_stand_q(leg)
         if not stand_q:   # no stand angles: touch nothing (a capture would wipe the references already taken)
             self.calib_result = f"{leg} 沒有擷取：{stand_note}"
@@ -2442,8 +2452,11 @@ class MainWindow(QMainWindow):
         if stand_note:
             notice = f"{notice}。{stand_note}" if notice else stand_note
         msg = (notice + "。" if notice else "") + f"{leg} 擷取站立姿勢：{len(ref)}／{len(done)} 顆"
-        if missed:
-            msg += f"；沒有擷取（沒有新鮮的原始回授）：{'、'.join(missed)}"
+        absent = [n for n in missed if n not in stand_q]
+        if absent:
+            msg += f"；沒有擷取（提案檔缺這些關節的站立角度）：{'、'.join(absent)}"
+        if len(absent) < len(missed):
+            msg += f"；沒有擷取（沒有新鮮的原始回授）：{'、'.join(n for n in missed if n in stand_q)}"
         if missed:
             msg += "（這些關節先前的站立姿勢已清除）"
         self.calib_result = msg
@@ -2453,6 +2466,10 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def calib_direction(self, name: str) -> None:
+        if hazard := self._calib_hazard_now():
+            self.calib_result = f"{name} 沒有量方向：{hazard}（馬達可能出力，不要用手轉）"
+            self.refresh()
+            return
         session = self.calib[self.calib_leg]
         outcome = session.capture_positive(name, self._calib_fresh_views(session))
         c = session.joints[name]
@@ -2478,7 +2495,7 @@ class MainWindow(QMainWindow):
         session = self.calib[leg]
         report, note = self._calib_report(leg)
         data = session.to_dict()
-        mock = self.source.label != "ROS" or str(data.get("backend")).upper() != "SOCKETCAN"   # same test as to_dict
+        mock = self.source.label != "ROS" or not is_bench_source(data.get("backend"), data.get("interface"))   # as to_dict
         data["gui_source"] = self.source.label
         if mock:   # the session's category text says bench capture; simulated data must never read as a measurement
             data["category"] = f"{self.source.label} simulated data (offline); NOT a bench measurement; " \
@@ -2516,6 +2533,9 @@ class MainWindow(QMainWindow):
         session = self.calib[leg]
         fresh = self.fresh_status()
         report, note = self._calib_report(leg)
+        bench = self.source.label == "ROS" and (s is None or is_bench_source(s.backend, s.interface))
+        p.source.set(self.source.label, "neutral" if bench else "caution", None if bench else "warn")
+        p.source.setToolTip("" if bench else "不是接真實 SocketCAN 的 ROS driver：這一頁的資料不是台架量測")
         p.leg.buttons[leg].setChecked(True)
         p.record.buttons["on" if self.calib_recording else "off"].setChecked(True)
         if fresh:
@@ -2542,7 +2562,7 @@ class MainWindow(QMainWindow):
         has_zero = any(c.ref_p is not None for c in session.joints.values())
         has_travel = any(c.p_min is not None for c in session.joints.values())
         stand_q, stand_note = self._calib_stand_q(leg)
-        p.capture.setEnabled(fresh and bool(stand_q))
+        p.capture.setEnabled(fresh and bool(stand_q) and not hazard)
         p.clear.setEnabled(has_travel)
         p.save.setEnabled(has_zero or has_travel)
         reasons = []
@@ -2553,12 +2573,16 @@ class MainWindow(QMainWindow):
             reasons.append("「量方向」要先擷取站立姿勢；「儲存」要先有站立姿勢或行程。")
         p.reason.setText("\n".join(reasons))
         p.reason.setVisible(bool(reasons))
-        p.result.setText(self.calib_result)
-        p.result.setVisible(bool(self.calib_result))
+        shown = self.calib_result   # a reset notice from recording / direction shows at once, not at the next capture
+        if self.calib_notice and self.calib_notice not in shown:
+            shown = self.calib_notice + ("。" + shown if shown else "")
+        p.result.setText(shown)
+        p.result.setVisible(bool(shown))
         p.proposal_note.setText(note or f"模擬提案：{repo_relative(self.calib_proposal_path)}")
         p.stand_step.setText(
             "把腿用手擺成站立姿勢（URDF 關節角，腿不承重）：" +
-            "、".join(f"{kind} {math.degrees(stand_q[f'{leg}_{kind}']):+.0f}°" for kind in CALIB_KINDS) +
+            "、".join(f"{kind} {math.degrees(q):+.0f}°" if (q := stand_q.get(f'{leg}_{kind}')) is not None else f"{kind} 缺"
+                      for kind in CALIB_KINDS) +
             "。提案檔 stand 區塊寫有腳底位置與膝蓋方向，擺的時候對照 3D 目標窗。" if stand_q else f"提案檔沒有站立角度，無法擷取：{stand_note}")
         saved = self.calib_saved.get(leg)
         p.saved.setVisible(saved is not None)
@@ -2594,7 +2618,7 @@ class MainWindow(QMainWindow):
             cells["flags"].setToolTip("\n".join(flags) or "OK")
             m = cells["measure"]
             why = ("沒有新鮮回授" if not fresh else "先擷取站立姿勢" if c.ref_p is None else
-                   "沒有新鮮的原始回授" if not live else None)
+                   "沒有新鮮的原始回授" if not live else "馬達可能出力，不要用手轉" if hazard else None)
             m.setEnabled(why is None)
             m.setToolTip(why or f"{name} 往 URDF 正方向轉一下、停住後按：比較目前 p 與站立 p 的正負")
 

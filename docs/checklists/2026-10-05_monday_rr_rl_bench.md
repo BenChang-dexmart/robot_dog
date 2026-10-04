@@ -38,6 +38,7 @@ python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存�
 ```
 
 - 輸出 `config/motors.RR_candidate.json` 與 `.notes.json`；**不會寫 `config/motors.json`**。
+- 重跑前先把舊的 candidate 與 `.notes.json` 檔移走：兩個檔只要有一個已存在，工具就拒絕覆寫。
 - 缺站立姿勢、方向或行程時工具會拒絕；`--allow-sim-only` 只用模擬提案（未掃行程），不建議上實機。
 - `max_velocity／max_torque／max_kp／max_kd` 是從 slot 6 複製的**提案值**（1.0 rad/s、3.0 Nm、Kp 20、Kd 2）：hip 與 thigh 的馬達力矩範圍不同，**你決定**；notes 檔有標註。
 - **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑加 `--mapping-confirmed --enable`，或手改候選檔的 `mapping_confirmed`、`enabled_in_config`。

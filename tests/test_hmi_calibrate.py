@@ -371,3 +371,149 @@ def test_sim_only_candidate_refuses_a_proposed_limit_that_misses_the_stand_pose(
     narrow["legs"]["RR"]["joints"]["RR_thigh"]["proposed_q_limit_rad"] = [-0.5, 0.5]    # excludes -1.309
     with pytest.raises(CandidateError, match="stand pose"):
         build_candidate(base_configs(), s, narrow, "RR", allow_sim_only=True)
+
+
+# ---- review follow-up 2026-10-04 -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("interface", ["vcan0", "vxcan1", "VCAN9"])
+def test_virtual_can_is_never_bench_data(interface):
+    s = full_session()
+    s.interface = interface
+    assert "NOT a bench measurement" in s.to_dict()["category"]
+    with pytest.raises(CandidateError, match="vcan"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR")
+    with pytest.raises(CandidateError, match="vcan"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True, mapping_confirmed=True)
+
+
+@pytest.mark.parametrize("interface", ["rear=vcan0", "front=can0,rear=vcan1", "front=can0,rear=", "", None])
+def test_multibus_or_empty_interface_with_a_virtual_or_missing_bus_is_not_bench_data(interface):
+    s = full_session()
+    s.interface = interface
+    assert "NOT a bench measurement" in s.to_dict()["category"]
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True, mapping_confirmed=True)
+
+
+def test_multibus_with_only_real_buses_is_bench_data():
+    s = full_session()
+    s.interface = "front=can0,rear=slcan1"
+    assert "BENCH" in s.to_dict()["category"]
+
+
+def test_slcan_is_a_physical_adapter_and_stays_bench_data():
+    s = full_session()
+    s.interface = "slcan0"
+    assert "BENCH" in s.to_dict()["category"]
+    build_candidate(base_configs(), s, PROPOSAL, "RR")
+
+
+def test_a_change_of_interface_alone_resets_the_session():
+    s = full_session()
+    assert s.stamp("SOCKETCAN", "can0") is False and s.has_data()
+    assert s.stamp("SOCKETCAN", "vcan0") is True          # same backend, other interface
+    assert not s.has_data() and s.interface == "vcan0"
+
+
+@pytest.mark.parametrize("field", ["p_min", "p_max", "ref_p", "ref_q"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "x"])
+def test_from_dict_refuses_non_finite_numbers(field, bad):
+    data = json.loads(full_session().dumps())
+    data["joints"]["RR_hip"][field] = bad
+    with pytest.raises(ValueError):
+        CalibrationSession.from_dict(data)
+
+
+def test_nan_travel_file_never_becomes_an_enabled_candidate(tmp_path):
+    from can_control.leg_candidate import main
+    from can_control.motor_model import save_motor_configs
+    data = json.loads(full_session().dumps())
+    for n in JOINTS:
+        data["joints"][n]["p_min"] = data["joints"][n]["p_max"] = float("nan")
+    cal, prop, base = tmp_path / "cal.json", tmp_path / "prop.json", tmp_path / "base.json"
+    cal.write_text(json.dumps(data), encoding="utf-8")          # json.dumps writes the NaN literal
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    save_motor_configs(base, base_configs())
+    out = tmp_path / "cand.json"
+    with pytest.raises(SystemExit, match="refused"):
+        main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out),
+              "--enable", "--mapping-confirmed"])
+    assert not out.exists()
+
+
+def test_a_non_finite_position_is_never_observed_or_captured():
+    s = session()
+    s.observe({"RR_hip": view(float("nan")), "RR_thigh": view(0.2)})
+    assert s.joints["RR_hip"].p_min is None and s.joints["RR_thigh"].p_min == 0.2
+    assert s.capture_reference({"RR_hip": view(float("inf"))}, REF0)["RR_hip"] is False
+    assert s.capture_reference({"RR_hip": view(0.1)}, {"RR_hip": float("nan")})["RR_hip"] is False
+    s.capture_reference(views(RR_hip=0.1), REF0)
+    assert s.capture_positive("RR_hip", {"RR_hip": view(float("nan"))}) == "NO_FEEDBACK"
+
+
+@pytest.mark.parametrize("edge", ["lo", "hi"])
+def test_a_stand_pose_on_the_edge_of_the_effective_limit_is_refused(edge):
+    prop = json.loads(json.dumps(PROPOSAL))
+    prop["legs"]["RR"]["joints"]["RR_hip"]["proposed_q_limit_rad"] = [0.0, 0.9] if edge == "lo" else [-0.9, 0.0]
+    r = full_session(direction=1, span=(-0.7, 0.7)).report(prop["legs"]["RR"]["joints"])["joints"]["RR_hip"]
+    assert "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE" in r["flags"] and r["effective_q_limit_rad"] is None
+    with pytest.raises(CandidateError):
+        build_candidate(base_configs(), full_session(direction=1, span=(-0.7, 0.7)), prop, "RR")
+
+
+def test_enable_is_refused_when_the_travel_is_outside_the_urdf_limit():
+    s = full_session(direction=1, span=(-0.7, 0.7))
+    s.joints["RR_thigh"].p_min = 0.1 - 1.7                       # q -1.7 < the URDF limit -1.5708
+    r = s.report(PROPOSAL["legs"]["RR"]["joints"])["joints"]["RR_thigh"]
+    assert "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT" in r["flags"] and r["effective_q_limit_rad"] is not None
+    build_candidate(base_configs(), s, PROPOSAL, "RR")           # disabled candidate is fine
+    with pytest.raises(CandidateError, match="OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True)
+
+
+def test_enable_is_refused_when_a_joint_was_skipped_for_an_active_frame():
+    s = full_session(span=(-0.7, 0.7))
+    s.joints["RR_calf"].skipped_frame_active = True
+    build_candidate(base_configs(), s, PROPOSAL, "RR")
+    with pytest.raises(CandidateError, match="FRAME_ACTIVE_SKIPPED"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True)
+
+
+def test_has_data_is_true_for_a_measured_direction_alone_and_false_for_a_derived_one():
+    s = session({"RR_hip": 1})
+    assert not s.has_data()                                       # DERIVED_UNVERIFIED is not captured data
+    s.joints["RR_hip"].direction_source = "MEASURED"
+    assert s.has_data()
+
+
+def test_sim_only_candidate_carries_only_the_missing_travel_flag_and_is_refused_when_the_reference_is_excluded():
+    s = session({n: 1 for n in JOINTS})
+    s.capture_reference({n: view(0.0) for n in JOINTS}, REF0)
+    for n in JOINTS:
+        s.joints[n].direction_source = "MEASURED"
+    _, notes = build_candidate(base_configs(), s, PROPOSAL, "RR", allow_sim_only=True)
+    for n in JOINTS:
+        assert notes["joints"][n]["flags"] == ["NO_TRAVEL"]
+        assert notes["joints"][n]["unverified"] == ["NO_TRAVEL", "LIMITS_FROM_SIMULATION_ONLY"]
+    s = session()                                                 # swept, but never through the stand p
+    s.capture_reference({n: view(2.0) for n in JOINTS}, STAND)
+    for n in JOINTS:
+        s.joints[n].direction, s.joints[n].direction_source = 1, "MEASURED"
+        s.observe({n: view(3.2)})
+        s.observe({n: view(3.8)})
+    with pytest.raises(CandidateError, match="no usable effective limit"):
+        build_candidate(base_configs(), s, STAND_PROPOSAL, "RR", allow_sim_only=True)
+
+
+def test_candidate_cli_refuses_when_only_the_notes_file_exists(tmp_path):
+    from can_control.leg_candidate import main
+    from can_control.motor_model import save_motor_configs
+    cal, prop, base = tmp_path / "cal.json", tmp_path / "prop.json", tmp_path / "base.json"
+    cal.write_text(full_session().dumps(), encoding="utf-8")
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    save_motor_configs(base, base_configs())
+    out = tmp_path / "cand.json"
+    notes = out.with_suffix(".notes.json")
+    notes.write_text("reviewed notes\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="already exists"):
+        main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out)])
+    assert not out.exists() and notes.read_text(encoding="utf-8") == "reviewed notes\n"
