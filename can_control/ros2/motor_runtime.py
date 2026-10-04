@@ -125,6 +125,9 @@ class MitMotorRuntime:
         self._last_disabled: set[int] = set()
         self._fd_pending: set[int] = set()   # FD that failed to go out; retried by the scheduler
         self._fd_retry_at = 0.0
+        # Motors that got an FC and no FD since. Whoever clears requested_enable (stale feedback in a status
+        # read, a stale command check, a bus fault), the scheduler still owes these an FD (2026-10-04, C2).
+        self._armed: set[int] = set()
         self._rx_total = 0
         self._tx_total = 0
         self._malformed_rx = 0
@@ -299,6 +302,7 @@ class MitMotorRuntime:
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc
             if self.backend == "socketcan":
+                self._armed.add(record.config.motor_id)   # the FC may reach the drive even if the send raises
                 try:
                     self._send_special_locked(record.config.motor_id, SpecialCommand.ENTER_MOTOR_MODE)
                 except Exception as exc:
@@ -563,6 +567,7 @@ class MitMotorRuntime:
             if self.backend != "socketcan" or not self._transmit_ready:
                 return 0
             self._retry_pending_fd_locked(timestamp)
+            self._send_owed_fd_locked()
             for record in self.manager.records.values():
                 config, state, command = record.config, record.state, record.command
                 motor_id = config.motor_id
@@ -806,9 +811,25 @@ class MitMotorRuntime:
             self._send_special_locked(motor_id, SpecialCommand.EXIT_MOTOR_MODE)
             self._last_disabled.add(motor_id)
             self._fd_pending.discard(motor_id)
+            self._armed.discard(motor_id)
         except Exception:
             self._transport_errors += 1
             self._fd_pending.add(motor_id)
+
+    def _send_owed_fd_locked(self) -> None:
+        """FD for every armed ID that no slot has enabled any more (see ``_armed``).
+
+        Walks ``_armed`` itself, not the slots: a re-mapped or unassigned slot must not lose the FD. A failed send
+        lands in ``_fd_pending`` (10 Hz retry), so it is not repeated every tick. Runs only while the bus is
+        transmit-ready, so after a bus fault the FD goes out when the bus is healthy again.
+        """
+
+        if not self._armed:
+            return
+        enabled = {r.config.motor_id for r in self.manager.records.values() if r.state.requested_enable}
+        for motor_id in sorted(self._armed - enabled - self._fd_pending):
+            self._last_disabled.discard(motor_id)
+            self._send_exit_locked(motor_id)
 
     def _retry_pending_fd_locked(self, now: float) -> None:
         """Re-send an FD that failed to go out: the motor may still be in motor mode.
