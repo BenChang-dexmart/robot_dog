@@ -28,13 +28,15 @@
 5. **方向：** 一次一個關節，往 URDF 正方向轉一點（hip＝腳往機身右側；thigh＝腳往後；calf＝膝蓋打開），按該列「量方向」。推算值是 hip −1、thigh +1、calf +1（`DERIVED_UNVERIFIED`），以實測為準；ID 3 與 ID 6 的方向有衝突，這次一起記下。
 6. 打開「記錄行程」，一次一個關節慢慢掃過全行程、兩端都頂到機構擋塊，口述確認是擋塊；記下哪一端是哪個實體方向。
 7. 「儲存」。校準頁會顯示儲存路徑與下一步指令。把 json／txt 路徑記下。
-8. **判讀：** 看有效限位欄與旗標。`OBSERVED_TRAVEL_INSIDE_PROPOSAL` 代表機構擋塊比模擬限位更近（有效限位已取較小者）；`SHORT_TRAVEL`、`NO_*` 代表資料不足，補量；`OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT` 代表站立姿勢擺得不對或方向有問題，停下來；`EFFECTIVE_LIMIT_EXCLUDES_REFERENCE` 代表掃出來的行程沒包到站立姿勢（先掃過站立點），補掃。
+8. **判讀：** 看有效限位欄與旗標。`OBSERVED_TRAVEL_INSIDE_PROPOSAL` 代表機構擋塊比模擬限位更近（有效限位已取較小者）；`SHORT_TRAVEL`、`NO_*` 代表資料不足，補量；`OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT` 是**警告**：實測行程比 URDF 寬（RR_thigh 10-01 量到 155.7°、URDF 只有 135°，預期會出現），有效限位仍取模擬提案；但若超出量大到不合理（幾十度以上），先懷疑站立姿勢擺錯或方向量反，重擷取；`WRAP_SUSPECT` 代表原始位置跳超過 180°，按「清除行程」重掃並重量方向；`EFFECTIVE_LIMIT_EXCLUDES_REFERENCE` 代表掃出來的行程沒包到站立姿勢（先掃過站立點），補掃。
    - **零點的準確度＝手擺姿勢跟模擬站立角度的吻合度。** 校準頁假設你擺的就是步驟卡寫的站立角度；擺偏幾度，`zero_offset` 就偏幾度。每個關節用量角器或水平尺核對，擺不準的記下實際角度（照片或口述），交給 Claude 修正；這就是「模擬站立角度與實機的差」。
 
 ## 2. 產生候選設定、操作員核准
 
 ```bash
-python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存的 json>
+cd ~/桌面/Dexmart/robot_dog
+CAL=$(ls -t ~/dexmart_hmi_logs/calibration_RR_*.json | head -1); echo "$CAL"   # GUI「儲存」的最新一份（預設 --log-dir）；不是這份就手動指定
+python3 -m can_control.leg_candidate --leg RR --calibration "$CAL"
 ```
 
 - 輸出 `config/motors.RR_candidate.json` 與 `.notes.json`；**不會寫 `config/motors.json`**。
@@ -114,7 +116,7 @@ MOTION driver 佔著 `can0` 時，`/motor/*` 只由操作員呼叫；Claude 的 
 docs/checklists/hmi_clean.sh 78 --ros --allow-pose-ros
 ```
 
-- 前提：driver 為 `MOTION` 且 `tx_authorized`；slot 1、2、3 都 commissioned（候選設定 `mapping_confirmed`、`enabled_in_config` 為 true、有限位）。任何一項不符，GUI 會拒絕或不納入該關節。三顆一起啟用的候選檔：先移走舊檔，再 `python3 -m can_control.leg_candidate --leg RR --calibration <json> --mapping-confirmed --enable RR_hip RR_thigh RR_calf --confirm-copied-limits`，且每顆都已在第 3 部分單獨驗過。
+- 前提：driver 為 `MOTION` 且 `tx_authorized`；slot 1、2、3 都 commissioned（候選設定 `mapping_confirmed`、`enabled_in_config` 為 true、有限位）。任何一項不符，GUI 會拒絕或不納入該關節。三顆一起啟用的候選檔：先移走舊檔，再 `python3 -m can_control.leg_candidate --leg RR --calibration "$CAL" --mapping-confirmed --enable RR_hip RR_thigh RR_calf --confirm-copied-limits`，且每顆都已在第 3 部分單獨驗過。
 - 姿勢模式 Esc＝停住保持（凍結在最後命令），F12＝全部放力（會倒）。畫面固定標示。懸空腿放力不會倒，但要確認腿下沒有東西。
 - 從 5° 以內的小姿勢開始（拖 3D 目標窗，確認後送出），同步限速到達；先看三顆同時到達、誤差、力矩。
 - 離開前按 F12 或 Esc 後 Disable，不靠逾時。
