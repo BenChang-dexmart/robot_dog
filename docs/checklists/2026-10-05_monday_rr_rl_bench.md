@@ -14,10 +14,10 @@
   cd ~/桌面/Dexmart/robot_dog
   sudo ip link set can0 down && sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
   ip -details link show can0 | grep -E "can state|bitrate"
-  /usr/bin/python3 -c "from can_control import fence_stamp; print(fence_stamp.stamp_status())"   # 要 True
+  /usr/bin/python3 -c "from can_control import fence_stamp; print(fence_stamp.stamp_status())"   # 回傳 (bool, 說明)，第一個要 True
   ```
 - [ ] driver 程式在 10-04 改過（`motor_runtime.py` 的 FD 補送）。fence stamp 若不是 True：`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`。
-- [ ] `ros2_ws/install` 存在（用 `--symlink-install`，不必重建）。
+- [ ] `ros2_ws/install` 要是 10-04 之後重建的：`/motor_status` 的 IDL 在 10-03 加了 `frame_active`／`direction`／`zero_offset`／`mapping_confirmed`，舊的 install 沒有這些欄位，GUI 與 driver 會對不上。檢查：`grep -Rl frame_active ros2_ws/install | head -1` 要有輸出（用 `-R`：`--symlink-install` 的檔案是符號連結，`-r` 會漏掉）；沒有就 `( cd ros2_ws && rm -rf build install log && source /opt/ros/lyrical/setup.bash && colcon build --symlink-install )`（離線、不碰 CAN；括號讓目前資料夾不變；10-04 18:41 已重建過，當時的 install 有新欄位）。
 
 ## 1. RR：FD_ONLY 量站立姿勢、方向、行程（馬達不出力）
 
@@ -38,22 +38,36 @@ python3 -m can_control.leg_candidate --leg RR --calibration <第 1 部分儲存�
 ```
 
 - 輸出 `config/motors.RR_candidate.json` 與 `.notes.json`；**不會寫 `config/motors.json`**。
-- 重跑前先把舊的 candidate 與 `.notes.json` 檔移走：兩個檔只要有一個已存在，工具就拒絕覆寫。
+- 重跑前先把舊的 candidate 與 `.notes.json` 檔移走：兩個檔只要有一個已存在，工具就拒絕覆寫。例：`T=scratch/old_candidates/$(date +%H%M%S) && mkdir -p "$T" && mv -n config/motors.RR_candidate*.json "$T/"`（`.notes.json` 也符合這個萬用字元；帶時間戳、`mv -n` 不覆蓋，`scratch/` 不在版本控制內）。
 - 缺站立姿勢、方向或行程時工具會拒絕；`--allow-sim-only` 只用模擬提案（未掃行程），不建議上實機。
 - `max_velocity／max_torque／max_kp／max_kd` 是從 slot 6 複製的**提案值**（1.0 rad/s、3.0 Nm、Kp 20、Kd 2）：hip 與 thigh 的馬達力矩範圍不同，**你決定**；notes 檔有標註。
-- **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑加 `--mapping-confirmed --enable`，或手改候選檔的 `mapping_confirmed`、`enabled_in_config`。
+- **你的實體確認（我不替你勾）：** 對應（1＝RR_hip、2＝RR_thigh、3＝RR_calf）、方向、限位。確認後重跑：`--mapping-confirmed` 對整條腿；`--enable` 要**逐關節點名**，一次只開你要測的那顆，例如第 3 部分先測 3 號：`--mapping-confirmed --enable RR_calf --confirm-copied-limits`。只要被點名的關節有任何一個欄位是從 slot 6 複製來的，就必須加 `--confirm-copied-limits`，那是你對「這顆馬達用這些速度／力矩／Kp／Kd」的確認；沒加會被拒絕。`--enable` 一定要同時給 `--mapping-confirmed`（沒給會被拒絕）；`--mapping-confirmed` 是整條腿，三顆都要在第 1 部分量完方向與行程，任何一顆有旗標（`NO_TRAVEL`、`DIRECTION_NOT_MEASURED` 等）就整條被拒，補量再重跑。換下一顆（RR_thigh、RR_hip）再重跑一次（先移走舊檔）。也可以手改候選檔的 `mapping_confirmed`、`enabled_in_config`。
 - 審過的候選檔如何成為正式 `config/motors.json`，由你手動複製；那一步我不做。
 
 ## 3. RR 單顆出力（`MOTION`，操作員執行）
 
-driver 改載候選設定（終端機 B）：
+**先結束第 1 部分**：照 `2026-10-01_leg123_fd_only_procedure.md` §7（停安全輪詢、關 GUI、Ctrl-C driver、停 candump）；舊 driver 沒停，MOTION driver 會被 advisory lock 擋下，舊 GUI 也會留著。**ID 6（slot 6，已 commissioned）要斷電**：每份候選檔都帶著 slot 6 的 `enabled_in_config`、`mapping_confirmed`＝true，它若在匯流排上，即時模式可以對它 Enable；「同時只有一顆出力」要靠它斷電。
+
+**每一顆（calf、thigh、hip 各一輪）都開新的證據資料夾**：driver 參數只在啟動時讀一次，所以每顆都要重產候選檔（第 2 部分）並重啟 driver，`tee` 不得覆寫上一顆或第 1 部分 FD_ONLY 的 `launch.log`（證據只增不改）。資料夾名稱帶關節名。
+
+終端機 A（錄 CAN；`J` 改成這一輪的關節）：
 
 ```bash
+J=calf   # calf／thigh／hip
+D=docs/evidence/$(date +%F)_ros_rr_${J}_motion_$(date +%H%M%S)_logs && mkdir "$D" && echo "$D"
+cp config/motors.RR_candidate*.json "$D/"      # 實際載入的候選檔與 notes 留底
+candump -L 'can0,0:0,#FFFFFFFF' | tee "$D/candump_can0.log" > /dev/null
+```
+
+終端機 B（driver）：`D` 要指到**這一輪**剛建的資料夾，不要沿用上一輪或第 1 部分的值；啟動前確認印出的名稱含 `_motion_`：
+
+```bash
+D=$(ls -dt docs/evidence/*_ros_rr_*_motion_*_logs | head -1); echo "$D"
 source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=1
 ros2 launch dexmart_bringup system.launch.py motor_backend:=socketcan imu_backend:=mock \
   motor_can_interface:=can0 motor_tx_policy:=MOTION start_gui:=false \
-  joint_config_path:=$PWD/config/motors.RR_candidate.json 2>&1 | tee "$D/launch.log"
+  joint_config_path:=$PWD/config/motors.RR_candidate.json 2>&1 | tee -a "$D/launch.log"
 ```
 
 GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** `--allow-pose-ros`）。
@@ -68,12 +82,13 @@ GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** 
 同一組 driver＋GUI，一顆出力、靜止保持：
 
 ```bash
-pkill -KILL -f 'python3 -m can_control.hmi.app'     # GUI 消失，沒有機會送 Disable
+pkill -KILL -f 'python3 -m can_control.hmi.app'     # 在第四個終端機執行（A、B、C 被 candump、driver、GUI 佔著）；GUI 消失，沒有機會送 Disable
 ```
 
 - 不要按任何東西，等 30 秒；candump 看最後一個 MIT 之後多久出現該 ID 的 `FF…FD`。
 - 通過：0.5 秒內有 FD，連續 3 次（每次重開 GUI、重新出力）。
-- 失敗：超過 1 秒沒有 FD、腿仍在出力 → 立刻 `cansend can0 00N#FFFFFFFFFFFFFFFD`（N＝該 ID）或實體急停；candump 與 launch.log 交給 Claude。
+- 失敗：超過 1 秒沒有 FD、腿仍在出力 → 實體急停優先。軟體做法：**先** `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`（鎖住 E-stop，讓 5 Hz 的 FC keep-alive 不再重送 FC；讀碼推論，未實測），再 `cansend can0 00N#FFFFFFFFFFFFFFFD`（N＝該 ID）。ERROR-PASSIVE 時 FD 送不出，鎖仍有效；candump 與 launch.log 交給 Claude。
+- **開始前看 `can0` 狀態：** 若是 ERROR-PASSIVE（REC 卡在 255、匯流排安靜時不會降），driver 的傳送互鎖（需要 ERROR-ACTIVE）不送 FD，**關機 FD 也送不出**；這是原本就有的限制，「ERROR-PASSIVE 時放行 FD」是否要改由你決定（10-04 夜你選擇不改，只記在這裡）。這種狀態下這一部分的結果不能判讀，而且只有實體急停可靠；先重設 `can0` 回 ERROR-ACTIVE 再做。
 - 10-04 離線已補一個可能的根因（狀態讀取先清掉 enable 旗標而不送 FD；`_armed` 補送，見 HANDOFF）。**這只是一個假設：mock 相位掃描 1240 組，修前漏送 66 組，修後 0 組，不代表實機已修好。** Gate C2 名稱保留，直到這一步在實機通過。
 
 ## 5. RR 三顆姿勢模式（第 4 部分通過、`reviewer` 審過才做）
@@ -82,14 +97,14 @@ pkill -KILL -f 'python3 -m can_control.hmi.app'     # GUI 消失，沒有機會�
 docs/checklists/hmi_clean.sh 78 --ros --allow-pose-ros
 ```
 
-- 前提：driver 為 `MOTION` 且 `tx_authorized`；slot 1、2、3 都 commissioned（候選設定 `mapping_confirmed`、`enabled_in_config` 為 true、有限位）。任何一項不符，GUI 會拒絕或不納入該關節。
+- 前提：driver 為 `MOTION` 且 `tx_authorized`；slot 1、2、3 都 commissioned（候選設定 `mapping_confirmed`、`enabled_in_config` 為 true、有限位）。任何一項不符，GUI 會拒絕或不納入該關節。三顆一起啟用的候選檔：先移走舊檔，再 `python3 -m can_control.leg_candidate --leg RR --calibration <json> --mapping-confirmed --enable RR_hip RR_thigh RR_calf --confirm-copied-limits`，且每顆都已在第 3 部分單獨驗過。
 - 姿勢模式 Esc＝停住保持（凍結在最後命令），F12＝全部放力（會倒）。畫面固定標示。懸空腿放力不會倒，但要確認腿下沒有東西。
 - 從 5° 以內的小姿勢開始（拖 3D 目標窗，確認後送出），同步限速到達；先看三顆同時到達、誤差、力矩。
 - 離開前按 F12 或 Esc 後 Disable，不靠逾時。
 
 ## 6. RL 腿（ID 7／8／9）
 
-RR 全部做完才做；流程相同（第 1→3 部分，候選檔 `--leg RL`）。差異：
+RR 全部做完才做；流程相同（第 1→3 部分，候選檔 `--leg RL`；證據資料夾與 `ls -dt` 樣式的 `ros_rr_` 都改成 `ros_rl_`，避免第 3 部分的 `D` 指到 RR 的資料夾）。差異：
 
 - RL 沒有推算方向，三顆都要用「量方向」實測。
 - RL_calf（ID 9）的機構修復後零點要重量（`docs/HANDOFF.md` §1）；ID 9 的 07-23／24／25 與 ID 3、6 相同（±3.2 rad）。

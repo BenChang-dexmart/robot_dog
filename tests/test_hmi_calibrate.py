@@ -151,10 +151,82 @@ def test_candidate_raw_limits_follow_zero_and_direction_and_stay_disabled_by_def
     assert [c for c in out if c.slot_index > 3 and c.slot_index != 6] == [c for c in base if c.slot_index > 3 and c.slot_index != 6]
 
 
-def test_candidate_enable_flags_are_explicit_operator_choices():
-    out, _ = build_candidate(base_configs(), full_session(span=(-0.7, 0.7)), PROPOSAL, "RR", mapping_confirmed=True,
-                             enable=True)
-    assert all(c.enabled_in_config and c.mapping_confirmed for c in out if c.joint_name.startswith("RR_"))
+ALL_RR = ("RR_hip", "RR_thigh", "RR_calf")
+
+
+def test_candidate_enable_is_per_joint_and_needs_confirmation_of_copied_limits():
+    sess = full_session(span=(-0.7, 0.7))
+    with pytest.raises(CandidateError, match="copied from another slot"):
+        build_candidate(base_configs(), sess, PROPOSAL, "RR", mapping_confirmed=True, enable=["RR_calf"])
+    out, notes = build_candidate(base_configs(), sess, PROPOSAL, "RR", mapping_confirmed=True, enable=["RR_calf"],
+                                 confirm_copied_limits=True)
+    assert not notes["joints"]["RR_hip"]["copied_limits_confirmed"]      # only the named joint was confirmed by the flag
+    on = {c.joint_name for c in out if c.enabled_in_config and c.joint_name in ALL_RR}
+    assert on == {"RR_calf"}                                    # the other two joints of the leg stay disabled
+    assert all(c.mapping_confirmed for c in out if c.joint_name in ALL_RR)
+    assert notes["joints"]["RR_calf"]["enabled_by_operator_flag"] and not notes["joints"]["RR_hip"]["enabled_by_operator_flag"]
+    assert "max_torque" in notes["joints"]["RR_calf"]["copied_limit_fields"]
+    assert notes["joints"]["RR_calf"]["copied_limits_confirmed"]
+    out, _ = build_candidate(base_configs(), sess, PROPOSAL, "RR", mapping_confirmed=True, enable=ALL_RR,
+                             confirm_copied_limits=True)
+    assert all(c.enabled_in_config for c in out if c.joint_name in ALL_RR)
+
+
+def test_candidate_enable_needs_mapping_confirmed():
+    with pytest.raises(CandidateError, match="--mapping-confirmed"):
+        build_candidate(base_configs(), full_session(span=(-0.7, 0.7)), PROPOSAL, "RR", enable=["RR_calf"],
+                        confirm_copied_limits=True)
+
+
+def test_candidate_enable_refuses_unknown_names_and_a_bare_string():
+    sess = full_session(span=(-0.7, 0.7))
+    for bad in (["RR_typo"], ["FR_calf"], ["RL_hip"]):
+        with pytest.raises(CandidateError, match="not in the RR session"):
+            build_candidate(base_configs(), sess, PROPOSAL, "RR", mapping_confirmed=True, enable=bad, confirm_copied_limits=True)
+    for bad in ("RR_calf", None, True, 5):                      # a str would otherwise become a set of characters
+        with pytest.raises(CandidateError, match="list of joint names"):
+            build_candidate(base_configs(), sess, PROPOSAL, "RR", mapping_confirmed=True, enable=bad, confirm_copied_limits=True)
+
+
+def test_candidate_enable_of_an_unverified_joint_is_refused():
+    s = session({n: 1 for n in JOINTS})
+    s.capture_reference({n: view(0.0) for n in JOINTS}, REF0)
+    with pytest.raises(CandidateError, match="LIMITS_FROM_SIMULATION_ONLY"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", allow_sim_only=True, mapping_confirmed=True, enable=["RR_hip"],
+                        confirm_copied_limits=True)
+
+
+def test_candidate_refuses_non_finite_proposal_numbers():
+    import copy
+    for key, value in (("stand_q_rad", float("nan")), ("stand_q_rad", float("inf"))):
+        prop = copy.deepcopy(PROPOSAL)
+        prop["legs"]["RR"]["joints"]["RR_hip"][key] = value
+        with pytest.raises(CandidateError, match="finite"):
+            build_candidate(base_configs(), full_session(span=(-0.7, 0.7)), prop, "RR")
+    s = session({n: 1 for n in JOINTS})
+    s.capture_reference({n: view(0.0) for n in JOINTS}, REF0)
+    for limit in ([float("nan"), 0.5], [-0.5, float("inf")], [-0.5]):
+        prop = copy.deepcopy(PROPOSAL)
+        prop["legs"]["RR"]["joints"]["RR_hip"]["proposed_q_limit_rad"] = limit
+        with pytest.raises(CandidateError, match="finite"):
+            build_candidate(base_configs(), s, prop, "RR", allow_sim_only=True)
+
+
+def test_candidate_cli_enable_takes_joint_names(tmp_path):
+    from can_control.leg_candidate import main
+    from can_control.motor_model import load_motor_configs, save_motor_configs
+    cal = tmp_path / "cal.json"
+    cal.write_text(full_session(span=(-0.7, 0.7)).dumps(), encoding="utf-8")
+    prop = tmp_path / "prop.json"
+    prop.write_text(json.dumps(PROPOSAL), encoding="utf-8")
+    base = tmp_path / "motors.json"
+    save_motor_configs(base, base_configs())
+    common = ["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--mapping-confirmed"]
+    with pytest.raises(SystemExit, match="copied from another slot"):
+        main(common + ["--out", str(tmp_path / "a.json"), "--enable", "RR_calf"])
+    assert main(common + ["--out", str(tmp_path / "b.json"), "--enable", "RR_calf", "--confirm-copied-limits"]) == 0
+    on = {c.joint_name for c in load_motor_configs(tmp_path / "b.json") if c.enabled_in_config}
+    assert on == {"FR_calf", "RR_calf"}                         # FR_calf is the already commissioned slot 6
 
 
 def test_candidate_refuses_missing_zero_or_direction_and_unswept_limits():
@@ -206,7 +278,7 @@ def test_session_keeps_backend_and_interface_through_json():
 @pytest.mark.parametrize("flag", ["measured", "swept", "sim_only"])
 def test_enable_and_mapping_confirmed_are_refused_for_unverified_joints(flag):
     s = full_session(span=(-0.7, 0.7))
-    kwargs = {"mapping_confirmed": True, "enable": True}
+    kwargs = {"mapping_confirmed": True, "enable": ALL_RR, "confirm_copied_limits": True}
     if flag == "measured":
         s.joints["RR_thigh"].direction_source = "DERIVED_UNVERIFIED"
     elif flag == "swept":
@@ -219,6 +291,9 @@ def test_enable_and_mapping_confirmed_are_refused_for_unverified_joints(flag):
         build_candidate(base_configs(), s, PROPOSAL, "RR", **kwargs)
     if flag != "swept":                      # a short sweep leaves no usable limit at all: refused even when disabled
         build_candidate(base_configs(), s, PROPOSAL, "RR", **{k: v for k, v in kwargs.items() if k == "allow_sim_only"})
+    if flag == "measured":                   # --mapping-confirmed is leg-wide: one unmeasured joint blocks enabling any joint
+        with pytest.raises(CandidateError, match="RR_thigh"):
+            build_candidate(base_configs(), s, PROPOSAL, "RR", mapping_confirmed=True, enable=["RR_hip"], confirm_copied_limits=True)
 
 
 def test_candidate_errors_are_candidate_errors_not_tracebacks():
@@ -382,16 +457,16 @@ def test_virtual_can_is_never_bench_data(interface):
     with pytest.raises(CandidateError, match="vcan"):
         build_candidate(base_configs(), s, PROPOSAL, "RR")
     with pytest.raises(CandidateError, match="vcan"):
-        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True, mapping_confirmed=True)
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True, confirm_copied_limits=True)
 
 
-@pytest.mark.parametrize("interface", ["rear=vcan0", "front=can0,rear=vcan1", "front=can0,rear=", "", None])
+@pytest.mark.parametrize("interface", ["rear=vcan0", "front=can0,rear=vcan1", "front=vcan0,rear=can1", "front=can0,rear=", "", None])
 def test_multibus_or_empty_interface_with_a_virtual_or_missing_bus_is_not_bench_data(interface):
-    s = full_session()
+    s = full_session(span=(-0.7, 0.7))             # otherwise the only refusal could be a travel flag, not the source
     s.interface = interface
     assert "NOT a bench measurement" in s.to_dict()["category"]
-    with pytest.raises(CandidateError):
-        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True, mapping_confirmed=True)
+    with pytest.raises(CandidateError, match="not real SOCKETCAN"):
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True, confirm_copied_limits=True)
 
 
 def test_multibus_with_only_real_buses_is_bench_data():
@@ -436,7 +511,7 @@ def test_nan_travel_file_never_becomes_an_enabled_candidate(tmp_path):
     out = tmp_path / "cand.json"
     with pytest.raises(SystemExit, match="refused"):
         main(["--leg", "RR", "--calibration", str(cal), "--proposal", str(prop), "--base", str(base), "--out", str(out),
-              "--enable", "--mapping-confirmed"])
+              "--enable", *ALL_RR, "--confirm-copied-limits", "--mapping-confirmed"])
     assert not out.exists()
 
 
@@ -467,7 +542,7 @@ def test_enable_is_refused_when_the_travel_is_outside_the_urdf_limit():
     assert "OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT" in r["flags"] and r["effective_q_limit_rad"] is not None
     build_candidate(base_configs(), s, PROPOSAL, "RR")           # disabled candidate is fine
     with pytest.raises(CandidateError, match="OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT"):
-        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True)
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True, confirm_copied_limits=True)
 
 
 def test_enable_is_refused_when_a_joint_was_skipped_for_an_active_frame():
@@ -475,7 +550,7 @@ def test_enable_is_refused_when_a_joint_was_skipped_for_an_active_frame():
     s.joints["RR_calf"].skipped_frame_active = True
     build_candidate(base_configs(), s, PROPOSAL, "RR")
     with pytest.raises(CandidateError, match="FRAME_ACTIVE_SKIPPED"):
-        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=True)
+        build_candidate(base_configs(), s, PROPOSAL, "RR", enable=ALL_RR, mapping_confirmed=True, confirm_copied_limits=True)
 
 
 def test_has_data_is_true_for_a_measured_direction_alone_and_false_for_a_derived_one():

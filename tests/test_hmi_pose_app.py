@@ -87,7 +87,10 @@ def _hold(app, w):
     w.mode_clicked("pose")
     assert w.pose.active
     assert w.pose.confirm_enable() is None
-    pump(app, 0.2)
+    for _ in range(40):                       # poll, not a fixed 0.2 s: the Enable reply can lag on a loaded machine
+        pump(app, 0.1)
+        if w.pose.held == (J,):
+            break
     assert w.pose.held == (J,)
 
 

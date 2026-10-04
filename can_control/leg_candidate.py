@@ -10,8 +10,11 @@ the driver with ``joint_config_path``. For each joint of the leg:
   travel, see ``CalibrationSession.report``), ordered low/high,
 - velocity, torque, Kp and Kd limits are copied from the already commissioned slot only where the target is still
   null, and are a PROPOSAL for the other joints (the operator edits them),
-- ``enabled_in_config`` and ``mapping_confirmed`` stay False unless the operator passes ``--enable`` and
-  ``--mapping-confirmed`` (physical decisions: the leg is wired as the table says, the stops were checked).
+- ``enabled_in_config`` and ``mapping_confirmed`` stay False unless the operator passes ``--enable JOINT [JOINT ...]``
+  (named joints only, never the whole leg implicitly; for the first bench run enable one joint per candidate file)
+  and ``--mapping-confirmed``, which ``--enable`` requires (physical decisions: the leg is wired as the table says, the
+  stops were checked). Enabling a joint whose velocity/torque/Kp/Kd were copied from another
+  slot also needs ``--confirm-copied-limits``: those values come from a different motor and were not checked for this one.
 
 No CAN, no ROS, no change to ``config/motors.json``.
 """
@@ -23,7 +26,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from can_control.hmi.calibrate import CalibrationSession, is_bench_source
+from can_control.hmi.calibrate import CalibrationSession, _finite, is_bench_source
 from can_control.motor_model import MotorConfig, MotorModelError, load_motor_configs, save_motor_configs
 
 LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
@@ -37,9 +40,21 @@ class CandidateError(ValueError):
     pass
 
 
+def _number(value, what: str) -> float:
+    """A proposal-file number: finite, not a bool, not missing; any failure is a CandidateError."""
+    try:
+        out = _finite(value, what)
+    except ValueError as exc:
+        raise CandidateError(f"{exc} (finite number required)") from None
+    if out is None:
+        raise CandidateError(f"{what}: missing (finite number required)")
+    return out
+
+
 def build_candidate(base: list[MotorConfig], session: CalibrationSession, proposal: dict, leg: str, *,
                     margin_deg: float = 5.0, allow_sim_only: bool = False, mapping_confirmed: bool = False,
-                    enable: bool = False) -> tuple[list[MotorConfig], dict]:
+                    enable: frozenset[str] | set[str] | list[str] | tuple[str, ...] = (),
+                    confirm_copied_limits: bool = False) -> tuple[list[MotorConfig], dict]:
     if not is_bench_source(session.backend, session.interface):
         raise CandidateError(f"the session was captured against backend {session.backend!r} on interface "
                              f"{session.interface!r}, not real SOCKETCAN (a mock, unlabelled or vcan/vxcan capture "
@@ -54,6 +69,15 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
     missing = [n for n in names if n not in prop_joints]
     if missing:
         raise CandidateError(f"the proposal has no limits for {', '.join(missing)}")
+    if enable is None or isinstance(enable, (str, bytes, bool, int)):
+        raise CandidateError(f"enable must be a list of joint names, not {enable!r}")
+    enable = frozenset(enable)
+    if enable and not mapping_confirmed:
+        raise CandidateError("--enable needs --mapping-confirmed: an enabled joint with an unconfirmed mapping would load "
+                             "into the driver as 'enabled, wiring unchecked'")
+    unknown = sorted(enable - set(names))
+    if unknown:
+        raise CandidateError(f"--enable names joints that are not in the {leg} session: {', '.join(unknown)}")
     report = session.report(prop_joints, margin_deg)["joints"]
     donors = [c for c in base if c.enabled_in_config and c.mapping_confirmed
               and all(getattr(c, f) is not None for f in LIMIT_FIELDS)]
@@ -67,6 +91,7 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
         if c.zero_offset is None:
             raise CandidateError(f"{name}: ref_p and direction are required ({row['flags']})")
         want = prop_joints[name].get("stand_q_rad", 0.0)
+        want = _number(want, f"{name}: proposal stand_q_rad")
         if abs(c.ref_q - want) > 1e-3:
             raise CandidateError(f"{name}: the session was captured at stand angle {c.ref_q:.4f} rad but the proposal now says "
                                  f"{want:.4f} rad (the proposal was regenerated or is not the one used on the bench)")
@@ -76,11 +101,14 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             if not allow_sim_only or "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE" in row["flags"]:
                 raise CandidateError(f"{name}: no usable effective limit ({row['flags']}); sweep the joint or pass allow_sim_only")
             limit = prop_joints[name]["proposed_q_limit_rad"]
+            if not isinstance(limit, (list, tuple)) or len(limit) != 2:
+                raise CandidateError(f"{name}: the proposal limit is not two finite numbers ({limit!r})")
+            limit = [_number(v, f"{name}: proposal limit") for v in limit]
             if not limit[0] < c.ref_q < limit[1]:
                 raise CandidateError(f"{name}: the proposed limit {limit} does not contain the stand pose {c.ref_q:.4f} rad")
             source = "URDF-simulation proposal only (the stops were NOT swept)"
         blockers = sorted(set(row["flags"]) & UNVERIFIED_FLAGS) + (["LIMITS_FROM_SIMULATION_ONLY"] if source.startswith("URDF") else [])
-        if (enable or mapping_confirmed) and blockers:
+        if (name in enable or mapping_confirmed) and blockers:
             raise CandidateError(f"{name}: enabled_in_config / mapping_confirmed refused while {', '.join(blockers)}; "
                                  "measure it on the bench first")
         raw = sorted((c.zero_offset + c.direction * limit[0], c.zero_offset + c.direction * limit[1]))
@@ -95,10 +123,14 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
                 field_source[f] = f"PROPOSAL copied from slot {donors[0].slot_index} ({donors[0].joint_name}); operator to confirm"
             else:
                 raise CandidateError(f"{name}: no commissioned slot to copy {f} from")
+        copied = sorted(f for f, v in field_source.items() if v.startswith("PROPOSAL"))
+        if name in enable and copied and not confirm_copied_limits:
+            raise CandidateError(f"{name}: enabled_in_config refused: {', '.join(copied)} are copied from another slot; check them "
+                                 "for this motor, then pass --confirm-copied-limits")
         try:
             out[cur.slot_index] = replace(
                 cur, direction=c.direction, zero_offset=round(c.zero_offset, 6), min_position=round(raw[0], 4),
-                max_position=round(raw[1], 4), enabled_in_config=bool(enable), mapping_confirmed=bool(mapping_confirmed),
+                max_position=round(raw[1], 4), enabled_in_config=name in enable, mapping_confirmed=bool(mapping_confirmed),
                 **fields)
         except MotorModelError as exc:
             raise CandidateError(f"{name}: {exc} (raw limits {raw[0]:.3f} .. {raw[1]:.3f})") from exc
@@ -107,7 +139,8 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             "direction_source": c.direction_source, "zero_offset_p": round(c.zero_offset, 6), "ref_p": c.ref_p, "ref_q_rad": c.ref_q, "q_limit_rad": limit, "limit_source": source,
             "raw_limit_p": [round(raw[0], 4), round(raw[1], 4)], "flags": row["flags"],
             "mit_p_max_rad": cur.mit_p_max,   # from the drive (07-23); decoding scale of every raw p above
-            "limit_fields": field_source, "unverified": blockers,
+            "limit_fields": field_source, "unverified": blockers, "copied_limit_fields": copied,
+            "enabled_by_operator_flag": name in enable, "copied_limits_confirmed": bool(copied) and confirm_copied_limits and name in enable,
         }
     notes["warning"] = ("copied limit values look like measured ones in the config file; see limit_fields"
                         if any("PROPOSAL" in v for j in notes["joints"].values() for v in j["limit_fields"].values()) else None)
@@ -135,7 +168,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--margin-deg", type=float, default=5.0)
     p.add_argument("--allow-sim-only", action="store_true")
     p.add_argument("--mapping-confirmed", action="store_true", help="operator decision: wiring checked on the bench")
-    p.add_argument("--enable", action="store_true", help="operator decision: enabled_in_config = true")
+    p.add_argument("--enable", nargs="+", action="extend", default=[], metavar="JOINT",
+                   help="operator decision: enabled_in_config = true for these joints only, e.g. --enable RR_calf")
+    p.add_argument("--confirm-copied-limits", action="store_true",
+                   help="operator decision: velocity/torque/Kp/Kd copied from another slot are right for the enabled joint")
     args = p.parse_args(argv)
     out = args.out or root / f"config/motors.{args.leg}_candidate.json"
     if out.resolve() == args.base.resolve() or out.name == "motors.json":
@@ -155,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         configs, notes = build_candidate(load_motor_configs(args.base), session, proposal, args.leg,
                                          margin_deg=args.margin_deg, allow_sim_only=args.allow_sim_only,
-                                         mapping_confirmed=args.mapping_confirmed, enable=args.enable)
+                                         mapping_confirmed=args.mapping_confirmed, enable=args.enable,
+                                         confirm_copied_limits=args.confirm_copied_limits)
     except CandidateError as exc:
         raise SystemExit(f"candidate not written: {exc}")
     save_motor_configs(out, configs)
@@ -164,8 +201,9 @@ def main(argv: list[str] | None = None) -> int:
     if notes["warning"]:
         print("WARNING: " + notes["warning"] + " -- the operator confirms or edits them.")
     for name, j in notes["joints"].items():
-        if j["unverified"]:
-            print(f"NOTE {name}: unverified ({', '.join(j['unverified'])}); the file stays disabled / mapping unconfirmed.")
+        if j["unverified"] or j["copied_limit_fields"]:
+            print(f"NOTE {name}: unverified ({', '.join(j['unverified']) or '-'}); limits copied from another slot "
+                  f"({', '.join(j['copied_limit_fields']) or '-'}); enabled_in_config={j['enabled_by_operator_flag']}.")
     return 0
 
 

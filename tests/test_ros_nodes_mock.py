@@ -207,6 +207,25 @@ def test_motor_diagnostics_keys_are_unique_and_include_scheduler_faults(harness)
     assert values["enable_keepalive_hz"] == "5"
 
 
+@pytest.mark.parametrize("bus_state, level", [
+    ("RX ERROR", DiagnosticStatus.ERROR),         # a dead receive thread is an ERROR, not a WARN (2026-09-30 review #9)
+    ("ERROR-PASSIVE", DiagnosticStatus.WARN),
+    ("ERROR-ACTIVE", DiagnosticStatus.OK),
+])
+def test_motor_diagnostics_level_follows_the_bus_state_on_a_real_backend(harness, monkeypatch, bus_state, level):
+    import dataclasses
+    real = harness.motor.runtime.metrics()
+    monkeypatch.setattr(harness.motor.runtime, "metrics", lambda: dataclasses.replace(real, bus_state=bus_state))
+    monkeypatch.setattr(harness.motor, "backend", "socketcan")   # the mock branch would answer OK first
+    harness.diagnostics.clear()
+    harness.motor._publish_diagnostics()
+    assert _wait_for(lambda: any(s.name == "dexmart/motor_can" for s in harness.diagnostics))
+    status = next(s for s in harness.diagnostics if s.name == "dexmart/motor_can")
+    assert status.level == level, status.message
+    if bus_state == "RX ERROR":
+        assert "receive failed" in status.message
+
+
 def test_bus_health_note_is_logged_only_when_it_changes(harness):
     # The 0.5 s interface poll repeats the same finding; Gate A (2026-09-30) logged 105 identical WARN lines
     # in 60 s under RX_ONLY. Only a change is worth a line.
