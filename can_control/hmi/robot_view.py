@@ -615,10 +615,8 @@ class RobotView(QWidget):
             p.drawRoundedRect(r.adjusted(6, 6, -6, -6), 10, 10)
             w = theme.chip_width(self.offline_text, "plug")
             self._chip(p, (r.width() - w) / 2, r.height() / 2 - 13, self.offline_text, "stale", "plug")
-        else:  # stale joints: gray + dashed frame here, the timer is listed in the notes
-            for joint in sorted(self.stale):
-                p.setPen(QPen(QColor(T["stale"]), 1.5, Qt.PenStyle.DashLine))
-                p.drawRoundedRect(self.link_rect(self._links_of_joint(joint)).adjusted(-6, -6, 6, 6), 6, 6)
+        # stale joints: faded ghost (see _apply_colours), the timer is listed in the notes; no box around them
+        # (operator 2026-10-05: the dashed frames around every offline joint were noise)
         if self.triad is not None:
             paint_triad(self, p)
         if self.selected and (self.draggable or (self.selected not in self.unknown and not self.offline_text)):

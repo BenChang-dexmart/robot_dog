@@ -665,3 +665,37 @@ def test_refresh_survives_a_status_that_reached_the_controller_before_the_window
     assert win.fresh_status() is False
     win.refresh()                        # used to raise AttributeError: 'NoneType' object has no attribute 'interface'
     win.status = status
+
+
+def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
+    """Operator 2026-10-05: offline joints are faded, not framed with a dashed rectangle."""
+    pytest.importorskip("vtkmodules")
+    from PySide6.QtCore import Qt as _Qt
+    from PySide6.QtGui import QPainter
+    src = SimSource()
+    win = MainWindow(src, oplog=OpLog(tmp_path, source="MOCK"))
+    try:
+        if win.target_view is None:
+            pytest.skip(f"3D unavailable here: {win.view_error}")
+        win.resize(1366, 768)
+        win.show()
+        pump(app, 0.5)
+        src.set_silent("RR_hip")
+        pump(app, 0.6)
+        win.refresh()
+        av = win.target_view
+        assert "RR_hip_joint" in av.stale
+        av.render_now()
+        dashed = []
+        real = QPainter.drawRoundedRect
+
+        def spy(painter, *args):
+            if painter.pen().style() == _Qt.PenStyle.DashLine:
+                dashed.append(args)
+            return real(painter, *args)
+
+        monkeypatch.setattr(QPainter, "drawRoundedRect", spy)
+        win.grab()
+        assert dashed == []
+    finally:
+        win.close()
