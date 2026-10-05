@@ -59,7 +59,7 @@ class Anchors:
             return
         for joint, mv in motors.items():
             if mv.fresh and joint not in self.map and joint not in self._once:
-                self.map[joint] = (0.0, mv.position)
+                self.map[joint] = (mv.position if mv.frame_active else 0.0, mv.position)   # frame_active: position is already joint q
                 self._once.add(joint)
 
     def realign(self, joint: str, q: float, p: float) -> None:

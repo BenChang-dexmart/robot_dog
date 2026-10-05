@@ -357,3 +357,19 @@ def test_a_disable_or_estop_reply_that_says_fd_was_not_sent_is_shown_as_refused(
     r.events.clear()
     r.c.release_all()
     assert all(e["success"] for e in r.events if e["event"] == "reply")      # a normal reply stays accepted
+
+
+def test_frame_active_joint_anchors_to_absolute_q():
+    # The driver already reports joint q (direction/zero_offset applied): the GUI angle must be that q, not a delta
+    # from the pose at entry, and a commanded q goes to the driver unchanged.
+    r = Rig()
+    status = DriverStatus(received=r.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy="RX_ONLY",
+                          tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=False,
+                          scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
+    view = motor(6, "FR_calf", 0.3)
+    view.frame_active = True
+    status.motors = {"FR_calf_joint": view}
+    r.c.anchors.reset()
+    r.c.anchors.observe(status, True)
+    assert r.c.anchors.actual("FR_calf_joint", status) == pytest.approx(0.3)
+    assert r.c.anchors.raw("FR_calf_joint", -0.2) == pytest.approx(-0.2)
