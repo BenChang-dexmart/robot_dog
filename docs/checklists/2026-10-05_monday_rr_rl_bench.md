@@ -87,7 +87,7 @@ ros2 param get /dexmart_motor_driver joint_config_path | tee -a "$D/launch_param
 GUI：`docs/checklists/hmi_clean.sh 78 --ros`（單顆即時模式；**不加** `--allow-pose-ros`）。
 
 - 建議順序 3 號 calf → 2 號 thigh → 1 號 hip（建議值：calf 的機構最像 6 號；hip 最後）。
-- 每顆照 `2026-10-01_hmi_phase2_test.md` 第 3 節：進即時、按住讓它出力 1 秒（第一個命令＝目前位置）、5° 以內小步拖、**每次離開都按 F12（全部放力）為主，Esc 為輔，不靠逾時**：Esc／Disable 在「之前已有一次 FD 送交成功」的 ID 上可能什麼都不再送（讀碼，未實測；只有 E-stop 與 F12 路徑會清掉這個記錄）。
+- 每顆照 `2026-10-01_hmi_phase2_test.md` 第 3 節：進即時、按住讓它出力 1 秒（第一個命令＝目前位置）、5° 以內小步拖、**每次離開都按 F12（全部放力）為主，Esc 為輔，不靠逾時**：10-05 起明確 Disable／Esc 每次都會送 FD（每 ID 最多 10 Hz，離線測試；硬體未驗證），但回覆若寫「FD 未送出」（bus 未就緒、重送中或 RX_ONLY）就代表這次沒送出，立刻按 F12／實體急停。
 - 每顆確認：拖「正方向」時「實際」窗往同一邊動（方向對）；到限位前 GUI 會停（限位對）；位置與目標誤差合理。
 - 一顆做完才換下一顆；同時只有一顆出力。
 
