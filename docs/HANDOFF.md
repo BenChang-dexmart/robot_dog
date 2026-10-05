@@ -189,6 +189,7 @@
   | 左後 RL | 7 | 8 | 9 |
   | 左前 FL | 10 | 11 | 12 |
 
+- **操作員口述 2026-10-05（`UNVERIFIED`，未改 `config/motors.json`）：** 台架上 Node ID 6 這顆（兩顆都是 ID 6，上午換過一顆有連桿的）**接上機器狗後會裝在第 12 顆馬達的位置**（依上表是左前 FL calf），不是 FR calf。影響：(1) slot 6 `FR_calf` 的 `mapping_confirmed`、限位 −1.02／0.29 是「這顆馬達在台架上」的原始 p，裝到另一個關節後零點、方向、限位都要重量，不能沿用；(2) 若 slot 12 要對應這顆，需要把 `motor_id` 6 改到 slot 12、slot 6 另給 ID，那是操作員編輯 `motors.json`（或改驅動器 `09-19` 的 EEPROM 寫入，也是操作員專屬）；Claude 不改；(3) 今天台架單顆測試仍用 slot 6 設定，GUI 顯示的名稱 `FR_calf` 與實體關節不同，只是名稱。
 - 在手 9 顆：ID 1–4、6–10（ID 5、11、12 沒有馬達；slot 5 `FR_thigh` 的實際馬達 ID `UNKNOWN`）。驅動器重點參數 9 顆完成（§2.1）。`config/motors.json`：只有 slot 6 的 `enabled_in_config`／`mapping_confirmed` 為 true 且有安全限位，所有槽的 `direction`／`zero_offset` 皆 null；**ID 6 以外的關節對應、方向、零點、安全限位 `UNKNOWN`**；ID 6 的方向（−1，手動量測）與零點（−1.0039 rad，推算）只在提案檔，`DERIVED_UNVERIFIED`。Motor 6 ＝ `FR_calf` 只是口述對應；反向（負方向）運動 `UNVERIFIED`。RL_calf（ID 9）有過度旋轉事故（外殼裂、腿連桿彎），修復並重量零點後才列入驗收。
 - calf 三顆的 Node ID（`09-19`）由 CAN 讀到 3／6／9，各自不同；9 顆同時在同一匯流排上的重複 ID 檢查未做（`UNVERIFIED`；2026-10-01 只在 ID 1／2／3 同匯流排各自回覆、無重複，`OBSERVED`，見 §3）。
 - CAN 擴充接頭是否已到：`UNKNOWN`。2026-09-30 操作員把 7 顆（ID 1、2、3、4、7、8、9）串在同一條 can0 做 SDO 讀取（口述，未逐顆確認）；全匯流排探索、多馬達同匯流排運轉、前後 bus 的 ID 分配皆未驗證。
