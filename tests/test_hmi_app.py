@@ -653,3 +653,15 @@ def test_faded_joints_stay_draggable_on_the_single_view(app, tmp_path):
         assert colour == pytest.approx(want, abs=1e-3)          # selection shown even though the joint is faded
     finally:
         win.close()
+
+
+def test_refresh_survives_a_status_that_reached_the_controller_before_the_window(app, degraded):
+    """ROS source feeds the controllers on its own thread; the Qt thread sets win.status later (crash at launch, 2026-10-05)."""
+    win, _src = degraded
+    status = win.status
+    assert status is not None
+    win.status = None                    # the Qt thread has not stored it yet
+    win.controller.observe(status)       # the source thread already did
+    assert win.fresh_status() is False
+    win.refresh()                        # used to raise AttributeError: 'NoneType' object has no attribute 'interface'
+    win.status = status

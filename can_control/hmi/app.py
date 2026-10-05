@@ -1490,7 +1490,8 @@ class MainWindow(QMainWindow):
         return self.status.motors.get(joint) if self.status is not None and joint else None
 
     def fresh_status(self) -> bool:
-        return self.controller.status_fresh()
+        # the ROS source feeds the controller on its own thread before the Qt thread stores self.status: both must exist
+        return self.status is not None and self.controller.status_fresh()
 
     def actual(self, joint: str) -> float | None:
         if self.pose.active and (q := self.pose.actual_q(joint)) is not None:
