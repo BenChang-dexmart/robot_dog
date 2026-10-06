@@ -234,8 +234,7 @@ class SimSource(BaseSource):
             return self._reply("/motor/enable", cb, False, "software E-stop is latched")
         if not s.get("enabled_in_config"):
             return self._reply("/motor/enable", cb, False, "motor slot is disabled in config")
-        st["enabled"] = True
-        self.poll = False                     # driver stops the FD-only poll inside the lock (A1)
+        st["enabled"] = True                  # the FD-only poll keeps the other drives live (2026-10-06; A1 retired)
         return self._reply("/motor/enable", cb, True, "Enable requested; actual servo state is not reported by MIT feedback.")
 
     def send_command(self, fields: dict, cb) -> bool:

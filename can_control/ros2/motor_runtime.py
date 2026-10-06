@@ -285,9 +285,9 @@ class MitMotorRuntime:
             record = self._record_by_joint(joint_name)
             if self._discovery_thread is not None and self._discovery_thread.is_alive():
                 raise MotorRuntimeError("stop discovery before Enable")
-            # The FD-only safe poll is what keeps the feedback fresh, so the freshness check runs while it
-            # is still active; the poll is then stopped under this same lock, so no FD can interleave
-            # with the FC below (operator decision A1, 2026-09-30).
+            # The FD-only safe poll is what keeps the feedback fresh. It keeps running after this Enable (2026-10-06,
+            # replaces decision A1): request_enable below sets requested_enable under this same lock, and the poll
+            # skips every motor with requested_enable or a staged command, so no FD can interleave with the FC.
             self._check_fresh_feedback(record)
             if record.command.mode is not ControlMode.DISABLED:
                 raise MotorRuntimeError("clear the active target before enabling")
@@ -301,8 +301,6 @@ class MitMotorRuntime:
                 self.manager.request_enable(record.config.slot_index)
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc
-            if self._safe_poll_active:
-                self.stop_safe_feedback_poll()
             if self.backend == "socketcan":
                 self._armed.add(record.config.motor_id)   # the FC may reach the drive even if the send raises
                 try:
@@ -476,17 +474,20 @@ class MitMotorRuntime:
                 raise MotorRuntimeError("software E-stop is latched")
             if self._discovery_thread is not None and self._discovery_thread.is_alive():
                 raise MotorRuntimeError("stop discovery before safe feedback polling")
+            if self._safe_poll_active and self._safe_poll_thread is not None and self._safe_poll_thread.is_alive():
+                return   # already polling (it skips enabled motors): a second thread would double the rate per ID
             if any(r.state.requested_enable or r.command.mode is not ControlMode.DISABLED
                    for r in self.manager.records.values()):
                 raise MotorRuntimeError("all motors must be disabled before safe feedback polling")
             ids = self._known_supported_ids()
             if not ids:
                 raise MotorRuntimeError("discover or configure supported motor IDs before safe polling")
-            self._safe_poll_stop.clear()
+            # A fresh Event per run: an old thread still finishing its wait keeps its own (set) Event and exits.
+            stop = self._safe_poll_stop = threading.Event()
             self._safe_poll_active = True
             self._safe_poll_thread = threading.Thread(
                 target=self._safe_poll_loop,
-                args=(tuple(sorted(ids)), float(rate_hz)),
+                args=(tuple(sorted(ids)), float(rate_hz), stop),
                 name="mit-fd-only-safe-poll",
                 daemon=True,
             )
@@ -791,23 +792,30 @@ class MitMotorRuntime:
                 self._last_disabled.discard(motor_id)
             self._discovery_stop.wait(response_window_s)
 
-    def _safe_poll_loop(self, motor_ids: tuple[int, ...], rate_hz: float) -> None:
+    def _safe_poll_loop(self, motor_ids: tuple[int, ...], rate_hz: float, stop: threading.Event) -> None:
         interval = 1.0 / rate_hz
         per_id_wait = interval / max(1, len(motor_ids))
-        while not self._safe_poll_stop.is_set() and self._running.is_set():
+        while not stop.is_set() and self._running.is_set():
             for motor_id in motor_ids:
-                if self._safe_poll_stop.is_set() or not self._running.is_set():
+                if stop.is_set() or not self._running.is_set():
                     break
                 with self._lock:
-                    if not self._transmit_ready or not self._safe_poll_active:
+                    if stop.is_set() or not self._transmit_ready or not self._safe_poll_active:
                         return
-                    # The only payload this path can construct is FD.
-                    self._last_disabled.discard(motor_id)
-                    self._send_exit_locked(motor_id)
-                    self._last_disabled.discard(motor_id)
-                self._safe_poll_stop.wait(per_id_wait)
+                    record = self.manager.get_motor_by_id(motor_id)
+                    # An enabled motor (or one with a staged command) is never polled: the FD would release it.
+                    # It answers its own MIT/FC frames. A motor armed without requested_enable is polled: that FD
+                    # is the release the scheduler owes it anyway (Gate C2 path).
+                    if record is None or not (record.state.requested_enable
+                                              or record.command.mode is not ControlMode.DISABLED):
+                        # The only payload this path can construct is FD.
+                        self._last_disabled.discard(motor_id)
+                        self._send_exit_locked(motor_id)
+                        self._last_disabled.discard(motor_id)
+                stop.wait(per_id_wait)   # a skipped ID keeps its slot: no ID is polled faster than rate_hz
         with self._lock:
-            self._safe_poll_active = False
+            if stop is self._safe_poll_stop:
+                self._safe_poll_active = False
 
     def _record_by_joint(self, joint_name: str) -> MotorRecord:
         if not isinstance(joint_name, str) or not joint_name:
