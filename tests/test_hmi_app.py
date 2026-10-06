@@ -66,10 +66,10 @@ def test_degraded_live_flow_via_panel(app, degraded):
     assert win.controller.enter_live("sync") is None
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
-    assert win.controller.held == "FR_calf_joint"
+    assert win.controller.held == ("FR_calf_joint",)
     win.release("Esc")
     pump(app, 0.2)
-    assert win.controller.held is None and not src.state["FR_calf"]["enabled"]
+    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
 
 
 def test_page_change_releases(app, degraded):
@@ -79,7 +79,7 @@ def test_page_change_releases(app, degraded):
     pump(app, 0.2)
     win.set_page("table")
     pump(app, 0.2)
-    assert not win.controller.live and win.controller.held is None
+    assert not win.controller.live and win.controller.held == ()
     assert not src.state["FR_calf"]["enabled"]
 
 
@@ -88,11 +88,11 @@ def test_preview_slider_does_not_send(app, degraded):
     win.controller.enter_live("sync")
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
-    goal = win.controller.goal
+    goal = win.controller.joint("FR_calf_joint").goal
     win.inspector.slider.targetChanged.emit(0.3)    # preview edit while holding: the goal must not move
     win.reset_target()
     pump(app, 0.1)
-    assert win.controller.goal == goal
+    assert win.controller.joint("FR_calf_joint").goal == goal
 
 
 def _click(button, kind, pos=QPointF(5, 5), btn=Qt.MouseButton.LeftButton):
@@ -131,7 +131,7 @@ def _hold(app, win):
     assert win.controller.enter_live("sync") is None
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
-    assert win.controller.held == "FR_calf_joint"
+    assert win.controller.held == ("FR_calf_joint",)
 
 
 def test_esc_releases_from_inside_the_modal_live_dialog(app, degraded):
@@ -142,10 +142,10 @@ def test_esc_releases_from_inside_the_modal_live_dialog(app, degraded):
     dlg.open()
     pump(app, 0.1)
     _key(dlg, Qt.Key.Key_Escape, autorep=True)     # auto-repeat is ignored
-    assert win.controller.held == "FR_calf_joint"
+    assert win.controller.held == ("FR_calf_joint",)
     _key(dlg, Qt.Key.Key_Escape)
     pump(app, 0.2)
-    assert win.controller.held is None and not src.state["FR_calf"]["enabled"]
+    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
     assert dlg.isVisible()                         # Esc released; it did not cancel the dialog
     dlg.close()
 
@@ -159,7 +159,7 @@ def test_f12_from_inside_the_modal_dialog(app, degraded):
     pump(app, 0.1)
     _key(dlg, Qt.Key.Key_F12)
     pump(app, 0.2)
-    assert src.estop and win.controller.held is None
+    assert src.estop and win.controller.held == ()
     dlg.close()
 
 
@@ -171,7 +171,7 @@ def test_esc_from_spinbox_and_open_menu(app, degraded):
     spin.setFocus()
     _key(spin, Qt.Key.Key_Escape)
     pump(app, 0.2)
-    assert win.controller.held is None
+    assert win.controller.held == ()
     win.set_page("pose")
     assert "FR_calf_joint" not in win.controller.anchors.map or not src.state["FR_calf"]["online"]
     src.send_poll(True, lambda *_: None)           # after Disable the idle drive is silent: poll again (note §4.6)
@@ -184,7 +184,7 @@ def test_esc_from_spinbox_and_open_menu(app, degraded):
     pump(app, 0.1)
     _key(menu, Qt.Key.Key_Escape)
     pump(app, 0.2)
-    assert win.controller.held is None and not src.state["FR_calf"]["enabled"]
+    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
     menu.hide()
 
 
@@ -192,7 +192,7 @@ def test_live_click_while_live_does_not_reopen_dialog(app, degraded):
     win, _ = degraded
     _hold(app, win)
     win.mode_clicked("live")                       # would block in exec() if it reopened the dialog
-    assert win.controller.held == "FR_calf_joint"
+    assert win.controller.held == ("FR_calf_joint",)
 
 
 # ---- 「重置」 (design note §15.1): preview only, never sends, disabled while a joint holds or an Enable waits ----
@@ -238,13 +238,13 @@ def test_reset_sends_nothing_and_logs_nothing_in_live_mode(app, counted):
     for j, v in (("FR_calf_joint", 0.3), ("FR_thigh_joint", -0.4), ("FL_calf_joint", 0.5)):
         win.set_target(j, v)
     pump(app, 0.1)
-    before, rows, goal = dict(src.sends), len(win.log_rows), win.controller.goal
+    before, rows = dict(src.sends), len(win.log_rows)
     assert win.reset_btn.isEnabled()
     win.reset_btn.click()
     pump(app, 0.2)
     assert src.sends == before
     assert len(win.log_rows) == rows                         # §15.1: preview actions are not logged
-    assert win.controller.goal == goal and win.controller.held is None and win.controller.live
+    assert win.controller.held == () and win.controller.live
     assert win.target["FR_thigh_joint"] == 0.0 and win.target["FL_calf_joint"] == 0.0
 
 
@@ -274,7 +274,7 @@ def test_reset_disabled_while_holding(app, counted):
     win.controller.enter_live("sync")
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
-    assert win.controller.held == "FR_calf_joint"
+    assert win.controller.held == ("FR_calf_joint",)
     win.refresh()
     assert not win.reset_btn.isEnabled() and win.reset_reason.text() == "先按 Esc 釋放"
     assert "FR_calf" in win.reset_btn.toolTip() and not win.presets.isVisible()
@@ -529,30 +529,17 @@ def test_inspector_hold_and_send_visible_without_scrolling_at_1280(app, degraded
     pump(app, 0.2)
     win.refresh()
     pump(app, 0.1)
-    assert win.controller.held == "FR_calf_joint"
-    assert win.inspector.details.isVisible()                  # 詳細 opens while holding ...
-    assert _inside_viewport(win.inspector.send)               # ... and never pushes 「送出目標」 down
+    assert win.controller.held == ("FR_calf_joint",)
+    assert _inside_viewport(win.inspector.send) and _inside_viewport(win.inspector.release_one)
 
 
-def test_inspector_details_follow_hold_and_keep_manual_choice(app, degraded):
+def test_trimmed_inspector_has_no_details_block(app, degraded):
     win, _ = degraded
-    ins = win.inspector
-    win.refresh()
-    assert not ins.details.isVisible()                        # preview: collapsed
-    ins.more.click()
-    win.refresh()
-    assert ins.details.isVisible()                            # the operator's choice stays
-    ins.more.click()
+    assert not hasattr(win.inspector, "details") and not hasattr(win.inspector, "echo")   # operator 2026-10-05
     _hold(app, win)
     win.refresh()
-    assert ins.details.isVisible()
-    ins.more.click()                                          # closed by hand while holding: stays closed
-    win.refresh()
-    assert not ins.details.isVisible()
+    assert win.inspector.release_one.isVisibleTo(win)
     win.release("Esc")
-    pump(app, 0.2)
-    win.refresh()
-    assert not ins.details.isVisible()
 
 
 def test_inspector_keeps_reasons_visible(app, degraded):
@@ -578,7 +565,7 @@ def test_inspector_keeps_reasons_visible(app, degraded):
     pump(app, 0.2)
     _hold(app, win)
     win.refresh()
-    assert not ins.sync.isEnabled() and ins.sync_note.text() == "出力中：先按 Esc 釋放"
+    assert not ins.sync.isEnabled() and ins.sync_note.text() == "出力中：先按「放這顆」或 Esc"
     win.release("Esc")
 
 
@@ -671,7 +658,7 @@ def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
     """Operator 2026-10-05: offline joints are faded, not framed with a dashed rectangle."""
     pytest.importorskip("vtkmodules")
     from PySide6.QtCore import Qt as _Qt
-    from PySide6.QtGui import QPainter
+    from PySide6.QtGui import QPainter, QPixmap
     src = SimSource()
     win = MainWindow(src, oplog=OpLog(tmp_path, source="MOCK"))
     try:
@@ -690,7 +677,9 @@ def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
         real = QPainter.drawRoundedRect
 
         def spy(painter, *args):
-            if painter.pen().style() == _Qt.PenStyle.DashLine:
+            # chip pixmaps (theme.chip_pixmap, e.g. the 「無資料 0.6 秒」 note) are dashed by design and repaint when
+            # their seconds text changes between refresh and grab: only the view's own drawing counts here
+            if painter.pen().style() == _Qt.PenStyle.DashLine and not isinstance(painter.device(), QPixmap):
                 dashed.append(args)
             return real(painter, *args)
 
@@ -699,3 +688,23 @@ def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
         assert dashed == []
     finally:
         win.close()
+
+
+def test_release_one_button_disables_only_the_selected_joint(app, degraded):
+    win, src = degraded
+    win.select("FR_calf_joint")
+    win.controller.enter_live("sync")
+    win.controller.confirm_enable("FR_calf_joint")
+    for _ in range(50):                                   # the MOCK reply arrives on the sim timer
+        pump(app, 0.02)
+        if win.controller.held:
+            break
+    win.refresh()
+    assert win.controller.held == ("FR_calf_joint",) and win.inspector.release_one.isVisibleTo(win)
+    win.inspector.release_one.click()
+    for _ in range(50):
+        pump(app, 0.02)
+        if not src.state["FR_calf"]["enabled"]:
+            break
+    assert win.controller.held == () and win.controller.live and not src.state["FR_calf"]["enabled"]
+    assert not win.inspector.release_one.isVisibleTo(win)

@@ -80,7 +80,7 @@ def ensure_held(app: QApplication, win: MainWindow, joint: str = "FR_calf_joint"
     get back to live + holding ``joint`` the way an operator would before the next scene."""
     pump_fresh(app, win)
     c = win.controller
-    if c.held == joint:
+    if joint in c.held:
         return
     if not c.status.motors[joint].fresh or c.anchors.actual(joint, c.status) is None:
         # the release sent Disable and the idle sim drive went silent (note §4 step 6): poll, then re-align,
@@ -96,7 +96,7 @@ def ensure_held(app: QApplication, win: MainWindow, joint: str = "FR_calf_joint"
     pump_fresh(app, win)
     c.confirm_enable(joint)
     pump(app, 0.3)
-    assert c.held == joint, f"screens: could not get {joint} holding again (see the op log)"   # never a silent wrong shot
+    assert joint in c.held, f"screens: could not get {joint} holding again (see the op log)"   # never a silent wrong shot
 
 
 def ensure_pose_held(app: QApplication, win: MainWindow) -> None:

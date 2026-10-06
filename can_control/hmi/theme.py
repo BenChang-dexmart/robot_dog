@@ -54,6 +54,7 @@ T = {
     "model_selected": "#2F6FDB",
     "model_hover": "#7FA6EA",
     "model_limit": "#E07B1A",
+    "model_held": "#8E44AD",          # joint holding (20 Hz output) in live/pose mode: distinct from limit orange
     "model_stale": "#A9B0BA",
     # IMU axis triad and x/y/z curves (dataviz validator, light: all PASS, worst CVD dE 8.1 + line styles).
     # The x red is deliberately not the E-stop red (danger).

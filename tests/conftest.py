@@ -15,6 +15,18 @@ import pytest
 
 from can_control import fence_stamp
 
+_MOTORS_FIXTURE = Path(__file__).with_name("fixtures") / "motors_20261001.json"
+
+
+@pytest.fixture(autouse=True)
+def _hmi_fixed_motors_json(request, monkeypatch):
+    """HMI tests read a fixed motors.json snapshot (2026-10-01, da0ee64), not the live bench config that the
+    operator edits during a bench day; otherwise every slot filled on the bench breaks a GUI test."""
+    if request.node.module.__name__.startswith("test_hmi"):
+        monkeypatch.setattr("can_control.hmi.mock_source.MOTORS_JSON", _MOTORS_FIXTURE)
+        monkeypatch.setattr("can_control.hmi.sim_source.MOTORS_JSON", _MOTORS_FIXTURE)
+
+
 _FENCE_TEST = (fence_stamp.PROJECT_ROOT / fence_stamp.FENCE_TEST).resolve()
 _FENCE_DESELECTED = pytest.StashKey[bool]()
 _PASSED: set = set()

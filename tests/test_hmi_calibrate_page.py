@@ -35,6 +35,13 @@ def app():
     return make_app()
 
 
+@pytest.fixture(autouse=True)
+def _legacy_open(monkeypatch):
+    """These tests cover the §19 leg flow, which the page now shows folded under the hand sweep."""
+    from can_control.hmi.app import CalibPage
+    monkeypatch.setattr(CalibPage, "LEGACY_OPEN", True)
+
+
 def no_3d():
     raise RuntimeError("no 3D in this test")
 

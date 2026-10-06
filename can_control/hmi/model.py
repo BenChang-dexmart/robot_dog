@@ -71,6 +71,23 @@ class MotorView:
         return self.online and self.feedback_valid and not self.feedback_stale and self.position is not None
 
 
+def why_not_member(mv: MotorView | None) -> str | None:
+    """Why a joint is preview only (None = it takes part), first failing check in a fixed order."""
+    if mv is None:
+        return "無 slot"
+    if mv.motor_id is None:
+        return "無馬達"
+    if not mv.enabled_in_config:
+        return "config 未啟用"
+    if not mv.mapping_confirmed:
+        return "對應未確認"
+    if mv.min_position is None or mv.max_position is None or mv.max_velocity is None:
+        return "無安全限位"
+    if not mv.calibrated or mv.direction not in (-1, 1) or mv.zero_offset is None or not math.isfinite(mv.zero_offset):
+        return "未標定"
+    return None
+
+
 @dataclass
 class DriverStatus:
     received: float                  # GUI monotonic clock

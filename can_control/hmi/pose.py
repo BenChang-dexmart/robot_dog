@@ -33,7 +33,7 @@ from collections.abc import Callable
 from ..ros2.command_hold import CommandHold
 from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, POSITION, STATUS_STALE_S, STIFFNESS, TICK_S,
                    TRANSPORT_FAILED, SendFn)
-from .model import DriverStatus, MotorView, slot_joint
+from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa: F401  (why_not_member re-exported)
 
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
 ROS_SOURCE = "ROS"
@@ -43,23 +43,6 @@ GATE_REASON = ("姿勢模式只開放 MOCK：Gate C2「最後一個 MIT 之後 1
 ROS_CAUTION = "ROS 實機・Gate C2 未解除：F12／Disable 可能不會立即放力，以實體急停為準"
 NO_TX_REASON = "driver 的 TX policy 不是出力模式（MOTION）或沒有 TX 授權：不送命令"
 EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
-
-
-def why_not_member(mv: MotorView | None) -> str | None:
-    """Why a joint is preview only (None = it takes part), first failing check in a fixed order."""
-    if mv is None:
-        return "無 slot"
-    if mv.motor_id is None:
-        return "無馬達"
-    if not mv.enabled_in_config:
-        return "config 未啟用"
-    if not mv.mapping_confirmed:
-        return "對應未確認"
-    if mv.min_position is None or mv.max_position is None or mv.max_velocity is None:
-        return "無安全限位"
-    if not mv.calibrated or mv.direction not in (-1, 1) or mv.zero_offset is None or not math.isfinite(mv.zero_offset):
-        return "未標定"
-    return None
 
 
 def to_p(mv: MotorView, q: float) -> float:

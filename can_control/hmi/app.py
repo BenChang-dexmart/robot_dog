@@ -41,6 +41,7 @@ from .live import STIFFNESS, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
 from .oplog import OpLog
 from .pose import PoseController, why_not_member
+from .sweep import MAX_GAP_S, SweepResult, analyse, apply_slot, proposed_slot, raw_p
 from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
 from .sim_source import BaseSource, NullSource, SimSource
 from .theme import FS, SP, T
@@ -380,6 +381,7 @@ class DegradedCard(QFrame):
 
 OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不送命令；要送命令先切到「即時」。\n"
                "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
+               "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就整腿放力。\n"
                "出力中：拖目標窗的這顆或按「送出目標」，馬達每秒最多 15° 跟上；放開滑鼠＝停在當下目標並繼續出力。\n"
                "Esc 釋放：停止保持並送 Disable（driver 送 FD，放力矩）。")
 
@@ -395,8 +397,10 @@ def section_card() -> tuple[QFrame, QVBoxLayout]:
 
 
 class Inspector(QWidget):
-    """Right panel on the pose page (§16.2): joint, pose block (big actual/target, slider), output block
-    (hold-to-confirm, send, reasons, stiffness), and a collapsible 「詳細」 with every raw value."""
+    """Right panel on the pose page (§16.2), trimmed 2026-10-05 at the operator's request (3D gets the room):
+    joint, one actual/target line with the slider, output block (hold-to-confirm, send, 放這顆, reasons, error).
+    Raw feedback values are on the 總表 page; command vs actual of the selected joint in 「曲線」 (a page change
+    releases every hold, so the table cannot show a live command echo)."""
 
     def __init__(self, joints: list[str], parent=None) -> None:
         super().__init__(parent)
@@ -418,8 +422,6 @@ class Inspector(QWidget):
         b.setContentsMargins(0, 0, 0, 0)
         b.setSpacing(SP["m"])
         facts = QHBoxLayout()
-        self.facts = label("", "caption", wrap=True)
-        facts.addWidget(self.facts, 1)
         self.calib = Chip("原始座標，未標定", "caution", "warn")
         self.calib.setToolTip("單顆模式不套用 direction／zero_offset：角度＝原始回授＋拖曳變化量，方向可能與真實腿相反。")
         facts.addWidget(self.calib)
@@ -428,20 +430,18 @@ class Inspector(QWidget):
         pose, pl = section_card()
         vals = QHBoxLayout()
         vals.setSpacing(SP["m"])
-        self.actual = Readout("實際", px=FS["display"])
-        self.target = Readout("目標（預覽）", editable=True, px=FS["display"])
+        self.actual = Readout("實際", px=FS["title"])
+        self.target = Readout("目標（預覽）", editable=True, px=FS["title"])
         vals.addWidget(self.actual, 1, Qt.AlignmentFlag.AlignTop)   # top: a stale sub-line must not shift the pair
         vals.addWidget(self.target, 1, Qt.AlignmentFlag.AlignTop)
         pl.addLayout(vals)
-        self.delta = label("", "caption")
-        pl.addWidget(self.delta)
         self.slider = JointSlider()
         pl.addWidget(self.slider)
         row = QHBoxLayout()
         row.setSpacing(SP["s"])
         self.sync = QPushButton("目標＝實際")
         row.addWidget(self.sync)
-        self.sync_note = label("", "reason")          # why 「目標＝實際」 is disabled, visible (not only a tooltip)
+        self.sync_note = label("", "reason", wrap=True)   # why 「目標＝實際」 is disabled, visible (not only a tooltip)
         row.addWidget(self.sync_note, 1)
         self.range_info = info_tip("")
         row.addWidget(self.range_info)
@@ -464,61 +464,30 @@ class Inspector(QWidget):
         self.confirm.setMinimumHeight(38)
         self.confirm.setToolTip("送 /motor/enable；成功後從目前位置開始 20 Hz 保持（不跳）")
         ol.addWidget(self.confirm)
+        self.confirm_leg = HoldButton("按住 1 秒：整腿出力")
+        self.confirm_leg.setMinimumHeight(38)
+        self.confirm_leg.setToolTip("這條腿已標定的關節依 hip→thigh→calf 逐顆送 /motor/enable；先全部檢查（回授、限位），"
+                                    "任一顆失敗就整腿放力")
+        ol.addWidget(self.confirm_leg)
         self.send = QPushButton("送出目標（限速跟上）")
         self.send.setProperty("kind", "primary")
         self.send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.send.setToolTip("送出目前目標；馬達每秒最多 15° 跟上")
         ol.addWidget(self.send)
+        self.release_one = QPushButton("放這顆")
+        self.release_one.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.release_one.setToolTip("只停這顆的 20 Hz 保持並送 Disable（driver 送 FD，放力矩）；其他出力中的關節繼續保持")
+        ol.addWidget(self.release_one)
         self.reason = label("", "reason", wrap=True)
         ol.addWidget(self.reason)
         self.pose_note = label("", "reason", wrap=True)   # why 「姿勢」 is disabled (non-MOCK source), on screen
         ol.addWidget(self.pose_note)
         self.flags = label("", "caption", wrap=True)
         ol.addWidget(self.flags)
-        stiff = QHBoxLayout()
-        stiff.addWidget(label("硬度", "eyebrow"))
-        self.stiff = Segmented([("soft", "軟"), ("mid", "中"), ("hard", "硬")], "soft", expand=True)
-        for k in ("mid", "hard"):
-            self.stiff.buttons[k].setEnabled(False)
-            self.stiff.buttons[k].setToolTip("Kp／Kd 數值未定（TBD）")
-        self.stiff.buttons["soft"].setToolTip("Kp 2.9／Kd 1")
-        stiff.addWidget(self.stiff, 1)
-        ol.addLayout(stiff)
-        ol.addWidget(label("軟＝Kp 2.9／Kd 1・中／硬 TBD（停用）", "reason"))
+        ol.addWidget(label("硬度：軟（Kp 2.9／Kd 1）・中／硬 TBD", "reason", wrap=True))
         b.addWidget(out)
-        # 詳細: last, so expanding it can never push 「按住確認」 or 「送出目標」 down
-        self.more = QToolButton()
-        self.more.setProperty("kind", "disclosure")
-        self.more.setCheckable(True)
-        self.more.setText("詳細：原始值・命令回顯・回授")
-        self.more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        b.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
-        self.details = QWidget()
-        d = QVBoxLayout(self.details)
-        d.setContentsMargins(0, 0, 0, 0)
-        d.setSpacing(SP["s"])
-        self.raw = kv_grid(["實際原始 p", "目標原始 p"], d, cols=1)
-        d.addWidget(rule())
-        d.addWidget(label("命令回顯", "eyebrow"))
-        self.echo = kv_grid(["送出 p", "送出 v", "Kp／Kd", "τ_ff", "driver 暫存 p", "追蹤誤差"], d, cols=1)
-        d.addWidget(rule())
-        d.addWidget(label("回授（原始值）", "eyebrow"))
-        self.fb = kv_grid(["速度", "力矩", "MOS 溫度", "馬達溫度", "錯誤碼", "回授年齡"], d)
-        self.state_text = label("", "caption", wrap=True)
-        d.addWidget(self.state_text)
-        b.addWidget(self.details)
-        self.more.toggled.connect(self.set_details)
-        self.set_details(False)
         lay.addWidget(self.body)
         lay.addStretch(1)
-
-    def set_details(self, on: bool) -> None:
-        if self.more.isChecked() != on:
-            self.more.setChecked(on)   # re-enters through toggled
-            return
-        self.more.setIcon(theme.icon("chevron" if on else "chevron_right", T["text_secondary"]))
-        self.details.setVisible(on)
 
 
 class CurveDrawer(QFrame):
@@ -1022,7 +991,10 @@ def callout(kind: str) -> QLabel:
 
 
 class CalibPage(QWidget):
-    """Leg stand pose, direction and hand-swept travel. Every control here only reads /motor_status or writes a file."""
+    """Hand-sweep calibration of one joint on top (2026-10-05); below, folded, the leg stand pose / direction /
+    travel flow of §19. Nothing here sends a command; the only write to config/motors.json is the approved sweep."""
+
+    LEGACY_OPEN = False    # the §19 flow starts folded (tests of that flow open it)
 
     HEAD = ("關節", "目前 p（原始）", "站立 p", "方向", "實測 p 範圍", "實測 q 範圍", "模擬提案 q 範圍", "有效限位",
             "旗標", "")
@@ -1038,9 +1010,26 @@ class CalibPage(QWidget):
         inner = QWidget()
         inner.setObjectName("root")
         scroll.setWidget(inner)
-        lay = QVBoxLayout(inner)
-        lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        top = QVBoxLayout(inner)
+        top.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
+        top.setSpacing(SP["m"])
+        top.addWidget(self._build_sweep())
+        # the URDF-stand flow (§19) stays available, folded (operator 2026-10-05: the hand sweep replaces it)
+        self.legacy_btn = QToolButton()
+        self.legacy_btn.setProperty("kind", "disclosure")
+        self.legacy_btn.setCheckable(True)
+        self.legacy_btn.setText("舊流程：URDF 站姿・量方向・候選檔")
+        self.legacy_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.legacy_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        top.addWidget(self.legacy_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.legacy = QWidget()
+        lay = QVBoxLayout(self.legacy)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(SP["m"])
+        top.addWidget(self.legacy)
+        top.addStretch(1)
+        self.legacy_btn.toggled.connect(self._show_legacy)
+        self._show_legacy(self.LEGACY_OPEN)
         head = QHBoxLayout()
         head.setSpacing(SP["s"])
         head.addWidget(label("腿", "section"))
@@ -1158,7 +1147,65 @@ class CalibPage(QWidget):
         self.hint.setStyleSheet(f"background: {T['surface_sunken']}; border-radius: 6px; padding: 6px 10px;")
         tl.addWidget(self.hint)
         lay.addWidget(tab)
-        lay.addStretch(1)
+
+    def _show_legacy(self, on: bool) -> None:
+        if self.legacy_btn.isChecked() != on:
+            self.legacy_btn.setChecked(on)   # re-enters through toggled
+            return
+        self.legacy_btn.setIcon(theme.icon("chevron" if on else "chevron_right", T["text_secondary"]))
+        self.legacy.setVisible(on)
+
+    def _build_sweep(self) -> QWidget:
+        """Hand-sweep calibration of one joint (2026-10-05): record, compute, approve, write motors.json."""
+        box, bl = card("手掃校準（一次一顆）")
+        head = QHBoxLayout()
+        head.setSpacing(SP["s"])
+        head.addWidget(label("關節", "section"))
+        self.sw_joint = QComboBox()
+        self.sw_joint.setView(QListView())
+        self.sw_joint.setMinimumWidth(200)
+        head.addWidget(self.sw_joint)
+        head.addSpacing(SP["m"])
+        head.addWidget(label("第一次往", "section"))
+        self.sw_first = Segmented([("+", "＋"), ("-", "−")], "+")
+        self.sw_first.setToolTip("你定義的正負：第一次手掃要往哪邊（例：thigh 上＝＋；calf 先收＝−）")
+        head.addWidget(self.sw_first)
+        head.addSpacing(SP["m"])
+        self.sw_start = QPushButton("開始記錄")
+        self.sw_start.setProperty("kind", "primary")
+        self.sw_finish = QPushButton("完成")
+        for b in (self.sw_start, self.sw_finish):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            head.addWidget(b)
+        head.addStretch(1)
+        self.sw_state = Chip()
+        head.addWidget(self.sw_state)
+        bl.addLayout(head)
+        bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋／−，你自己的定義，不看 URDF）。　2. 按「開始記錄」，手掃：先往那邊到底停"
+                           "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
+                           "寫入後要重啟 driver 才會生效。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
+        self.sw_now = label("", "caption", wrap=True)
+        bl.addWidget(self.sw_now)
+        self.sw_reason = label("", "reason", wrap=True)
+        bl.addWidget(self.sw_reason)
+        self.sw_diff = QLabel("")
+        self.sw_diff.setProperty("role", "mono")
+        self.sw_diff.setWordWrap(True)
+        self.sw_diff.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.sw_diff.setStyleSheet(f"background: {T['surface_sunken']}; border-radius: 6px; padding: 6px 10px;")
+        bl.addWidget(self.sw_diff)
+        row = QHBoxLayout()
+        self.sw_apply = HoldButton("按住 1 秒：核准並寫入")
+        self.sw_apply.setToolTip("寫入上面列出的 config/motors.json；寫前自動備份，寫完要重啟 driver")
+        self.sw_apply.setMinimumHeight(36)
+        self.sw_apply.setMinimumWidth(260)
+        row.addWidget(self.sw_apply)
+        row.addStretch(1)
+        bl.addLayout(row)
+        self.sw_done = label("", "secondary", wrap=True)
+        self.sw_done.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        bl.addWidget(self.sw_done)
+        return box
 
 
 # ---- main window -----------------------------------------------------------------------------------
@@ -1189,11 +1236,23 @@ class MainWindow(QMainWindow):
         self.calib_recording = False
         self.calib_proposal_path = Path(calib_proposal)
         self.calib_p_max: dict[str, float | None] | None = None
-        self.calib_motors_path = Path(__file__).resolve().parents[2] / "config" / "motors.json"
+        self.calib_motors_path = mock_source.MOTORS_JSON
         self.calib_proposal: tuple[dict | None, str | None] | None = None   # (document, note); read on page entry
         self.calib_result = ""
         self.calib_notice: str | None = None   # set when a backend/interface change dropped earlier captures
         self.calib_saved: dict[str, Path] = {}
+        # hand-sweep calibration (2026-10-05): one joint, Qt thread only; writes motors.json only after the 1 s approval
+        self.sweep_joint: str | None = None
+        self.sweep_first = 1                   # the operator's sign of the first move
+        self.sweep_samples: list[tuple[float, float]] = []   # (status receive time, raw p)
+        self.sweep_recording = False
+        self.sweep_motor_id: int | None = None  # the motor swept: the written slot must have this motor_id
+        self.sweep_paused = ""                 # why the last status was not recorded
+        self.sweep_result: SweepResult | None = None
+        self.sweep_slots: tuple[dict, dict] | None = None   # (old, proposed) slot of the finished sweep
+        self.sweep_msg = ""
+        self.sweep_done = ""
+        self.sweep_config_path = mock_source.MOTORS_JSON
         source.set_ticker(self._tick)
         if source.label == "ROS":
             source.observer = self._observe   # freshness judged on the executor thread, not on Qt
@@ -1232,7 +1291,6 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # VTK import, EGL/GL, meshes: show it verbatim, keep the window
             self.view_error = f"{type(exc).__name__}: {exc}"
         self._target_key = None
-        self._details_held = False
         self._build()
         self._shortcuts()
         self.timer = QTimer(self)
@@ -1387,7 +1445,9 @@ class MainWindow(QMainWindow):
         ins.slider.targetChanged.connect(lambda v: self.selected and self.set_target(self.selected, v))
         ins.target.edited.connect(self._typed)
         ins.sync.clicked.connect(self.sync_target)
+        ins.release_one.clicked.connect(self.release_selected)
         ins.confirm.confirmed.connect(lambda: self.selected and self.controller.confirm_enable(self.selected))
+        ins.confirm_leg.confirmed.connect(lambda: self.selected and self.controller.confirm_enable_leg(self.selected))
         ins.send.clicked.connect(self.send_target)
         self.pose_panel = PosePanel(self.joints)
         pp = self.pose_panel
@@ -1401,12 +1461,12 @@ class MainWindow(QMainWindow):
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.panel_stack.addWidget(scroll)
         panel = QFrame()
+        self.side_panel = panel
         panel.setProperty("bar", "inspector")
         pl = QVBoxLayout(panel)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.addWidget(self.panel_stack)
-        panel.setMinimumWidth(330)
-        panel.setMaximumWidth(380)
+        self._side_width(False)
         body.addWidget(panel, 3)
         return page
 
@@ -1428,6 +1488,14 @@ class MainWindow(QMainWindow):
         p.capture.clicked.connect(self.calib_capture)
         p.clear.clicked.connect(self.calib_clear)
         p.save.clicked.connect(self.calib_save)
+        for j in self.joints:
+            p.sw_joint.addItem(f"{short(j)}　{joint_zh(j)}", j)
+        p.sw_joint.currentIndexChanged.connect(lambda _i: self.sweep_select(p.sw_joint.currentData()))
+        p.sw_first.changed.connect(lambda k: setattr(self, "sweep_first", 1 if k == "+" else -1))
+        p.sw_start.clicked.connect(self.sweep_start)
+        p.sw_finish.clicked.connect(self.sweep_finish)
+        p.sw_apply.confirmed.connect(self.sweep_apply)
+        self.sweep_joint = p.sw_joint.currentData()
         for kind, cells in p.rows.items():
             cells["measure"].clicked.connect(lambda _=False, k=kind: self.calib_direction(f"{self.calib_leg}_{k}"))
 
@@ -1454,6 +1522,21 @@ class MainWindow(QMainWindow):
         if self.calib_recording and self._calib_hazard(s) is None:
             self._calib_stamp(self.calib[self.calib_leg], s)
             self.calib[self.calib_leg].observe(self._calib_views(s))
+        if self.sweep_recording and self.sweep_joint:
+            mv = s.motors.get(self.sweep_joint)
+            why = self._sweep_hazard(s, self.sweep_joint)
+            if why is None and mv is not None and mv.motor_id != self.sweep_motor_id:
+                why = f"motor_id 從 {self.sweep_motor_id} 變成 {mv.motor_id}"
+            p = raw_p(mv) if mv is not None and mv.fresh else None
+            if why is not None:   # possibly powered or another motor: the run is void (review 2026-10-05)
+                self.sweep_recording, self.sweep_samples = False, []
+                self.sweep_msg = f"手掃記錄已停止並清除：{why}。確認馬達沒有出力後重掃"
+                self._sweep_event("sweep_stop", False, self.sweep_msg)
+            elif p is not None:
+                self.sweep_samples.append((s.received, p))
+                self.sweep_paused = ""
+            else:
+                self.sweep_paused = "沒有新鮮回授（中斷超過 2 秒這次手掃就不能用）"
 
     def _on_imu(self, v: ImuView) -> None:
         if not all(math.isfinite(x) for x in v.rpy_deg):
@@ -1536,7 +1619,7 @@ class MainWindow(QMainWindow):
     def sync_target(self) -> None:
         j = self.selected
         mv = self.mv(j)
-        if not j or mv is None or not mv.fresh or not self.fresh_status() or self.controller.held == j:
+        if not j or mv is None or not mv.fresh or not self.fresh_status() or j in self.controller.held:
             return
         a = self.actual(j)
         if a is None:   # after a gap: re-anchor so that actual := current target (explicit operator action)
@@ -1570,6 +1653,20 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     # ---- actions (explicit triggers into the commit path) -----------------------------------------
+    def _side_width(self, pose: bool) -> None:
+        """Trimmed single-joint inspector (2026-10-05): narrower, the 3D view gets the room; pose mode keeps its width."""
+        lo, hi = (330, 380) if pose else (300, 330)
+        if self.side_panel.minimumWidth() != lo:
+            self.side_panel.setMinimumWidth(lo)
+            self.side_panel.setMaximumWidth(hi)
+
+    def release_selected(self) -> None:
+        """「放這顆」: Disable only the selected joint; the others keep holding."""
+        if self.selected and (why := self.controller.release_joint(self.selected)) is not None:
+            self.event_signal.emit({"event": "refused", "service": "/motor/enable(false)", "success": False,
+                                    "origin": "GUI", "message": why})
+        self.refresh()
+
     def _dragged(self, joint: str, q: float) -> None:
         self.set_target(joint, q)
         if self.controller.live:
@@ -1744,7 +1841,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentWidget(self.page_widgets[key])
         self.top.title.setText({"pose": "姿勢控制", "table": "關節總表", "diag": "時序與匯流排診斷",
                                 "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌",
-                                "calib": "校準：站立姿勢與行程"}[key])
+                                "calib": "校準：手掃（方向・零點・限位）"}[key])
         if key == "pose":
             c.new_page_entry()
             self.target = {j: 0.0 for j in self.joints}   # page entry: target = actual (anchor q=0 <-> p)
@@ -1752,6 +1849,10 @@ class MainWindow(QMainWindow):
             self._adv_load_position()
         if key == "log":
             self._refresh_log()
+        if self.sweep_recording and key != "calib":
+            self.sweep_recording, self.sweep_samples = False, []
+            self.sweep_msg = "換頁：手掃記錄已停止，資料清除，請重掃"
+            self._sweep_event("sweep_stop", False, self.sweep_msg)
         if key == "calib":
             self.calib_p_max = None
             self.calib_proposal = None   # re-read lazily: the proposal file may have been (re)generated meanwhile
@@ -1841,7 +1942,7 @@ class MainWindow(QMainWindow):
             top.mode.set("姿勢・移動中" if pz.moving else "姿勢・已停住" if pz.stopped else
                          f"姿勢・出力 {len(pz.held)} 顆" if pz.held else "姿勢模式", "warning", "warn")
         elif c.held:
-            top.mode.set(f"出力中 {slot_joint(c.held)}", "warning", "warn")
+            top.mode.set(f"出力中 {'、'.join(slot_joint(j) for j in c.held)}", "warning", "warn")
         elif c.live:
             top.mode.set("即時", "warning", "warn")
         else:
@@ -1887,7 +1988,7 @@ class MainWindow(QMainWindow):
     def _refresh_pose(self, now: float) -> None:
         c = self.controller
         busy = c.held or c.pending
-        why = (f"出力中（{slot_joint(c.held)}）：先按 Esc 釋放" if c.held else
+        why = (f"出力中（{'、'.join(slot_joint(j) for j in c.held)}）：先按 Esc 釋放" if c.held else
                f"等待 driver 回覆 {slot_joint(c.pending)} 的 Enable" if c.pending else "")
         self.reset_btn.setEnabled(not busy)
         # short visible reason (the toolbar has no room at 1280 px); the tooltip and the top chip carry the rest.
@@ -1900,6 +2001,7 @@ class MainWindow(QMainWindow):
         self.reset_btn.setToolTip(why if busy else
                                   "視角回到斜前方；目標預覽回到實際姿勢（沒有回授的關節回到模型零位 0°）。只改預覽，不送命令。")
         self.panel_stack.setCurrentIndex(1 if self.pose.active else 0)
+        self._side_width(self.pose.active)
         s = self.status
         fresh = self.fresh_status()
         joints = self.joints
@@ -1966,7 +2068,7 @@ class MainWindow(QMainWindow):
                            "參與的關節：URDF 角＝標定後的回授（MOCK 標定是虛構值）。\n"
                            "其他關節：原始座標＋拖曳變化量。暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
         else:
-            badges = ([(f"出力中 {slot_joint(c.held)}・拖移會送命令", "warning")] if c.held else
+            badges = ([(f"出力中 {'、'.join(slot_joint(j) for j in c.held)}・拖移會送命令", "warning")] if c.held else
                       [("即時・尚未出力", "warning", "拖移前先在右側按住 1 秒確認，讓一顆出力。")] if c.live else
                       [("預覽・不送命令", "neutral")])
             badges.append(("原始座標未標定・暫定姿態", "caution",
@@ -1976,7 +2078,8 @@ class MainWindow(QMainWindow):
         if lp is not None and not lp.urdf_matches:
             notes.append(("姿勢檔的 URDF 與目前不同（sha256）", "caution"))
         subtitle = f"已載入「{lp.name}」（只改預覽）" if lp is not None else "拖移關節（實際角度在右側面板與曲線）"
-        key = (tuple(round(v, 5) for v in self.target.values()), sel, tuple(at_limit), c.live, c.held, subtitle,
+        key = (tuple(round(v, 5) for v in self.target.values()), sel, tuple(at_limit), c.live, c.held, tuple(pz.held),
+               subtitle,
                tuple(badges),
                tuple(sorted(dict(c.rejected).items())), tilt,   # dict(): atomic copy, replies mutate it elsewhere
                tuple(sorted((j, round(v, 1)) for j, v in stale.items())), tuple(sorted(unknown)),
@@ -1995,7 +2098,8 @@ class MainWindow(QMainWindow):
             tv.rejected = dict(c.rejected)
             tv.limits = {j: self.preview_range(j) for j in self.joints}
             tv.triad = triad   # IMU attitude, hidden while stale; the body stays level (target = joint angles only)
-            tv.set_state(selected=sel, at_limit=at_limit, stale=stale, unknown=unknown | set(unaligned))
+            tv.set_state(selected=sel, at_limit=at_limit, stale=stale, unknown=unknown | set(unaligned),
+                         held=set(c.held) | set(pz.held))
             tv.set_pose(self.target)
 
     def _update_inspector(self, now, actual, stale) -> None:
@@ -2005,21 +2109,14 @@ class MainWindow(QMainWindow):
         ins.combo.blockSignals(False)
         ins.empty.setVisible(sel is None)
         ins.body.setVisible(sel is not None)
-        held = sel is not None and c.held == sel
-        if held != self._details_held:   # 詳細 opens when this joint starts holding and closes on release;
-            self._details_held = held     # in between the operator's own toggle stays
-            ins.set_details(held)
+        hj = c.joint(sel)
+        held = hj is not None
         gate = self.pose.why_unavailable() or self.pose.caution()
         ins.pose_note.setText(gate or "")
         ins.pose_note.setVisible(bool(gate))
         if sel is None:
             return
         mv = self.mv(sel)
-        if mv is None:
-            facts = "沒有對應的 slot（motors.json 沒有這個 joint_name）"
-        else:
-            facts = f"slot {mv.slot_index}・馬達 ID {'無' if mv.motor_id is None else mv.motor_id}"
-        ins.facts.setText(facts)
         # single mode never applies a calibration (MOCK has one, §18.2); a driver frame_active status is already joint q
         ins.calib.setVisible(mv is not None and not mv.frame_active)
         ok = mv is not None and mv.fresh and self.fresh_status()
@@ -2033,27 +2130,26 @@ class MainWindow(QMainWindow):
         else:
             ins.actual.set(a, "")
         tgt = self.target[sel]
-        raw = self.controller.anchors.raw(sel, tgt)
         ins.target.set(tgt, "")
         ins.target.caption.setText("目標（送出中）" if held else "目標（預覽）")
-        ins.raw["實際原始 p"].setText(num(mv.position, 3, " rad") if ok else "—")
-        ins.raw["目標原始 p"].setText(num(raw, 3, " rad"))
-        ins.delta.setText(f"目標 − 實際　{deg(tgt - a)}" if a is not None else "")
         lo, hi = self.preview_range(sel)
         band = self.sendable_range(sel)
         ins.slider.configure(lo, hi, band, a, tgt, abs(tgt - lo) < 1e-6 or abs(tgt - hi) < 1e-6)
         ins.range_info.setToolTip(f"灰軌＝模型範圍 {deg(lo)} ～ {deg(hi)}（URDF）" +
                                   (f"\n藍帶＝可送範圍 {deg(band[0])} ～ {deg(band[1])}（driver 原始限位換算）" if band
                                    else "\n沒有可送範圍（沒有新鮮回授或錨點）") + "\n▲＝實際　●＝目標（拖動或用 ←／→）")
-        ins.sync.setEnabled(mv is not None and mv.fresh and self.fresh_status() and c.held != sel)
-        ins.sync_note.setText("出力中：先按 Esc 釋放" if c.held == sel else "")
-        ins.sync.setToolTip("出力中不能改錨點：先按 Esc 釋放" if c.held == sel else
+        ins.sync.setEnabled(mv is not None and mv.fresh and self.fresh_status() and not held)
+        ins.sync_note.setText("出力中：先按「放這顆」或 Esc" if held else "")
+        ins.sync.setToolTip("出力中不能改錨點：先按「放這顆」或 Esc" if held else
                             "只改預覽：把目標設成目前實際角度；回授中斷過時改為重新對齊")
         err = ok and (mv.fault or mv.error_code not in (None, 0))   # 0 = "Normal" (motor_model.ERROR_DISPLAY_NAMES)
         ins.error.setVisible(bool(err))
         ins.error.setText(f"錯誤碼 {mv.error_code}（{mv.error_text}）{'・fault' if mv.fault else ''}" if err else "")
         # live output
-        reason = c.why_not(sel)
+        reason = c.why_not(sel) or (None if held else c.range_reason(sel))
+        leg = c.leg_joints(sel)
+        leg_held = bool(leg) and all(j in c.held for j in leg)
+        leg_reason = c.why_not_leg(sel) if c.live and not leg_held else None
         if held:
             ins.out_state.set("出力中・20 Hz 保持", "warning", "warn")
         elif c.pending == sel:
@@ -2067,43 +2163,34 @@ class MainWindow(QMainWindow):
         ins.confirm.setVisible(c.live and not held)
         ins.confirm.setText(f"按住 1 秒：讓 {short(sel)} 出力")
         ins.confirm.setEnabled(reason is None and not held)
+        ins.confirm_leg.setVisible(c.live and bool(leg) and not leg_held)
+        ins.confirm_leg.setEnabled(leg_reason is None)
+        ins.confirm_leg.setToolTip(f"不能整腿出力：{leg_reason}" if leg_reason else
+                                   "依序 Enable：" + "→".join(short(j) for j in leg))
         ins.send.setVisible(c.live)
         ins.send.setEnabled(held and reason is None)
+        ins.release_one.setVisible(held)
         # only what the operator must act on now; the how-to text lives behind the 出力 (i)
         if not c.live:
             w = c.why_not_live()
             text = f"不能進入即時：{w}" if w else ""
         elif reason:
             text = reason
+        elif leg_reason and leg:
+            text = f"整腿出力：{leg_reason}"
         elif (msg := c.rejected.get(sel)) is not None and not held:
             text = f"上次被拒（driver 原文）：{msg}"
         else:
             text = ""
         ins.reason.setText(text)
         ins.reason.setVisible(bool(text))
-        f = c.last_fields if held else None
-        ins.echo["送出 p"].setText(num(f["position"], 4, " rad") if f else "—")
-        ins.echo["送出 v"].setText(num(f["velocity"], 3, " rad/s") if f else "—")
-        ins.echo["Kp／Kd"].setText(f"{f['kp']:g}／{f['kd']:g}" if f else "—")
-        ins.echo["τ_ff"].setText(num(f["torque_ff"], 2, " Nm") if f else "—")
-        ins.echo["driver 暫存 p"].setText(num(mv.target_position, 4, " rad") if mv and mv.mode != DISABLED_MODE
-                                         and self.fresh_status() else "—（沒有暫存命令）")
-        terr = f["position"] - mv.position if f and mv and mv.fresh else None
-        ins.echo["追蹤誤差"].setText(num(terr, 4, " rad") + (f"（{deg(terr)}）" if terr is not None else ""))
         flags = []
-        if held and c.ramping:
+        if hj and hj.ramping:
             flags.append("限速中（≤ 15°/s）")
-        if held and c.at_range_edge:
+        if hj and hj.at_range_edge:
             flags.append("目標已夾到 driver 原始限位")
         ins.flags.setText("　".join(flags))
         ins.flags.setVisible(bool(flags))
-        ins.fb["速度"].setText(num(mv.velocity, 3, " rad/s") if ok else "—")
-        ins.fb["力矩"].setText(num(mv.torque, 3, " Nm") if ok else "—")
-        ins.fb["MOS 溫度"].setText(str(mv.mos_temp_raw) if ok else "—")
-        ins.fb["馬達溫度"].setText(str(mv.motor_temp_raw) if ok else "—")
-        ins.fb["錯誤碼"].setText(f"{mv.error_code}（{mv.error_text}）" if ok else "—")
-        ins.fb["回授年齡"].setText("—" if mv is None or mv.feedback_age is None else f"{mv.feedback_age * 1000:.0f} ms")
-        ins.state_text.setText(f"driver 狀態：{mv.state}" if mv is not None and self.fresh_status() else "")
 
     def _update_pose_panel(self) -> None:
         pp, pz = self.pose_panel, self.pose
@@ -2188,11 +2275,12 @@ class MainWindow(QMainWindow):
         c, sel, d = self.controller, self.selected, self.curves
         mv = self.mv(sel)
         ok = mv is not None and mv.fresh and self.fresh_status()
-        held = c.held == sel and c.last_fields is not None
+        hj = c.joint(sel)
+        f = hj.last_fields if hj else None
         tgt = self.controller.anchors.raw(sel, self.target[sel]) if sel else None
-        d.pos.add(now, {"actual": mv.position if ok else None, "command": c.last_fields["position"] if held else None,
+        d.pos.add(now, {"actual": mv.position if ok else None, "command": f["position"] if f else None,
                         "target": tgt})
-        d.vel.add(now, {"actual": mv.velocity if ok else None, "command": c.last_fields["velocity"] if held else None})
+        d.vel.add(now, {"actual": mv.velocity if ok else None, "command": f["velocity"] if f else None})
         d.tau.add(now, {"actual": mv.torque if ok else None})
         imu = self.imu_view.rpy_deg if self._imu_fresh(now) else (None, None)
         d.imu.add(now, {"roll": imu[0], "pitch": imu[1]})
@@ -2304,7 +2392,8 @@ class MainWindow(QMainWindow):
         a, c = self.adv_page, self.controller
         joint = a.combo.currentData()
         mv = self.mv(joint)
-        held = c.held == joint
+        hj = c.joint(joint)
+        held = hj is not None
         reason = c.why_not(joint) if joint else "沒有關節"
         a.confirm.setVisible(c.live and not held)
         a.confirm.setText(f"按住 1 秒：讓 {short(joint)} 出力" if joint else "按住 1 秒：讓這顆出力")
@@ -2325,7 +2414,7 @@ class MainWindow(QMainWindow):
             a.out_state.set("被拒・只預覽", "danger", "cross")
         else:
             a.out_state.set("未出力" if c.live else "預覽", "neutral" if c.live else "accent")
-        f = c.last_fields if held else None
+        f = hj.last_fields if hj else None
         ok = mv is not None and mv.fresh and self.fresh_status()
         e = a.echo
         e["送出 p"].setText(num(f["position"], 4, " rad") if f else "—")
@@ -2343,9 +2432,9 @@ class MainWindow(QMainWindow):
         e["實際 v"].setText(num(mv.velocity, 3, " rad/s") if ok else "—")
         e["實際 τ"].setText(num(mv.torque, 3, " Nm") if ok else "—")
         flags = []
-        if held and c.ramping:
+        if hj and hj.ramping:
             flags.append("位置限速中（≤ 15°/s）")
-        if held and c.at_range_edge:
+        if hj and hj.at_range_edge:
             flags.append("位置已夾到 driver 原始限位")
         a.flags.setText("　".join(flags))
         if not a.spins["position"].isEnabled() and ok:
@@ -2545,7 +2634,172 @@ class MainWindow(QMainWindow):
                                 "message": f"已存校準：{out}（與 .txt）", "leg": leg, "path": str(out)})
         self.refresh()
 
+    # ---- hand-sweep calibration (2026-10-05) ----------------------------------------------------------
+    def _sweep_hazard(self, s: DriverStatus | None, joint: str) -> str | None:
+        """Why this joint may be powered: a hand sweep then is unsafe and the samples would be commanded motion."""
+        c, pz = self.controller, self.pose
+        if c.held or c.pending or pz.active:
+            return "GUI 正在出力或等待 Enable"
+        mv = s.motors.get(joint) if s is not None else None
+        if mv is not None and (mv.requested_enable or mv.mode != DISABLED_MODE):
+            return f"driver 回報 {slot_joint(joint)} 已要求 Enable 或有暫存命令"
+        return None
+
+    def _sweep_event(self, event: str, ok: bool, message: str) -> None:
+        self.event_signal.emit({"event": event, "service": "校準・手掃", "success": ok, "origin": "GUI",
+                                "message": message, "joint": slot_joint(self.sweep_joint or "")})
+
+    def sweep_select(self, joint: str | None) -> None:
+        if joint == self.sweep_joint:
+            return
+        if self.sweep_recording:
+            self._sweep_event("sweep_stop", False, "換關節：手掃記錄已停止，資料清除")
+        self.sweep_joint, self.sweep_recording, self.sweep_samples = joint, False, []
+        self.sweep_result = self.sweep_slots = None
+        self.sweep_msg = self.sweep_paused = ""
+        self.refresh()
+
+    def sweep_start(self) -> None:
+        j = self.sweep_joint
+        s = self.status if self.fresh_status() else None
+        mv = s.motors.get(j) if s is not None and j else None
+        why = ("先選關節" if j is None else
+               "沒有新鮮的 /motor_status：先到診斷頁開安全輪詢" if s is None else
+               f"{slot_joint(j)} 沒有新鮮回授" if mv is None or not mv.fresh or raw_p(mv) is None else
+               f"{slot_joint(j)} 沒有指派馬達 ID" if mv.motor_id is None else
+               self._sweep_hazard(s, j))
+        if why:
+            self.sweep_msg = f"沒有開始：{why}"
+        else:
+            # the start position is the first sample: a feedback gap right after the start is then a sample gap
+            self.sweep_samples, self.sweep_result, self.sweep_slots = [(s.received, raw_p(mv))], None, None
+            self.sweep_recording, self.sweep_msg, self.sweep_paused, self.sweep_done = True, "", "", ""
+            self.sweep_motor_id = mv.motor_id
+            self._sweep_event("sweep_start", True,
+                              f"開始手掃記錄 {slot_joint(j)}（第一次往 {'＋' if self.sweep_first > 0 else '−'}）")
+        self.refresh()
+
+    def sweep_finish(self) -> None:
+        j = self.sweep_joint
+        if not self.sweep_recording or j is None:
+            self.sweep_msg = "還沒開始記錄"
+            self.refresh()
+            return
+        self.sweep_recording = False
+        name = slot_joint(j)
+        try:
+            p_max = {c.joint_name: c.mit_p_max for c in load_motor_configs(self.sweep_config_path)}.get(name)
+        except (OSError, ValueError):
+            p_max = None
+        r = analyse(self.sweep_samples, first_sign=self.sweep_first, p_max=p_max)
+        last = self.sweep_samples[-1][0] if self.sweep_samples else None
+        if last is None or self.controller.clock() - last > MAX_GAP_S:   # the end (stand) was not seen either
+            r.errors.append(f"按「完成」時回授已中斷超過 {MAX_GAP_S:g} 秒：站姿可能沒記到，重掃")
+        self.sweep_result, self.sweep_slots, self.sweep_msg = r, None, ""
+        if r.ok:
+            try:
+                data = json.loads(self.sweep_config_path.read_text(encoding="utf-8"))
+                old = next(x for x in data if x.get("joint_name") == name)
+                self.sweep_slots = (old, proposed_slot(old, r))
+            except StopIteration:
+                self.sweep_msg = f"config 沒有 {name} 的 slot：不能寫入"
+            except (OSError, ValueError) as exc:
+                self.sweep_msg = f"讀不到 config：{type(exc).__name__}: {exc}"
+        summary = (f"{name} 手掃結果：direction {r.direction}、zero_offset {r.zero_offset}、限位 {r.min_position}／"
+                   f"{r.max_position}（{len(self.sweep_samples)} 筆）") if r.ok else f"{name} 手掃不可用：{'；'.join(r.errors)}"
+        self._sweep_event("sweep_result", r.ok, summary)
+        self.refresh()
+
+    def sweep_apply(self) -> None:
+        """The operator's 1 s approval: write the proposed slot to config/motors.json (backup, validated, atomic)."""
+        j, r = self.sweep_joint, self.sweep_result
+        if self.sweep_recording or j is None or r is None or not r.ok or self.sweep_slots is None:
+            self.sweep_msg = "沒有可寫入的結果：先完成一次手掃"
+            self.refresh()
+            return
+        name, path = slot_joint(j), self.sweep_config_path
+        try:
+            old, new, backup = apply_slot(path, name, r, motor_id=self.sweep_motor_id, expect_old=self.sweep_slots[0])
+        except (OSError, ValueError) as exc:
+            self.sweep_msg = f"沒有寫入：{exc}"
+            self._sweep_event("sweep_apply", False, self.sweep_msg)
+            self.refresh()
+            return
+        record = self.oplog.folder / f"sweep_{name}_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        try:
+            self.oplog.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with record.open("x", encoding="utf-8") as fh:
+                fh.write(json.dumps({"joint": name, "motor_id": self.sweep_motor_id, "source": self.source.label,
+                                     "first_sign": self.sweep_first,
+                                     "config": str(path), "backup": str(backup), "old": old, "new": new,
+                                     "warnings": r.warnings, "plateau": r.plateau, "travel": r.travel,
+                                     "samples": self.sweep_samples}, ensure_ascii=False) + "\n")
+            where = f"紀錄 {record}"
+        except OSError as exc:
+            where = f"紀錄沒有存成（{type(exc).__name__}: {exc}）"
+        self.sweep_done = (f"已寫入 {path}（備份 {backup.name}）。driver 只在啟動時讀設定：重啟 driver 才會生效。{where}")
+        self._sweep_event("sweep_apply", True, f"{name} 寫入 config：{self.sweep_done}")
+        self.sweep_result = self.sweep_slots = None   # one approval writes once
+        self.calib_p_max = None
+        self.refresh()
+
+    def _refresh_sweep(self) -> None:
+        p, j = self.calib_page, self.sweep_joint
+        s = self.status if self.fresh_status() else None
+        mv = s.motors.get(j) if s is not None and j else None
+        rp = raw_p(mv) if mv is not None and mv.fresh else None
+        hazard = self._sweep_hazard(s, j) if j else None
+        pts = self.sweep_samples
+        r = self.sweep_result
+        if self.sweep_recording:
+            if self.sweep_paused:
+                p.sw_state.set(f"記錄暫停：{self.sweep_paused}", "caution", "warn")
+            else:
+                span = pts[-1][0] - pts[0][0] if len(pts) > 1 else 0.0
+                p.sw_state.set(f"記錄中・{len(pts)} 筆・{span:.0f} 秒", "warning", "warn")
+        elif r is not None:
+            p.sw_state.set("結果可寫入" if self.sweep_slots else "結果不可用",
+                           "neutral" if self.sweep_slots else "danger", None if self.sweep_slots else "cross")
+        else:
+            p.sw_state.set("未記錄", "neutral")
+        now = f"目前原始 p：{deg(rp)}（{rp:+.4f} rad）" if rp is not None else "目前原始 p：—（沒有新鮮回授）"
+        if pts:
+            lo, hi = min(v for _, v in pts), max(v for _, v in pts)
+            now += f"　｜　這次記錄範圍 {deg(lo)} ～ {deg(hi)}"
+        p.sw_now.setText(now)
+        p.sw_start.setEnabled(not self.sweep_recording and rp is not None and hazard is None)
+        p.sw_start.setToolTip(hazard or "")
+        p.sw_finish.setEnabled(self.sweep_recording)
+        p.sw_joint.setEnabled(not self.sweep_recording)
+        for b in p.sw_first.buttons.values():
+            b.setEnabled(not self.sweep_recording)
+        p.sw_first.buttons["+" if self.sweep_first > 0 else "-"].setChecked(True)
+        lines = [self.sweep_msg] if self.sweep_msg else []
+        if r is not None:
+            lines += [f"不可用：{e}" for e in r.errors] + [f"注意：{w}" for w in r.warnings]
+        if hazard and not self.sweep_recording:
+            lines.append(f"不能開始：{hazard}（馬達可能出力，不要用手掃）")
+        p.sw_reason.setText("\n".join(lines))
+        p.sw_reason.setVisible(bool(lines))
+        diff = []
+        if self.sweep_slots is not None:
+            old, new = self.sweep_slots
+
+            def show(k, v):
+                if isinstance(v, float) and k in ("zero_offset", "min_position", "max_position"):
+                    return f"{v:+.4f} rad（{deg(v)}）"
+                return "null" if v is None else str(v)
+            diff = [f"{k}: {show(k, old.get(k))} → {show(k, new[k])}" for k in new if old.get(k) != new[k]]
+            diff.insert(0, f"{self.sweep_config_path}　slot {new.get('slot_index')}　{new.get('joint_name')}（舊值 → 新值）")
+        p.sw_diff.setText("\n".join(diff))
+        p.sw_diff.setVisible(bool(diff))
+        p.sw_apply.setVisible(self.sweep_slots is not None)
+        p.sw_apply.setEnabled(self.sweep_slots is not None and not self.sweep_recording)
+        p.sw_done.setText(self.sweep_done)
+        p.sw_done.setVisible(bool(self.sweep_done))
+
     def _refresh_calib(self, now: float) -> None:
+        self._refresh_sweep()
         p, leg, s = self.calib_page, self.calib_leg, self.status
         session = self.calib[leg]
         fresh = self.fresh_status()

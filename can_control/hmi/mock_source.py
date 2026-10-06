@@ -105,10 +105,10 @@ def urdf_joint(slot_joint: str) -> str:
     return f"{slot_joint}_joint"
 
 
-def load_slots(path: Path = MOTORS_JSON) -> dict[str, Slot]:
+def load_slots(path: Path | None = None) -> dict[str, Slot]:
     """Slots keyed by URDF joint name. Slots named 'Joint 11'/'Joint 12' do not match a URDF joint."""
     out = {}
-    for s in json.loads(path.read_text(encoding="utf-8")):
+    for s in json.loads((path or MOTORS_JSON).read_text(encoding="utf-8")):
         slot = Slot(s["slot_index"], s["joint_name"], s.get("motor_id"), bool(s.get("enabled_in_config")),
                     s.get("min_position"), s.get("max_position"), s.get("max_velocity"),
                     s.get("direction"), s.get("zero_offset"))

@@ -200,6 +200,7 @@ class RobotView(QWidget):
         self.limits = {n: (self.model.joints[n].lower, self.model.joints[n].upper) for n in self.model.revolute}
         self.selected: str | None = None
         self.at_limit: set[str] = set()
+        self.held: set[str] = set()             # joints with output (20 Hz hold): coloured, under the limit colour
         self.stale: dict[str, float] = {}       # joint -> seconds without data
         self.unknown: set[str] = set()          # joints with no slot / no mapping
         self.title = ""
@@ -288,9 +289,10 @@ class RobotView(QWidget):
         for link, actor in self.actors.items():
             actor.SetUserMatrix(_vtk_matrix(self.frames[link]))
 
-    def set_state(self, *, selected=None, at_limit=(), stale=None, unknown=()) -> None:
+    def set_state(self, *, selected=None, at_limit=(), stale=None, unknown=(), held=()) -> None:
         self.selected = selected
         self.at_limit = set(at_limit)
+        self.held = set(held)
         self.stale = dict(stale or {})
         self.unknown = set(unknown)
         self._apply_colours()
@@ -314,6 +316,9 @@ class RobotView(QWidget):
         for joint in ghost:
             for link in self._links_of_joint(joint):
                 colour[link], opacity[link] = T["model_stale"], 0.28
+        for joint in self.held - ghost:
+            for link in self._links_of_joint(joint):
+                colour[link] = T["model_held"]
         for joint in self.at_limit:
             for link in self._links_of_joint(joint):
                 colour[link] = T["model_limit"]

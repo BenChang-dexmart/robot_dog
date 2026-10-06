@@ -6,9 +6,12 @@ unit-tested (tests/test_hmi_live.py). The 20 Hz re-send is can_control.ros2.comm
 Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
 - preview edits never call anything here except through ``commit``/``commit_raw``/``confirm_enable``, which
   are only wired to explicit triggers;
-- a send needs: live mode, a /motor_status younger than STATUS_STALE_S, E-stop not latched, no other joint
-  holding, and (first time) the operator's 1 s hold confirmation for that joint, which IS the Enable request;
-- slot config, limits and Kp/Kd caps are NOT checked here: the driver decides and its text is shown verbatim;
+- a send needs: live mode, a /motor_status younger than STATUS_STALE_S, E-stop not latched, other holding joints
+  commissioned (``why_not_member``), and (first time) the operator's 1 s hold confirmation for that joint or its
+  whole leg (「整腿出力」), which IS the Enable request;
+- slot config, Kp/Kd caps and command limits are NOT checked here: the driver decides and its text is shown
+  verbatim. The one exception is an early refusal before Enable when the measured position is already outside the
+  limits /motor_status reports (the driver would refuse the first command and the joint would drop again);
 - every stop of a hold sends an explicit Disable (Gate C2 saw no FD for 19 s after a hold release).
 Thread safety: one RLock; the ROS source calls tick() from its executor thread, replies may arrive anywhere.
 """
@@ -20,9 +23,10 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from ..ros2.command_hold import CommandHold
-from .model import DriverStatus, slot_joint
+from .model import DriverStatus, slot_joint, why_not_member
 
 POSITION, RAW_MIT = 1, 3                 # dexmart_msgs/MotorCommand mode values
 FD_NOT_SENT = "FD 未送出"   # text of the driver's Disable/E-stop reply when no FD went out (motor_node._release_message)
@@ -78,12 +82,24 @@ class Anchors:
         return None if a is None else a[1] + (q - a[0])
 
 
+@dataclass
+class JointHold:
+    """One joint the 20 Hz hold re-sends. Created on a successful Enable, dropped on any release."""
+    goal: float                           # raw p the hold ramps toward
+    p_cmd: float                          # last commanded raw p (starts at the measured position: no jump)
+    mode: int = POSITION
+    raw_extra: tuple[float, float, float, float] = (0.0, *STIFFNESS["soft"], 0.0)   # RAW_MIT: v, kp, kd, torque_ff
+    ramping: bool = False                 # 限速中
+    at_range_edge: bool = False           # goal clamped by the driver's raw limits
+    last_fields: dict | None = None       # what is being re-sent (echo)
+
+
 class LiveController:
     def __init__(self, send_enable: SendFn, send_command: SendFn, send_estop: SendFn, emit: Emit, *,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._send_enable, self._send_estop, self._emit_raw, self.clock = send_enable, send_estop, emit, clock
         self._lock = threading.RLock()
-        self.sent_times: deque[float] = deque(maxlen=100)   # /motor/set_command issue times (resend rate)
+        self.sent_times: deque[float] = deque(maxlen=200)   # /motor/set_command issue times (resend rate)
         def counted(fields: dict, cb) -> bool:
             issued = send_command(fields, cb)
             if issued:
@@ -96,23 +112,28 @@ class LiveController:
         self.live = False
         self.page = "pose"            # "advanced" sends RAW_MIT, everything else POSITION
         self.stiffness = "soft"
-        self.held: str | None = None  # URDF joint name currently re-sent at 20 Hz
-        self.pending: str | None = None
+        self._holds: dict[str, JointHold] = {}   # URDF joint name -> its 20 Hz hold, in Enable order
+        self.pending: str | None = None          # one Enable request at a time
         self._pending_t = 0.0
         self.gui_heartbeat: float | None = None   # set by the Qt refresh; None = no Qt (tests, headless)
         self.gui_stale_s = GUI_STALE_S
         self.enabled: set[str] = set()
         self.rejected: dict[str, str] = {}
-        self.mode = POSITION
-        self.goal: float | None = None        # raw p the hold ramps toward
-        self.p_cmd: float | None = None
-        self.raw_extra = (0.0, *STIFFNESS["soft"], 0.0)   # RAW_MIT: velocity, kp, kd, torque_ff
-        self.ramping = False                  # 限速中
-        self.at_range_edge = False            # goal clamped by the driver's raw limits
-        self.last_fields: dict | None = None  # what is being re-sent (echo)
         self._gen = 0                         # bumps on release/E-stop: late Enable replies are undone
         self._tls = threading.local()         # last_send_error is per thread: Qt and the ROS executor both send
         self.exclusive: Callable[[], str | None] = lambda: None   # pose mode (pose.py) blocks live mode: reason
+        self._leg: tuple[int, list[str]] | None = None   # 「整腿出力」 chain: (_gen it belongs to, joints still to Enable)
+
+    @property
+    def held(self) -> tuple[str, ...]:
+        """Joints holding now, in Enable order (empty tuple = none)."""
+        with self._lock:
+            return tuple(self._holds)
+
+    def joint(self, joint: str | None) -> JointHold | None:
+        """The hold of ``joint`` (None when it is not holding). Read-only for callers."""
+        with self._lock:
+            return self._holds.get(joint) if joint is not None else None
 
     # ---- inputs ----------------------------------------------------------------------------------
     def status_fresh(self, now: float | None = None) -> bool:
@@ -132,7 +153,7 @@ class LiveController:
     def realign(self, joint: str, q: float, p: float) -> bool:
         """Operator's explicit re-anchor (「目標＝實際」 after a gap). Refused while that joint is holding."""
         with self._lock:
-            if self.held == joint:
+            if joint in self._holds:
                 return False
             self.anchors.realign(joint, q, p)
             return True
@@ -151,6 +172,10 @@ class LiveController:
 
     def why_not(self, joint: str) -> str | None:
         """Reason a send for ``joint`` is refused right now (None = allowed), checked in a fixed order."""
+        with self._lock:   # the Qt refresh calls this while the ROS executor changes _holds
+            return self._why_not(joint)
+
+    def _why_not(self, joint: str) -> str | None:
         if not self.live:
             return "預覽模式：不送命令"
         if (other := self.exclusive()) is not None:
@@ -160,8 +185,15 @@ class LiveController:
             return f"沒有新鮮的 /motor_status（{age}）：不送命令"
         if self.status.estop:
             return "軟體急停已鎖住"
-        if self.held is not None and self.held != joint:
-            return f"一次只能一個關節出力：先按 Esc 釋放 {slot_joint(self.held)}"
+        others = [j for j in self._holds if j != joint]
+        if others:
+            if self.page == "advanced" or any(self._holds[j].mode == RAW_MIT for j in others):
+                return f"進階頁一次只能一個關節出力：先按 Esc 釋放 {slot_joint(others[0])}"
+            # several joints together only when every one of them is commissioned and calibrated (pose-mode rule)
+            for j in (joint, *others):
+                if (why := why_not_member(self.status.motors.get(j))) is not None:
+                    return (f"{slot_joint(j)} 不能和其他關節同時出力（{why}）：先按 Esc 釋放"
+                            f" {'、'.join(slot_joint(o) for o in others)}")
         if self.pending is not None:
             return f"等待 driver 回覆 {slot_joint(self.pending)} 的 Enable"
         return None
@@ -176,27 +208,120 @@ class LiveController:
             self._event("enter_live", origin="GUI", success=True, message=f"進入即時（差距處理：{gap_mode}）")
             return None
 
+    def range_reason(self, joint: str) -> str | None:
+        """Why an Enable would fail at once: the measured position is outside the reported limits (None = inside or
+        unknown; unknown limits are left to the driver). Same frame on both sides: joint q when frame_active."""
+        with self._lock:
+            mv = self.status.motors.get(joint) if self.status is not None else None
+            if mv is None or mv.position is None or mv.min_position is None or mv.max_position is None:
+                return None
+            lo, hi, p = mv.min_position, mv.max_position, mv.position
+            if lo <= p <= hi:
+                return None
+            off = math.degrees(lo - p if p < lo else p - hi)
+            return (f"{slot_joint(joint)} 目前 {math.degrees(p):.1f}° 在限位外（{math.degrees(lo):.1f}°～"
+                    f"{math.degrees(hi):.1f}°，差 {off:.1f}°）：用手扳回範圍內，或到校準頁重掃")
+
+    def leg_joints(self, joint: str) -> tuple[str, ...]:
+        """The commissioned joints of ``joint``'s leg, hip first (the joint that flops is held first)."""
+        with self._lock:
+            leg = slot_joint(joint).split("_")[0]
+            motors = self.status.motors if self.status is not None else {}
+            return tuple(j for part in ("hip", "thigh", "calf")
+                         if (j := f"{leg}_{part}_joint") in motors and why_not_member(motors[j]) is None)
+
     def confirm_enable(self, joint: str) -> str | None:
         """The operator held the per-joint confirm for 1 s: request Enable for this joint (explicit trigger)."""
         with self._lock:
             reason = self.why_not(joint)
-            if reason is None and self.held == joint:
+            if reason is None and joint in self._holds:
                 reason = f"{slot_joint(joint)} 已在出力"
+            reason = reason or self.range_reason(joint)
             if reason:
                 self._refuse(joint, "/motor/enable", reason)
                 return reason
-            self.pending = joint
-            self._pending_t = self.clock()
-            gen = self._gen
             self._event("confirm", joint=joint, origin="GUI", success=True, message="按住 1 秒確認出力")
+            gen = self._arm(joint)                # same lock as the checks
+        return self._send_enable_request(joint, gen)   # the send itself outside the lock, as before
 
+    def why_not_leg(self, joint: str) -> str | None:
+        """Reason 「整腿出力」 is refused now (None = allowed): every joint still to Enable is checked."""
+        with self._lock:
+            joints = self.leg_joints(joint)
+            todo = [j for j in joints if j not in self._holds]
+            if self.page == "advanced":
+                return "進階頁一次只能一個關節出力"
+            if not joints:
+                return f"{slot_joint(joint)} 這條腿沒有已標定、可出力的關節"
+            if not todo:
+                return "整條腿已在出力"
+            for j in todo:
+                mv = self.status.motors.get(j) if self.status is not None else None
+                reason = (self.why_not(j)
+                          or (None if mv is not None and mv.fresh else f"{slot_joint(j)} 沒有新鮮回授")
+                          or self.range_reason(j))
+                if reason:
+                    return reason
+            return None
+
+    def confirm_enable_leg(self, joint: str) -> str | None:
+        """The operator held 「整腿出力」 for 1 s: Enable every commissioned joint of the leg, one after the other.
+        Every joint is checked BEFORE the first Enable, so a leg is never half enabled by a known refusal; any later
+        failure releases the whole leg (as for several joints in general)."""
+        with self._lock:
+            reason = self.why_not_leg(joint)
+            if reason:
+                self._refuse(joint, "/motor/enable", reason)
+                return reason
+            todo = [j for j in self.leg_joints(joint) if j not in self._holds]
+            self._event("confirm", joint=joint, origin="GUI", success=True,
+                        message="按住 1 秒確認整腿出力：" + "、".join(slot_joint(j) for j in todo))
+            self._leg = (self._gen, todo[1:])
+            gen = self._arm(todo[0])
+        return self._send_enable_request(todo[0], gen)
+
+    def _leg_next(self, gen: int) -> None:
+        """After a successful Enable of a leg chain: request the next joint, or end the chain."""
+        if self._leg is None or self._leg[0] != gen or gen != self._gen:
+            return
+        rest = self._leg[1]
+        if not rest:
+            self._leg = None
+            return
+        joint = rest.pop(0)
+        reason = self.why_not(joint) or self.range_reason(joint)
+        if reason:
+            self._leg = None
+            self._refuse(joint, "/motor/enable", reason)
+            self._release_held(f"整腿出力中斷（{slot_joint(joint)}：{reason}）：全部放力")
+            return
+        self._send_enable_request(joint, self._arm(joint))
+
+    def _leg_failed(self, gen: int, joint: str, why: str) -> bool:
+        """A failure inside a running leg chain releases the whole leg. True when it did."""
+        if self._leg is None or self._leg[0] != gen or gen != self._gen:
+            return False
+        self._leg = None
+        self._release_held(f"整腿出力中斷（{slot_joint(joint)}：{why}）：全部放力")
+        return True
+
+    def _arm(self, joint: str) -> int:
+        """Mark the one pending Enable (call under the lock, together with the checks). Returns its _gen."""
+        self.pending = joint
+        self._pending_t = self.clock()
+        return self._gen
+
+    def _send_enable_request(self, joint: str, gen: int) -> str | None:
         def done(ok: bool, message: str) -> None:
             self._enable_result(joint, gen, ok, message)
 
         if not self._try_send(self._send_enable, slot_joint(joint), True, done):
+            why = "service 不可用" + self.last_send_error
             with self._lock:
                 self.pending = None
-            why = "service 不可用" + self.last_send_error
+                self._leg = None
+                if self._holds:   # several joints act as one: the others are released too
+                    self._release_held(f"{slot_joint(joint)} 的 Enable 送不出去：全部放力")
             self._refuse(joint, "/motor/enable", why)
             return why
         return None
@@ -208,29 +333,34 @@ class LiveController:
             self._event("reply", joint=joint, service="/motor/enable", success=ok, message=message, origin="driver")
             if not ok:
                 self.rejected[joint] = message
+                if not message.startswith(TRANSPORT_FAILED) and self._leg_failed(gen, joint, message):
+                    return
+                if gen == self._gen:
+                    self._leg = None   # a transport failure ends the chain too: the rest of the leg is never asked
                 # Only when the call itself failed: the request may have reached the driver. A driver refusal
                 # leaves the motor disabled, and a Disable then would clear another client's target (and send FD).
-                if message.startswith(TRANSPORT_FAILED) and not (gen != self._gen and self.held == joint):
+                if message.startswith(TRANSPORT_FAILED) and not (gen != self._gen and joint in self._holds):
+                    if gen == self._gen and self._holds:   # several joints act as one
+                        self._release_held(f"{slot_joint(joint)} 的 Enable 傳輸失敗：全部放力")
                     self._disable(joint, "Enable 傳輸失敗：保險起見送 Disable")
                 return
             self.enabled.add(joint)
             mv = self.status.motors.get(joint) if self.status is not None else None
             stale = gen != self._gen or not self.live or self.why_not(joint) is not None
-            if stale and gen != self._gen and self.held == joint:
+            if stale and gen != self._gen and joint in self._holds:
                 return                                    # an old reply; a newer Enable already holds this joint
             if stale or mv is None or not mv.fresh:
                 why = "Enable 回覆時已釋放或條件不成立" if stale else "Enable 後沒有新鮮回授"
+                self._leg_failed(gen, joint, why)
                 self._disable(joint, why)
                 return
             self.rejected.pop(joint, None)
-            self.held = joint
-            self.mode = RAW_MIT if self.page == "advanced" else POSITION
-            self.raw_extra = (0.0, *STIFFNESS["soft"], 0.0)   # no velocity/torque_ff left from an earlier hold
-            self.p_cmd = mv.position                      # first command = where the motor is: no jump
-            if self.goal is None:
-                self.goal = mv.position
+            # first command = where the motor is: no jump; no velocity/torque_ff left from an earlier hold
+            h = JointHold(goal=mv.position, p_cmd=mv.position, mode=RAW_MIT if self.page == "advanced" else POSITION)
+            self._holds[joint] = h
             # inside the lock: a release_all racing this reply cannot leave an orphan 20 Hz hold
-            self.hold.start(slot_joint(joint), self._fields(0.0))
+            self.hold.start(slot_joint(joint), self._fields(joint, 0.0))
+            self._leg_next(gen)
 
     def commit(self, joint: str, q: float, *, final: bool = False) -> str | None:
         """Explicit trigger in the pose page: move the goal of the held joint to model angle ``q``."""
@@ -243,11 +373,11 @@ class LiveController:
                 if p is None:
                     reason = f"{slot_joint(joint)} 需重新對齊（沒有錨點）"
                 else:
-                    self._set_goal(p)
+                    self._set_goal(joint, p)
                     if final:
                         self._event("target", joint=joint, origin="GUI", success=True,
                                     message="送出目標", q_target_deg=round(math.degrees(q), 3),
-                                    p_target=round(self.goal, 5), anchor=self.anchors.map.get(joint))
+                                    p_target=round(self._holds[joint].goal, 5), anchor=self.anchors.map.get(joint))
                     return None
             if final:
                 self._refuse(joint, "/motor/set_command", reason)
@@ -263,89 +393,115 @@ class LiveController:
             if reason:
                 self._refuse(joint, "/motor/set_command", reason)
                 return reason
-            self.raw_extra = (velocity, kp, kd, torque_ff)
-            self._set_goal(p)
+            self._holds[joint].raw_extra = (velocity, kp, kd, torque_ff)
+            self._set_goal(joint, p)
             self._event("target", joint=joint, origin="GUI", success=True, message="送出 Raw MIT",
                         fields=dict(zip(("position", "velocity", "kp", "kd", "torque_ff"), values)))
             return None
 
     def _needs_enable(self, joint: str) -> str | None:
-        return None if self.held == joint else f"第一次出力前要按住 1 秒確認 {slot_joint(joint)}"
+        return None if joint in self._holds else f"第一次出力前要按住 1 秒確認 {slot_joint(joint)}"
 
-    def _set_goal(self, p: float) -> None:
-        mv = self.status.motors.get(self.held) if self.status is not None and self.held else None
-        self.at_range_edge = False
+    def _set_goal(self, joint: str, p: float) -> None:
+        h = self._holds[joint]
+        mv = self.status.motors.get(joint) if self.status is not None else None
+        h.at_range_edge = False
         if mv is not None and mv.min_position is not None and mv.max_position is not None:
             # 1e-6 rad inside: the driver's joint->raw round trip must not land 1 ulp past the limit
             clamped = min(mv.max_position - 1e-6, max(mv.min_position + 1e-6, p))
-            self.at_range_edge = clamped != p
+            h.at_range_edge = clamped != p
             p = clamped
-        self.goal = p
+        h.goal = p
 
     def resend_hz(self, window_s: float = 1.0) -> float:
-        """Actual /motor/set_command issue rate: min(20 Hz, 1/RTT) because CommandHold waits for each reply."""
+        """Actual /motor/set_command issue rate per holding joint: min(20 Hz, 1/RTT), CommandHold waits for each reply."""
         now = self.clock()
-        return sum(1 for t in list(self.sent_times) if now - t <= window_s) / window_s
+        n = sum(1 for t in list(self.sent_times) if now - t <= window_s) / window_s
+        return n / max(1, len(self._holds))
 
     # ---- 20 Hz -----------------------------------------------------------------------------------
     def tick(self) -> None:
         with self._lock:
             now = self.clock()
-            busy = self.held is not None or self.pending is not None
+            busy = bool(self._holds) or self.pending is not None
             if busy and self.gui_heartbeat is not None and now - self.gui_heartbeat > self.gui_stale_s:
                 self.release_all(f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應")
                 return
             if self.pending is not None and now - self._pending_t > ENABLE_REPLY_TIMEOUT_S:
                 joint, self.pending = self.pending, None
                 self._gen += 1                            # a late success reply is undone (Disable)
+                if self._holds:                           # several joints act as one: a failed one releases all
+                    self._release_held(f"{slot_joint(joint)} 的 Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
                 self._disable(joint, f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
             if not self.status_fresh():
-                if self.live or self.held:
+                if self.live or self._holds:
                     self.release_all("/motor_status 超過 0.5 秒沒有更新")
                 return
-            joint = self.held
-            if joint is not None:
+            for joint in list(self._holds):              # any failing joint releases every held joint
                 mv = self.status.motors.get(joint)
                 if mv is None or not mv.fresh:
-                    self._release_joint(joint, "出力中的關節回授中斷")
-                elif self.mode == POSITION and joint not in self.anchors.map:
-                    self._release_joint(joint, "錨點作廢，需重新對齊")
-                else:
-                    vmax = FOLLOW_MAX_RAD_S if mv.max_velocity is None else min(FOLLOW_MAX_RAD_S, mv.max_velocity)
-                    step = vmax * TICK_S
-                    err = self.goal - self.p_cmd
-                    self.ramping = abs(err) > step
-                    self.p_cmd = self.goal if not self.ramping else self.p_cmd + math.copysign(step, err)
-                    self.hold.update(slot_joint(joint), self._fields(math.copysign(vmax, err) if self.ramping else 0.0))
+                    self._release_held(f"出力中的關節回授中斷：{slot_joint(joint)}")
+                    break
+                if self._holds[joint].mode == POSITION and joint not in self.anchors.map:
+                    self._release_held(f"錨點作廢，需重新對齊：{slot_joint(joint)}")
+                    break
+            for joint, h in self._holds.items():
+                mv = self.status.motors[joint]
+                vmax = FOLLOW_MAX_RAD_S if mv.max_velocity is None else min(FOLLOW_MAX_RAD_S, mv.max_velocity)
+                step = vmax * TICK_S
+                err = h.goal - h.p_cmd
+                h.ramping = abs(err) > step
+                h.p_cmd = h.goal if not h.ramping else h.p_cmd + math.copysign(step, err)
+                self.hold.update(slot_joint(joint), self._fields(joint, math.copysign(vmax, err) if h.ramping else 0.0))
         self.hold.tick()
 
-    def _fields(self, ramp_velocity: float) -> dict:
-        if self.mode == RAW_MIT:
-            velocity, kp, kd, tff = self.raw_extra
+    def _fields(self, joint: str, ramp_velocity: float) -> dict:
+        h = self._holds[joint]
+        if h.mode == RAW_MIT:
+            velocity, kp, kd, tff = h.raw_extra
         else:
             (kp, kd), velocity, tff = STIFFNESS[self.stiffness], ramp_velocity, 0.0
-        self.last_fields = {"joint_name": slot_joint(self.held), "mode": self.mode, "position": self.p_cmd,
-                            "velocity": velocity, "kp": kp, "kd": kd, "torque_ff": tff}
-        return dict(self.last_fields)
+        h.last_fields = {"joint_name": slot_joint(joint), "mode": h.mode, "position": h.p_cmd,
+                         "velocity": velocity, "kp": kp, "kd": kd, "torque_ff": tff}
+        return dict(h.last_fields)
 
     # ---- stopping --------------------------------------------------------------------------------
     def _hold_stopped(self, slot_name: str, reason: str) -> None:
         with self._lock:
-            joint = self.held
-            if joint is None or slot_joint(joint) != slot_name:
+            joint = next((j for j in self._holds if slot_joint(j) == slot_name), None)
+            if joint is None:
                 return
             self.rejected[joint] = reason
             gui_side = reason == "service unavailable" or reason.startswith("send failed")  # CommandHold's own texts
             self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
                         origin="GUI" if gui_side else "driver")
-            self._release_joint(joint, "保持停止，該關節改為只預覽")
+            self._release_held("保持停止，出力中的關節全部改為只預覽" if len(self._holds) > 1 else
+                               "保持停止，該關節改為只預覽")
 
     def _release_joint(self, joint: str, reason: str) -> None:
         self.hold.stop(slot_joint(joint))
-        self.held = None
-        self.goal = self.p_cmd = None
-        self.ramping = self.at_range_edge = False
+        self._holds.pop(joint, None)
         self._disable(joint, reason)
+
+    def _release_held(self, reason: str) -> None:
+        """Every held joint: stop its hold and Disable it; a pending Enable is cancelled too (its late success must
+        not start a hold next to the released joints). Live mode stays (as for one joint before)."""
+        self._gen += 1
+        self._leg = None
+        for joint in list(self._holds):
+            self._release_joint(joint, reason)
+        if self.pending is not None:
+            joint, self.pending = self.pending, None
+            self._disable(joint, reason)
+
+    def release_joint(self, joint: str, reason: str = "放這顆") -> str | None:
+        """Operator's 「放這顆」: Disable only ``joint``; the other joints keep holding. None = done."""
+        with self._lock:
+            if joint not in self._holds:
+                return f"{slot_joint(joint)} 沒有在出力"
+            self._event("release", joint=joint, origin="GUI", success=True, message=reason)
+            self._release_joint(joint, reason)
+            return None
 
     def _disable(self, joint: str, reason: str) -> None:
         self.enabled.discard(joint)
@@ -365,14 +521,13 @@ class LiveController:
         """Esc, page change, window close, stale status: stop every hold, Disable every joint, back to preview."""
         with self._lock:
             self._gen += 1
+            self._leg = None
             was_live = self.live
             self.live = False
-            joints = set(self.enabled) | ({self.held} if self.held else set()) | (
-                {self.pending} if self.pending else set())
+            joints = set(self.enabled) | set(self._holds) | ({self.pending} if self.pending else set())
             self.hold.stop()
-            self.held = self.pending = None
-            self.goal = self.p_cmd = None
-            self.ramping = self.at_range_edge = False
+            self._holds.clear()
+            self.pending = None
             self.rejected.clear()          # Esc starts over; the texts stay in the reply bar and the log
             if joints or was_live:
                 self._event("release", origin="GUI", success=True, message=reason)
@@ -382,11 +537,12 @@ class LiveController:
     def estop(self) -> None:
         with self._lock:
             self._gen += 1
+            self._leg = None
             self.hold.stop()
             self.live = False
-            self.held = self.pending = None
+            self._holds.clear()
+            self.pending = None
             self.enabled.clear()
-            self.goal = self.p_cmd = None
             self._event("estop", origin="GUI", success=True, message="軟體急停（F12）")
 
         def done(ok: bool, message: str) -> None:

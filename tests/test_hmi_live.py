@@ -16,19 +16,25 @@ class Clock:
         return self.t
 
 
-def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0):
-    return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=slot == 6, state="ONLINE",
-                     online=fresh, feedback_valid=fresh, feedback_stale=False, feedback_age=0.02,
+J, H = "FR_calf_joint", "FR_hip_joint"
+
+
+def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False):
+    """``member``: commissioned and calibrated (model.why_not_member is None), so it may hold next to other joints."""
+    return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=slot == 6 or member,
+                     state="ONLINE", online=fresh, feedback_valid=fresh, feedback_stale=False, feedback_age=0.02,
                      requested_enable=False, fault=False, error_code=0, error_text="", position=p if fresh else None,
                      min_position=-1.02, max_position=0.29, max_velocity=max_velocity, max_kp=20.0, max_kd=2.0,
-                     max_torque=3.0)
+                     max_torque=3.0, mapping_confirmed=member, calibrated=member, direction=1 if member else None,
+                     zero_offset=0.0 if member else None)
 
 
 class Rig:
     """Controller + fake driver. ``auto`` replies synchronously; otherwise replies wait in ``waiting``."""
 
-    def __init__(self, auto=True, enable_ok=True, command_ok=True):
+    def __init__(self, auto=True, enable_ok=True, command_ok=True, members=False):
         self.clock = Clock()
+        self.members = members            # both joints commissioned: they may hold together
         self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
         self.auto, self.enable_ok, self.command_ok = auto, enable_ok, command_ok
         self.up = True
@@ -62,17 +68,19 @@ class Rig:
         cb(True, self.release_msg or "Mock software E-stop latched")
         return True
 
-    def feed(self, p=-0.4, fresh=True, estop=False, **kw):
+    def feed(self, p=-0.4, fresh=True, estop=False, hip_p=0.1, hip_fresh=True, **kw):
         status = DriverStatus(received=self.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy="RX_ONLY",
                               tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
                               scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
-        status.motors = {"FR_calf_joint": motor(6, "FR_calf", p, fresh, **kw), "FR_hip_joint": motor(4, "FR_hip", 0.1)}
+        status.motors = {J: motor(6, "FR_calf", p, fresh, member=self.members, **kw),
+                         H: motor(4, "FR_hip", hip_p, hip_fresh, member=self.members)}
         self.c.observe(status)
 
     def step(self, n=1):
         for _ in range(n):
             self.clock.t += TICK_S
-            self.feed(p=self.c.p_cmd if self.c.p_cmd is not None else -0.4)
+            calf, hip = self.c.joint(J), self.c.joint(H)
+            self.feed(p=calf.p_cmd if calf else -0.4, hip_p=hip.p_cmd if hip else 0.1)
             self.c.tick()
 
     def live_and_hold(self, joint="FR_calf_joint"):
@@ -120,7 +128,7 @@ def test_enter_live_refused_when_estop_or_stale_or_stiffness_tbd():
 def test_enable_starts_hold_at_current_position_no_jump():
     r = Rig().live_and_hold()
     assert r.enables == [("FR_calf", True)]
-    assert r.c.held == "FR_calf_joint"
+    assert r.c.held == (J,)
     first = r.commands[0]
     assert first["position"] == pytest.approx(-0.4) and first["velocity"] == 0.0
     assert (first["kp"], first["kd"], first["torque_ff"], first["mode"]) == (2.9, 1.0, 0.0, POSITION)
@@ -129,15 +137,16 @@ def test_enable_starts_hold_at_current_position_no_jump():
 def test_ramp_is_bounded_and_clamped_to_driver_limits():
     r = Rig().live_and_hold()
     assert r.c.commit("FR_calf_joint", 3.0, final=True) is None   # far beyond the raw max 0.29
-    assert r.c.at_range_edge and r.c.goal == pytest.approx(0.29 - 1e-6) and r.c.goal < 0.29
+    h = r.c.joint(J)
+    assert h.at_range_edge and h.goal == pytest.approx(0.29 - 1e-6) and h.goal < 0.29
     prev = -0.4
     for _ in range(80):
         r.step(1)
-        p = r.c.p_cmd
+        p = r.c.joint(J).p_cmd
         assert p - prev <= FOLLOW_MAX_RAD_S * TICK_S + 1e-9
         prev = p
-    assert r.c.p_cmd == pytest.approx(0.29 - 1e-6)
-    assert r.commands[-1]["velocity"] == 0.0 and not r.c.ramping
+    assert r.c.joint(J).p_cmd == pytest.approx(0.29 - 1e-6)
+    assert r.commands[-1]["velocity"] == 0.0 and not r.c.joint(J).ramping
 
 
 def test_ramp_uses_driver_max_velocity_when_lower():
@@ -146,16 +155,94 @@ def test_ramp_uses_driver_max_velocity_when_lower():
     r.live_and_hold()
     r.c.commit("FR_calf_joint", 0.2)
     r.c.tick()
-    assert r.c.p_cmd - (-0.4) == pytest.approx(0.1 * TICK_S)
+    assert r.c.joint(J).p_cmd - (-0.4) == pytest.approx(0.1 * TICK_S)
     assert r.commands[-1]["velocity"] == pytest.approx(0.1)
 
 
-def test_one_joint_at_a_time():
-    r = Rig().live_and_hold()
-    reason = r.c.confirm_enable("FR_hip_joint")
-    assert reason.startswith("一次只能一個關節出力")
-    assert r.c.commit("FR_hip_joint", 0.1, final=True).startswith("一次只能一個關節出力")
+def test_a_joint_that_is_not_commissioned_cannot_hold_next_to_another():
+    r = Rig().live_and_hold()                          # FR_hip: config disabled, no calibration
+    reason = r.c.confirm_enable(H)
+    assert reason.startswith("FR_hip 不能和其他關節同時出力") and "config 未啟用" in reason
+    assert ("FR_hip", True) not in r.enables and r.c.held == (J,)
+    r = Rig()
+    r.live_and_hold(H)                                 # alone it may still hold (single-joint mode as before)
+    assert r.c.confirm_enable(J).startswith("FR_calf 不能和其他關節同時出力")   # the holder must qualify too
+
+
+def test_two_commissioned_joints_hold_together_and_move_independently():
+    r = Rig(members=True).live_and_hold()
+    assert r.c.confirm_enable(H) is None
+    assert r.c.held == (J, H) and r.enables == [("FR_calf", True), ("FR_hip", True)]
+    assert r.commands[-1]["joint_name"] == "FR_hip" and r.commands[-1]["position"] == pytest.approx(0.1)
+    assert r.c.commit(J, 0.3, final=True) is None      # move FR_calf only (anchor q 0 = p -0.4)
+    r.step(20)                                         # 1 s
+    assert r.c.joint(H).goal == pytest.approx(0.1) and r.c.joint(H).p_cmd == pytest.approx(0.1)
+    assert r.c.joint(J).p_cmd > -0.4
+    names = {c["joint_name"] for c in r.commands[-4:]}
+    assert names == {"FR_calf", "FR_hip"}              # both re-sent at 20 Hz
+    assert r.c.resend_hz() == pytest.approx(20, abs=2)  # per joint
+
+
+def test_feedback_loss_of_one_joint_releases_every_held_joint():
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    r.feed(hip_fresh=False)
+    r.c.tick()
+    assert r.c.held == () and r.c.live
+    assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+
+
+def test_rejected_command_of_one_joint_releases_every_held_joint():
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    base = r._command
+
+    def reject_hip(fields, cb):
+        if fields["joint_name"] == "FR_hip":
+            r.commands.append(fields)
+            cb(False, "position safety limit exceeded")
+            return True
+        return base(fields, cb)
+
+    r.c.hold._send = reject_hip
+    r.step(1)
+    assert r.c.held == () and r.c.rejected[H] == "position safety limit exceeded"
+    assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+
+
+def test_release_one_joint_keeps_the_others_holding():
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    r.c.release_joint(H)
+    assert r.c.held == (J,) and r.enables[-1] == ("FR_hip", False) and r.c.live
+    n = len(r.commands)
+    r.step(2)
+    assert {c["joint_name"] for c in r.commands[n:]} == {"FR_calf"}
+    assert r.c.release_joint(H) is not None            # not holding: refused, nothing sent
+    assert r.enables[-1] == ("FR_hip", False) and r.enables.count(("FR_hip", False)) == 1
+
+
+def test_esc_releases_every_held_joint():
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    r.c.release_all()
+    assert r.c.held == () and not r.c.live and not r.c.hold.holding()
+    assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+
+
+def test_advanced_page_stays_one_joint_at_a_time():
+    r = Rig(members=True)
+    r.c.page = "advanced"
+    r.live_and_hold()
+    assert r.c.confirm_enable(H).startswith("進階頁一次只能一個關節出力")
     assert ("FR_hip", True) not in r.enables
+
+
+def test_one_enable_request_at_a_time():
+    r = Rig(auto=False, members=True)
+    r.c.enter_live("sync")
+    assert r.c.confirm_enable(J) is None
+    assert r.c.confirm_enable(H).startswith("等待 driver 回覆 FR_calf")
 
 
 def test_esc_releases_and_disables_every_enabled_joint():
@@ -164,7 +251,7 @@ def test_esc_releases_and_disables_every_enabled_joint():
     n = len(r.commands)
     r.c.release_all()
     assert r.enables[-1] == ("FR_calf", False)
-    assert not r.c.live and r.c.held is None and not r.c.hold.holding()
+    assert not r.c.live and r.c.held == () and not r.c.hold.holding()
     r.step(3)
     assert len(r.commands) == n
 
@@ -178,7 +265,7 @@ def test_estop_stops_holds_and_calls_service():
 def test_rejected_hold_disables_that_joint_but_live_stays():
     r = Rig(command_ok=False)
     r.live_and_hold()
-    assert r.c.held is None and r.c.live
+    assert r.c.held == () and r.c.live
     assert r.c.rejected["FR_calf_joint"] == "position safety limit exceeded"
     assert r.enables[-1] == ("FR_calf", False)
     assert any(e["origin"] == "driver" and e["message"] == "position safety limit exceeded" for e in r.events)
@@ -188,7 +275,7 @@ def test_lost_service_releases_and_reports_gui_origin():
     r = Rig().live_and_hold()
     r.up = False
     r.step(1)
-    assert r.c.held is None
+    assert r.c.held == ()
     assert any(e["origin"] == "GUI" and "service" in e["message"] for e in r.events)
 
 
@@ -196,7 +283,7 @@ def test_stale_status_releases_everything():
     r = Rig().live_and_hold()
     r.clock.t += 0.6
     r.c.tick()
-    assert not r.c.live and r.c.held is None
+    assert not r.c.live and r.c.held == ()
     assert r.enables[-1] == ("FR_calf", False)
 
 
@@ -204,7 +291,7 @@ def test_feedback_gap_drops_anchor_and_releases_joint():
     r = Rig().live_and_hold()
     r.feed(fresh=False)
     r.c.tick()
-    assert r.c.held is None and r.c.live
+    assert r.c.held == () and r.c.live
     assert "FR_calf_joint" not in r.c.anchors.map
     r.feed()
     assert "FR_calf_joint" not in r.c.anchors.map     # no automatic re-anchor after a gap
@@ -213,7 +300,7 @@ def test_feedback_gap_drops_anchor_and_releases_joint():
 def test_rejected_enable_shows_driver_text():
     r = Rig(enable_ok=False)
     r.live_and_hold("FR_hip_joint")
-    assert r.c.held is None
+    assert r.c.held == ()
     assert r.c.rejected["FR_hip_joint"] == "motor slot is disabled in config"
 
 
@@ -224,7 +311,7 @@ def test_late_enable_reply_after_release_is_undone():
     r.c.release_all()
     cb, ok, msg = r.waiting.pop(0)
     cb(ok, msg)
-    assert r.c.held is None
+    assert r.c.held == ()
     assert r.enables[-1] == ("FR_calf", False)
 
 
@@ -274,7 +361,7 @@ def test_old_enable_reply_does_not_disturb_a_newer_hold():
     new[0](True, "Enable requested")
     n = len(r.enables)
     old[0](True, "Enable requested")                    # the late reply of the timed-out request
-    assert r.c.held == "FR_calf_joint" and len(r.enables) == n
+    assert r.c.held == (J,) and len(r.enables) == n
 
 
 def test_raising_send_counts_as_not_issued_and_loop_continues():
@@ -301,16 +388,16 @@ def test_enable_reply_timeout_disables():
     assert r.c.pending is None and r.enables[-1] == ("FR_calf", False)
     cb, ok, msg = r.waiting.pop(0)                      # late success is undone too
     cb(ok, msg)
-    assert r.c.held is None and r.enables[-1] == ("FR_calf", False)
+    assert r.c.held == () and r.enables[-1] == ("FR_calf", False)
 
 
 def test_frozen_gui_releases_the_hold():
     r = Rig().live_and_hold()
     r.c.gui_heartbeat = r.clock.t
     r.step(10)                                          # 0.5 s: still holding
-    assert r.c.held == "FR_calf_joint"
+    assert r.c.held == (J,)
     r.step(11)                                          # > 1 s without a Qt refresh
-    assert r.c.held is None and not r.c.live and r.enables[-1] == ("FR_calf", False)
+    assert r.c.held == () and not r.c.live and r.enables[-1] == ("FR_calf", False)
 
 
 def test_send_exception_text_reaches_the_operator():
@@ -373,3 +460,39 @@ def test_frame_active_joint_anchors_to_absolute_q():
     r.c.anchors.observe(status, True)
     assert r.c.anchors.actual("FR_calf_joint", status) == pytest.approx(0.3)
     assert r.c.anchors.raw("FR_calf_joint", -0.2) == pytest.approx(-0.2)
+
+
+def test_release_all_after_a_failure_also_cancels_a_pending_enable():
+    # review 2026-10-05: A holds, B's Enable is in flight, A fails -> B's late success must not start a hold
+    r = Rig(auto=False, members=True)
+    r.c.enter_live("sync")
+    r.c.confirm_enable(J)
+    cb, ok, msg = r.waiting.pop()
+    cb(ok, msg)
+    r.step(1)
+    r.waiting.clear()
+    assert r.c.confirm_enable(H) is None
+    hcb = r.waiting.pop()
+    r.feed(fresh=False)
+    r.c.tick()
+    r.feed()
+    hcb[0](True, "Enable requested")
+    assert r.c.held == () and not r.c.hold.holding()
+    assert ("FR_hip", False) in r.enables and ("FR_calf", False) in r.enables
+
+
+def test_enable_transport_failure_releases_every_held_joint():
+    r = Rig(auto=False, members=True)
+    r.c.enter_live("sync")
+    r.c.confirm_enable(J)
+    cb, ok, msg = r.waiting.pop()
+    cb(ok, msg)
+    r.waiting.clear()
+    r.c.confirm_enable(H)
+    hcb = r.waiting.pop()
+    hcb[0](False, TRANSPORT_FAILED + "timeout")
+    assert r.c.held == () and ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+    r = Rig(members=True).live_and_hold()
+    r.up = False                                        # the Enable request for B cannot even be issued
+    assert r.c.confirm_enable(H).startswith("service 不可用")
+    assert r.c.held == ()
