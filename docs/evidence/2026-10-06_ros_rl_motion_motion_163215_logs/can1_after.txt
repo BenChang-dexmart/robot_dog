@@ -1,0 +1,1 @@
+    can state ERROR-ACTIVE restart-ms 0 

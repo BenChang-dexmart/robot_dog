@@ -1,0 +1,14 @@
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-10-06-14-51-57-214787-dexmart-006-TravelMate-P259-G2-M-274816
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [274823]
+[INFO] [dexmart_imu_driver-2]: process started with pid [274824]
+[dexmart_motor_driver-1] [INFO] [1791269520.546914222] [dexmart_motor_driver]: Motor CAN bus can1 healthy: can1 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (FD_ONLY)
+[dexmart_motor_driver-1] [INFO] [1791269520.828959930] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can1, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1791269520.960323004] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-10-06-14-57-27-128925-dexmart-006-TravelMate-P259-G2-M-275838
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [275847]
+[INFO] [dexmart_imu_driver-2]: process started with pid [275848]
+[dexmart_motor_driver-1] [INFO] [1791269850.210141168] [dexmart_motor_driver]: Motor CAN bus can1 healthy: can1 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (FD_ONLY)
+[dexmart_motor_driver-1] [INFO] [1791269850.502047004] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can1, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1791269850.777839842] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only

@@ -1,0 +1,12 @@
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-10-06-16-32-18-825623-dexmart-006-TravelMate-P259-G2-M-292669
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [292687]
+[INFO] [dexmart_imu_driver-2]: process started with pid [292688]
+[dexmart_motor_driver-1] [INFO] [1791275543.188031572] [dexmart_motor_driver]: Motor CAN bus can1 healthy: can1 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (MOTION)
+[dexmart_motor_driver-1] [INFO] [1791275543.497312624] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can1, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1791275543.530901325] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [dexmart_imu_driver-2]: sending signal 'SIGINT' to process[dexmart_imu_driver-2]
+[INFO] [dexmart_motor_driver-1]: sending signal 'SIGINT' to process[dexmart_motor_driver-1]
+[INFO] [dexmart_imu_driver-2]: process has finished cleanly [pid 292688]
+[INFO] [dexmart_motor_driver-1]: process has finished cleanly [pid 292687]
