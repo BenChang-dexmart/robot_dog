@@ -1,0 +1,10 @@
+[INFO] [launch]: All log files can be found below /home/ben.chang@dexmart.local/.ros/log/2026-10-05-13-54-01-863179-dexmart-006-TravelMate-P259-G2-M-122872
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [122879]
+[INFO] [dexmart_imu_driver-2]: process started with pid [122880]
+[dexmart_motor_driver-1] [INFO] [1791179644.674146477] [dexmart_motor_driver]: Motor CAN bus can0 healthy: can0 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (FD_ONLY)
+[dexmart_motor_driver-1] [INFO] [1791179644.923997435] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can0, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1791179645.071117506] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=mock, interface=none, node_id=8, frame_id=imu_link; receive-only
+[dexmart_motor_driver-1] [WARN] [1791180656.438281210] [dexmart_motor_driver]: Motor CAN bus can0 unhealthy: can0 state=ERROR-PASSIVE, link=UP, bitrate=1000000, listen_only=False; motor TX interlocked
+[dexmart_motor_driver-1] [WARN] [1791181013.939042479] [dexmart_motor_driver]: Motor CAN bus can0 unhealthy: can0 state=BUS-OFF, link=UP, bitrate=1000000, listen_only=False; motor TX interlocked
+[dexmart_motor_driver-1] [WARN] [1791181085.438518537] [dexmart_motor_driver]: Motor CAN bus can0 unhealthy: can0 state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; motor TX interlocked
