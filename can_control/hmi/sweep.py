@@ -6,7 +6,7 @@ The operator moves one joint by hand under FD_ONLY / RX_ONLY: first toward the s
 - ``direction``: sign of the first move beyond 10 deg from the start, times ``first_sign``
   (the operator's sign convention, not the URDF: URDF values are not ground truth, PROJECT_MEMORY 2026-10-05);
 - ``zero_offset``: mean of the final plateau (>= 3 s, spread <= 0.5 deg);
-- ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.05 rad inward.
+- ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.01 rad inward.
 
 ``apply_slot`` writes one slot of config/motors.json only after the operator approved it in the GUI: the new file
 is validated with ``load_motor_configs`` first, the old one is kept as ``motors.json.bak-<time>``, and the write is
@@ -31,7 +31,7 @@ PLATEAU_S = 3.0
 PLATEAU_SPREAD_RAD = math.radians(0.5)
 MIN_TRAVEL_RAD = math.radians(20.0)
 MAX_GAP_S = 2.0                         # /motor_status arrives several times a second: a longer gap = feedback lost
-MARGIN_RAD = 0.05                       # ~2.9 deg inside the swept ends (10-05 bench values)
+MARGIN_RAD = 0.01                       # ~0.6 deg inside the swept ends (operator 2026-10-06; was 0.05)
 NEAR_P_MAX_RAD = 0.3                    # as calibrate.NEAR_P_MAX_RAD: the drive may wrap near +-p_max (UNKNOWN)
 # filled only where the slot has null (operator 2026-10-05: copy slot 6, same motor type); shown before approval
 DEFAULTS = {"max_velocity": 1.0, "max_torque": 3.0, "max_kp": 20.0, "max_kd": 2.0}

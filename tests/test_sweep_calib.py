@@ -34,8 +34,9 @@ def test_bench_sweeps_give_the_operator_confirmed_values(joint, first, direction
     assert r.direction == direction
     assert r.zero_offset == pytest.approx(zero, abs=0.002)
     assert r.travel[0] == pytest.approx(lo, abs=0.005) and r.travel[1] == pytest.approx(hi, abs=0.005)
-    assert r.min_position == pytest.approx(r.travel[0] + 0.05, abs=1e-4)
-    assert r.max_position == pytest.approx(r.travel[1] - 0.05, abs=1e-4)
+    # 0.01 rad inside the swept ends (operator 2026-10-06: the hanging calf sits ~1.5 deg from its swept end)
+    assert r.min_position == pytest.approx(r.travel[0] + 0.01, abs=1e-4)
+    assert r.max_position == pytest.approx(r.travel[1] - 0.01, abs=1e-4)
 
 
 def test_bench_hip_sweep_direction_travel_and_the_real_feedback_gap():
@@ -67,7 +68,7 @@ GOOD = sweep((0, 0.0), (2, 0.0), (4, 1.0), (6, -1.0), (8, 0.1), (12, 0.1))
 def test_good_synthetic_sweep():
     r = analyse(GOOD, first_sign=1, p_max=12.5)
     assert r.ok and r.direction == 1 and r.zero_offset == pytest.approx(0.1, abs=1e-6)
-    assert (r.min_position, r.max_position) == pytest.approx((-0.95, 0.95), abs=1e-4)
+    assert (r.min_position, r.max_position) == pytest.approx((-0.99, 0.99), abs=1e-4)
     assert analyse(GOOD, first_sign=-1).direction == -1      # the operator said the first move was "-"
 
 
@@ -76,7 +77,7 @@ def test_good_synthetic_sweep():
     (sweep((0, 0.0), (3, 0.05), (8, 0.05)), "沒有超過 10°"),
     (sweep((0, 0.0), (2, 0.25), (4, 0.0), (9, 0.0)), "小於 20°"),
     (sweep((0, 0.0), (2, 1.0), (4, -1.0), (5, 0.1)), "站姿平台"),          # ends after 1 s
-    (sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 0.97), (10, 0.97)), "站姿不在限位內"),
+    (sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 0.995), (10, 0.995)), "站姿不在限位內"),
     (GOOD[:20] + [(GOOD[20][0], GOOD[19][1] + 4.0)] + GOOD[21:], "疑似繞圈"),
     (sweep((0, 0.0), (2, 3.3), (4, -1.0), (6, 0.1), (10, 0.1)), "超出 ±mit_p_max"),
 ])

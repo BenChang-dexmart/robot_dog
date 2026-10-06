@@ -83,7 +83,7 @@ def test_one_hold_enables_the_whole_leg_hip_first():
 
 def test_leg_is_refused_before_any_enable_when_one_joint_is_outside_its_limits():
     r = Rig()
-    r.p[CALF] = 0.53                                       # 1.7 deg past max_position, like the bench calf
+    r.p[CALF] = 0.6                                        # 5.7 deg past max_position: more than the 3 deg allowance
     r.feed()
     live(r)
     why = r.c.confirm_enable_leg(HIP)
@@ -103,9 +103,9 @@ def test_single_enable_is_refused_before_the_enable_when_outside_the_limits():
 
 def test_range_reason_names_how_far_outside():
     r = Rig()
-    r.p[HIP] = 0.5 + 0.0349                                # about 2 degrees
+    r.p[HIP] = 0.5 + 0.0698                                # about 4 degrees: past the 3 deg allowance
     r.feed()
-    assert "2.0°" in r.c.range_reason(HIP)
+    assert "4.0°" in r.c.range_reason(HIP)
     r.p[HIP] = 0.2
     r.feed()
     assert r.c.range_reason(HIP) is None
@@ -170,3 +170,47 @@ def test_a_transport_failure_of_the_first_joint_ends_the_chain():
     assert r.c.confirm_enable(CALF) is None               # the operator enables one joint on purpose
     assert r.ons() == ["RR_hip", "RR_calf"]               # thigh is never asked
     assert r.c.held == (CALF,)
+
+
+def test_a_joint_resting_on_its_stop_just_outside_the_limit_may_enable_and_starts_at_the_limit():
+    """Operator 2026-10-06: the hanging calf rests on its hard stop (the calf's swept ends are its stops), past the inset
+    limit. Up to 3 deg outside, Enable is allowed and the first command is the nearest limit (a move of < 3 deg at the
+    soft gain); further outside it is refused as before."""
+    r = Rig()
+    r.p[CALF] = 0.5 + 0.0349                               # 2 deg past max_position
+    r.feed()
+    live(r)
+    assert r.c.range_reason(CALF) is None
+    assert r.c.confirm_enable_leg(HIP) is None
+    assert r.c.held == (HIP, THIGH, CALF)
+    h = r.c.joint(CALF)
+    assert abs(h.p_cmd - 0.5) < 1e-5 and abs(h.goal - 0.5) < 1e-5   # starts at the limit, not at the stop
+    assert any("限位外" in e.get("message", "") for e in r.events if e.get("joint") == "RR_calf")
+
+
+def test_below_the_lower_limit_starts_at_the_lower_limit():
+    r = Rig()
+    r.p[HIP] = -0.5 - 0.0175                               # 1 deg below min_position
+    r.feed()
+    live(r)
+    assert r.c.confirm_enable(HIP) is None
+    assert abs(r.c.joint(HIP).p_cmd + 0.5) < 1e-5
+
+
+def test_a_joint_moved_far_outside_during_the_enable_reply_is_released_not_pulled_back():
+    """Review 2026-10-06 🔴: the 3 deg allowance is checked again when the Enable reply arrives."""
+    r = live(Rig(auto=False))
+    assert r.c.confirm_enable(HIP) is None
+    r.p[HIP] = 0.8                                         # pushed by hand while the reply was on its way
+    r.feed()
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)
+    assert r.c.held == ()
+    assert "RR_hip" in r.offs()
+
+
+def test_nan_position_is_refused():
+    r = Rig()
+    r.p[HIP] = float("nan")
+    r.feed()
+    assert r.c.range_reason(HIP) is not None

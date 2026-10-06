@@ -11,7 +11,8 @@ Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
   whole leg (「整腿出力」), which IS the Enable request;
 - slot config, Kp/Kd caps and command limits are NOT checked here: the driver decides and its text is shown
   verbatim. The one exception is an early refusal before Enable when the measured position is already outside the
-  limits /motor_status reports (the driver would refuse the first command and the joint would drop again);
+  limits /motor_status reports by more than OUTSIDE_OK_RAD (the driver would refuse the first command and the
+  joint would drop again); within it the first command is the nearest limit instead of the measured position;
 - every stop of a hold sends an explicit Disable (Gate C2 saw no FD for 19 s after a hold release).
 Thread safety: one RLock; the ROS source calls tick() from its executor thread, replies may arrive anywhere.
 """
@@ -37,6 +38,8 @@ TICK_S = 0.05                            # 20 Hz
 GUI_STALE_S = 1.0                        # Qt refresh silent this long while holding = GUI frozen: release
 ENABLE_REPLY_TIMEOUT_S = 2.0             # no /motor/enable reply this long: give up and Disable
 TRANSPORT_FAILED = "傳輸失敗："           # reply-text prefix when the call itself failed (no driver answer)
+OUTSIDE_OK_RAD = math.radians(3.0)       # Enable allowed this far outside the limits; first command = nearest limit
+                                         # (operator 2026-10-06: the hanging calf rests on its hard stop, past the inset limit)
 
 SendFn = Callable[..., bool]             # (..., on_result(success, message)) -> issued
 Emit = Callable[[dict], None]
@@ -209,18 +212,20 @@ class LiveController:
             return None
 
     def range_reason(self, joint: str) -> str | None:
-        """Why an Enable would fail at once: the measured position is outside the reported limits (None = inside or
-        unknown; unknown limits are left to the driver). Same frame on both sides: joint q when frame_active."""
+        """Why an Enable would fail at once: the measured position is more than OUTSIDE_OK_RAD outside the reported
+        limits (None = inside, close enough, or unknown; unknown limits are left to the driver). Same frame on both
+        sides: joint q when frame_active."""
         with self._lock:
             mv = self.status.motors.get(joint) if self.status is not None else None
             if mv is None or mv.position is None or mv.min_position is None or mv.max_position is None:
                 return None
             lo, hi, p = mv.min_position, mv.max_position, mv.position
-            if lo <= p <= hi:
+            if lo - OUTSIDE_OK_RAD <= p <= hi + OUTSIDE_OK_RAD:   # NaN fails this test: refused
                 return None
-            off = math.degrees(lo - p if p < lo else p - hi)
+            off = lo - p if p < lo else p - hi
             return (f"{slot_joint(joint)} 目前 {math.degrees(p):.1f}° 在限位外（{math.degrees(lo):.1f}°～"
-                    f"{math.degrees(hi):.1f}°，差 {off:.1f}°）：用手扳回範圍內，或到校準頁重掃")
+                    f"{math.degrees(hi):.1f}°，差 {math.degrees(off):.1f}°，超過 {math.degrees(OUTSIDE_OK_RAD):.0f}°）"
+                    "：用手扳回範圍內，或到校準頁重掃")
 
     def leg_joints(self, joint: str) -> tuple[str, ...]:
         """The commissioned joints of ``joint``'s leg, hip first (the joint that flops is held first)."""
@@ -349,14 +354,27 @@ class LiveController:
             stale = gen != self._gen or not self.live or self.why_not(joint) is not None
             if stale and gen != self._gen and joint in self._holds:
                 return                                    # an old reply; a newer Enable already holds this joint
+            if not stale and mv is not None and mv.fresh and (far := self.range_reason(joint)):
+                why = f"Enable 回覆時已離限位太遠（{far}）"   # moved during the reply: never a large pull back
+                self._leg_failed(gen, joint, why)
+                self._disable(joint, why)
+                return
             if stale or mv is None or not mv.fresh:
                 why = "Enable 回覆時已釋放或條件不成立" if stale else "Enable 後沒有新鮮回授"
                 self._leg_failed(gen, joint, why)
                 self._disable(joint, why)
                 return
             self.rejected.pop(joint, None)
-            # first command = where the motor is: no jump; no velocity/torque_ff left from an earlier hold
-            h = JointHold(goal=mv.position, p_cmd=mv.position, mode=RAW_MIT if self.page == "advanced" else POSITION)
+            # first command = where the motor is: no jump; no velocity/torque_ff left from an earlier hold. A joint
+            # resting just outside its limits (e.g. the hanging calf) starts at the nearest limit instead: a move < OUTSIDE_OK_RAD
+            p0 = mv.position
+            if mv.min_position is not None and mv.max_position is not None:
+                p0 = min(mv.max_position - 1e-6, max(mv.min_position + 1e-6, p0))
+                if abs(p0 - mv.position) > 1e-6:
+                    self._event("target", joint=joint, origin="GUI", success=True,
+                                message=f"起點在限位外 {math.degrees(abs(p0 - mv.position)):.1f}°：第一個命令改為限位",
+                                p_target=round(p0, 5))
+            h = JointHold(goal=p0, p_cmd=p0, mode=RAW_MIT if self.page == "advanced" else POSITION)
             self._holds[joint] = h
             # inside the lock: a release_all racing this reply cannot leave an orphan 20 Hz hold
             self.hold.start(slot_joint(joint), self._fields(joint, 0.0))

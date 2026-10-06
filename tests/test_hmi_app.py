@@ -708,3 +708,25 @@ def test_release_one_button_disables_only_the_selected_joint(app, degraded):
             break
     assert win.controller.held == () and win.controller.live and not src.state["FR_calf"]["enabled"]
     assert not win.inspector.release_one.isVisibleTo(win)
+
+
+def test_calibrated_joint_range_comes_from_the_measured_limits_not_the_urdf(app, degraded):
+    """Operator 2026-10-06: URDF values are not ground truth; a joint the driver has calibrated (frame_active) uses
+    its measured limits for the slider, the target clamp and the 3D drag. Uncalibrated joints keep the URDF range."""
+    from dataclasses import replace
+    win, src = degraded
+    _fresh_refresh(app, win)
+    src.timer.stop()
+    urdf = win.urdf.joints["RR_thigh_joint"]
+    s = win.status
+    motors = dict(s.motors)
+    motors["RR_thigh_joint"] = replace(motors["RR_thigh_joint"], frame_active=True, calibrated=True, direction=1,
+                                       zero_offset=0.6, min_position=-0.5, max_position=2.1)
+    win._on_status(replace(s, motors=motors, received=win.controller.clock()))
+    assert win.preview_range("RR_thigh_joint") == (-0.5, 2.1)
+    assert (urdf.lower, urdf.upper) != (-0.5, 2.1)
+    win.set_target("RR_thigh_joint", 2.0)                     # outside the URDF upper, inside the measured range
+    assert win.target["RR_thigh_joint"] == 2.0
+    assert win.preview_range("RR_hip_joint") == (win.urdf.joints["RR_hip_joint"].lower,
+                                                 win.urdf.joints["RR_hip_joint"].upper)
+    src.timer.start()

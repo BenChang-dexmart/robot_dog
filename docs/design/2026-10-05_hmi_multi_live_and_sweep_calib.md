@@ -64,7 +64,7 @@
 - `direction`：第一個偏離起點超過 10° 的樣本的符號（操作員定義第一次移動＝＋）。
 - 行程：記錄期間 raw p 的最小、最大值。
 - `zero_offset`：記錄結尾最後一段 ≥3 秒、起伏 ≤0.5° 的平台平均值。
-- `min_position`／`max_position`（raw）：行程兩端各往內縮 0.05 rad。
+- `min_position`／`max_position`（raw）：行程兩端各往內縮 0.01 rad（2026-10-06 操作員改；原 0.05 rad。calf 有擋塊，垂下時靠在上端擋塊；hip、thigh 沒有擋塊，範圍是操作員選的。即時模式另允許在限位外 3° 內出力，第一個命令為最近的限位）。
 - 拒絕（不給套用）：沒有結尾平台；相鄰樣本跳動 > π（疑似繞圈）；總行程 < 20°；站姿不在限位內；限位超出 ±`mit_p_max`。接近 ±`mit_p_max`（0.3 rad 內）只警告。
 - `max_velocity`／`max_torque`／`max_kp`／`max_kd` 原本是 null 時填 1.0／3.0／20／2（10-05 沿用 6 號的決定）；已有值不動。`enabled_in_config`、`mapping_confirmed` 設 true。全部列在「舊值 → 新值」裡讓操作員看。
 

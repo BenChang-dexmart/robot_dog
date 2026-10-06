@@ -1587,6 +1587,11 @@ class MainWindow(QMainWindow):
         return self.controller.anchors.actual(joint, self.status)
 
     def preview_range(self, joint: str) -> tuple[float, float]:
+        """Slider, target clamp and 3D drag range. A joint the driver calibrated (frame_active: its limits are joint q)
+        uses the measured limits; the URDF range is only the fallback (operator 2026-10-06: URDF is not ground truth)."""
+        mv = self.mv(joint)
+        if mv is not None and mv.frame_active and mv.min_position is not None and mv.max_position is not None:
+            return mv.min_position, mv.max_position
         j = self.urdf.joints[joint]
         return j.lower, j.upper
 
@@ -2135,7 +2140,8 @@ class MainWindow(QMainWindow):
         lo, hi = self.preview_range(sel)
         band = self.sendable_range(sel)
         ins.slider.configure(lo, hi, band, a, tgt, abs(tgt - lo) < 1e-6 or abs(tgt - hi) < 1e-6)
-        ins.range_info.setToolTip(f"灰軌＝模型範圍 {deg(lo)} ～ {deg(hi)}（URDF）" +
+        src = "實測限位" if mv is not None and mv.frame_active and mv.min_position is not None else "URDF，未標定"
+        ins.range_info.setToolTip(f"灰軌＝範圍 {deg(lo)} ～ {deg(hi)}（{src}）" +
                                   (f"\n藍帶＝可送範圍 {deg(band[0])} ～ {deg(band[1])}（driver 原始限位換算）" if band
                                    else "\n沒有可送範圍（沒有新鮮回授或錨點）") + "\n▲＝實際　●＝目標（拖動或用 ←／→）")
         ins.sync.setEnabled(mv is not None and mv.fresh and self.fresh_status() and not held)
