@@ -51,7 +51,7 @@
 已知限制——harness 是防護層，不是安全系統本身：
 - 本檔與 `.claude/settings.json` 只有在本目錄啟動 `claude` 時才會載入（上層 `Dexmart/` 或子目錄不會）；`.claude/settings.local.json` 是本 repo 自己的本機檔（2026-10-03 拆分後 robot_dog 自己就是 git 根；該檔以 `.git/info/exclude` 排除、不追蹤），同樣只從這裡載入。
 - guard 看得到指令文字，以及指令直接指名的腳本與 `python -m` 模組；不追 import，也看不到產生出來的程式碼。若 hook 本身無法執行，只剩備援 `deny` 規則。
-- 修改 harness（`.claude/`、`~/.claude` 設定、`~/claude-harness*`）一定跳提示；auto 模式的分類器會拒絕 Claude 自己修改 harness（`[Self-Modification]`），除非操作員明確要求。
+- 修改 guard 本體（`can_guard.py`、`~/claude-harness-v2/hook.py`、登記 hook 的 settings 檔）會詢問操作員。2026-10-08 起全域 hook 把其他的 guard `ask`：指令裡看得到 CAN 字眼（介面名、傳送工具、AF_CAN、`import can`、`motor_tx_policy`）就改成 `deny`，否則改成 `allow`，自主工作不會卡在確認視窗（`docs/design/2026-10-08_can_guard_requirements.md`）。auto 模式的分類器也會拒絕 Claude 自己修改 harness（`[Self-Modification]`）。
 - 真正的安全邊界是程式碼層的 TX 圍籬（預設 `RX_ONLY`；`FD_ONLY` 只放行 FD）、fence stamp 與實體 E-stop。
 - 其他限制（舊帳號沙箱、guard 測試不涵蓋什麼）：`docs/HARNESS.md`。
 

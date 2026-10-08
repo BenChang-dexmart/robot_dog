@@ -130,7 +130,7 @@ USER_CONFIG_DIRS = {"hooks", "skills", "commands", "agents", "rules", "output-st
 
 # ---------------------------------------------------------------- shell parsing
 
-READ_ONLY_TOOLS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls", "echo", "printf"}
+READ_ONLY_TOOLS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls", "echo", "printf", "cd", "cut"}
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||&|\n")
 SUBSHELL = re.compile(r"\$\(|`|<\(|>\(")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
@@ -267,7 +267,9 @@ def fence_status() -> tuple[bool, str]:
 def is_read_only(command: str) -> bool:
     if SUBSHELL.search(command) or ">" in HARMLESS_REDIRECT.sub("", command):
         return False  # command substitution, or a redirect that can write a file
-    for segment in SEGMENT_SPLIT.split(command):
+    # quote-aware (`grep "a\|b"` is one segment) for short quoted commands; the plain split is fast and only stricter
+    quoted = len(command) < 20_000 and ("'" in command or '"' in command)
+    for segment in split_segments(command) if quoted else SEGMENT_SPLIT.split(command):
         words = segment.split()
         if not words:
             continue

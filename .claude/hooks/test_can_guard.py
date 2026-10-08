@@ -1004,3 +1004,20 @@ def test_can_socket_writes_in_other_spellings_are_denied(command):
 ])
 def test_non_can_socket_writes_still_pass(command):
     assert bash(command) is None
+
+
+# 2026-10-08 replay of past blocks: searching for the words is reading, after a cd and through cut
+@pytest.mark.parametrize("command", [
+    'cd ~/x && grep -n -i "motion\\|motor_tx_policy" a.yaml | cut -c1-80',
+    'cd ~/x; grep -n "MOTION" docs/*.md | grep -i "motor_tx_policy:=MOTION" | head -8',
+])
+def test_reading_for_motion_words_is_read_only(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "cd ~/x && echo 'motor_tx_policy: MOTION' > a.yaml",
+    "cd ~/x && ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOTION",
+])
+def test_cd_does_not_make_writes_or_launches_read_only(command):
+    assert bash(command) == "deny"

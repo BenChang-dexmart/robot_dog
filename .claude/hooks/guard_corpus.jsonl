@@ -381,6 +381,10 @@
 {"command": "python3 -c \"import socket; s = socket.socket(29, 3, 1); f = s.makefile('wb'); f.write(b'x' * 16)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": "python3 -c \"import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'x', ('::1', 9))\"", "nostamp": null, "stamped": null, "locked": null}
 {"command": "python3 -c \"import os; os.write(1, b'hello 29')\"", "nostamp": null, "stamped": null, "locked": null}
+{"command": "cd ~/x && grep -n -i \"motion\\|motor_tx_policy\" a.yaml | cut -c1-80", "nostamp": null, "stamped": null, "locked": null}
+{"command": "cd ~/x; grep -n \"MOTION\" docs/*.md | grep -i \"motor_tx_policy:=MOTION\" | head -8", "nostamp": null, "stamped": null, "locked": null}
+{"command": "cd ~/x && echo 'motor_tx_policy: MOTION' > a.yaml", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "cd ~/x && ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " motor_tx_policy:=motion", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=RX_ONLY", "nostamp": null, "stamped": null, "locked": null}

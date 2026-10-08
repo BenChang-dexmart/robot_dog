@@ -49,7 +49,7 @@ Operator policy of 2026-09-30 (`docs/PROJECT_MEMORY.md`): only signals that can 
 Known limits — the harness is a guard layer, not the safety system:
 - This file and `.claude/settings.json` load only when `claude` starts in this directory (not in the parent `Dexmart/` or a subdirectory); `.claude/settings.local.json` is this repo's own local file (robot_dog has been its own git root since the 2026-10-03 split; the file is untracked via `.git/info/exclude`), so it also loads only from here.
 - The guard sees command text plus the scripts and `python -m` modules a command names; it does not follow imports or generated code. If the hook cannot run, only the backup `deny` rules remain.
-- Edits to the harness (`.claude/`, `~/.claude` settings, `~/claude-harness*`) always prompt; the auto-mode classifier refuses Claude's own harness changes (`[Self-Modification]`) unless the operator explicitly asks.
+- Edits to the guard itself (`can_guard.py`, `~/claude-harness-v2/hook.py`, the settings files that register the hooks) ask the operator. Since 2026-10-08 the global hook turns every other guard `ask` into `deny` when the command shows any CAN word (interface name, transmit tool, AF_CAN, `import can`, `motor_tx_policy`) and into `allow` otherwise, so unattended work does not stop at dialogs (`docs/design/2026-10-08_can_guard_requirements.md`). The auto-mode classifier also refuses Claude's own harness changes (`[Self-Modification]`).
 - The real safety boundary is the code-level TX fence (`RX_ONLY` default, `FD_ONLY` passes only FD), the fence stamp and the physical E-stop.
 - Further limits (old-account sandbox, what the guard tests do not cover): `docs/HARNESS.md`.
 
