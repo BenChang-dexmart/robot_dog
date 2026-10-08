@@ -958,3 +958,30 @@ def test_pipeline_inside_a_substitution_is_not_a_variable_command(command):
 ])
 def test_transmit_inside_a_substitution_is_still_denied(command):
     assert bash(command) == "deny"
+
+
+# 2026-10-08 requirements: a substitution only taints its own segment; MOTION counts only next to motor_tx_policy
+# (same line), as MOTION_IN_CODE already does for Python.
+@pytest.mark.parametrize("command", [
+    "x=$(date); cansend can0 006#FFFFFFFFFFFFFFFD",
+    'echo "$(git log -1 --oneline)" && cansend can0 606#4000100000000000',
+    "pytest tests -k motion -q\nros2 launch dexmart_bringup system.launch.py motor_tx_policy:=RX_ONLY",
+    "echo 'motion: smooth' > notes.yaml",
+    "echo '{\"mode\": \"motion\"}' > cfg.json",
+])
+def test_narrowed_rules_pass_everyday_commands(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "cansend can0 $(echo 006#FFFFFFFFFFFFFFFD)",
+    "x=$(date) cansend can0 006#FFFFFFFFFFFFFFFC",
+    "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOTION",
+    "echo 'motor_tx_policy: MOTION' > a.yaml",
+    "echo '{\"motor_tx_policy\": \"motion\"}' > a.json",
+    "P=MOTION; ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$P",
+    "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$(cat /tmp/p)",
+    "MOTION_POLICY=1 motor_tx_policy=MOTION python3 run.py",
+])
+def test_narrowed_rules_still_deny(command):
+    assert bash(command) == "deny"

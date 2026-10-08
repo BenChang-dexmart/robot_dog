@@ -77,6 +77,9 @@ NUMBER = re.compile(r"^[0-9][0-9.xXa-fA-F]*$")
 
 MOTION_WORD = re.compile(r"(?i)\bmotion\b")
 MOTION_IN_CONFIG = re.compile(r"(?i)motor_tx_policy[^\n]{0,60}?\bmotion\b")
+# shell commands and scripts (2026-10-08): MOTION counts only near motor_tx_policy: within 60 characters after it
+# (across lines: `motor_tx_policy:\n  MOTION` in YAML, XML, dicts), or before it on the same line
+MOTION_NEAR_POLICY = re.compile(r"(?i)motor_tx_policy[\s\S]{0,60}?\bmotion\b|\bmotion\b[^\n]{0,60}?motor_tx_policy")
 MOTION_IN_CODE = re.compile(r"(?i)motor_tx_policy[^\n]{0,60}?\bmotion\b|tx_policy\s*=\s*['\"]motion['\"]")
 SPECIAL_ENABLE = re.compile(r"\bnode6[_-]cli\b.*\bspecial\b.*\benable\b", re.S)
 LAUNCHES_DRIVER = re.compile(r"\bros2\s+(?:launch|run)\b|\bdexmart_motor_driver\b|\bmotor_node\b")
@@ -1152,7 +1155,10 @@ def write_hits(units: list[list[str]], text: str, full_command: str, cwd: Path) 
         if any(is_harness(f) for f in forms):
             hits.append(("ask", "Shell write to the Claude Code harness (.claude/ settings, hooks, skills). "
                                 "Claude must not silently weaken its own guards."))
-        if any(f.as_posix().endswith(CONFIG_SUFFIXES) for f in forms) and MOTION_WORD.search(full_command):
+        configs = [f for f in forms if f.as_posix().endswith(CONFIG_SUFFIXES)]
+        # MOTION in the command counts when the policy key is in the command or already in the file (sed -i)
+        policy_file = any("motor_tx_policy" in (read_text(f) or "") for f in configs if exists(f))
+        if configs and MOTION_WORD.search(full_command) and ("motor_tx_policy" in full_command or policy_file):
             hits.append(("deny", f"Writing MOTION into a config or launch file is Gate C. {OPERATOR_ONLY}"))
     return hits
 
@@ -1378,7 +1384,7 @@ def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
 
     units = command_units(text)
     plain = "\n".join(" ".join(u) for u in units)  # shell quoting removed: MOT""ION and socket"can" read as written
-    if (MOTION_WORD.search(text) and "motor_tx_policy" in text) or (MOTION_WORD.search(plain) and "motor_tx_policy" in plain):
+    if MOTION_NEAR_POLICY.search(text) or MOTION_NEAR_POLICY.search(plain):
         hits.append(("deny", f"motor_tx_policy MOTION is Gate C. {OPERATOR_ONLY}"))
     if SPECIAL_ENABLE.search(text):
         hits.append(("deny", f"node6_cli 'special enable' enters motor mode (FC). {OPERATOR_ONLY}"))
@@ -1403,7 +1409,9 @@ def bash_hits(command: str, state, cwd: Path, depth: int = 0) -> list[Hit]:
                                          f"{OPERATOR_ONLY}"))
     if PY_INLINE.search(command):
         hits += code_hits(command, "inline Python")
-    if SUBSHELL.search(text) and TX_TOOL_WORD.search(text) and not any(act == "deny" for act, _ in hits):
+    tainted = bool(SUBSHELL.search(text) and TX_TOOL_WORD.search(text)) and any(
+        SUBSHELL.search(s) and TX_TOOL_WORD.search(s) for s in split_segments(text))
+    if tainted and not any(act == "deny" for act, _ in hits):  # only the segment that holds the substitution
         hits.append(("deny", "CAN transmit tool inside a substitution the guard cannot check."))
     opaque = opaque_tx_words(text)
     if opaque:

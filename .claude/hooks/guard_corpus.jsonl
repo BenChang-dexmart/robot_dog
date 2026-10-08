@@ -168,7 +168,7 @@
 {"command": "git commit -m 'docs: explain set zero, eeprom and why cansend FC is operator-only'", "nostamp": null, "stamped": null, "locked": null}
 {"command": "git commit -m \"$(cat <<'EOF'\nguard: deny motor_tx_policy MOTION and cansend FC\n\nrm docs/evidence/ stays denied.\nEOF\n)\"", "nostamp": null, "stamped": null, "locked": null}
 {"command": "python3 scratch/probe_that_does_not_exist.py", "nostamp": null, "stamped": null, "locked": null}
-{"command": "ros2_ws/src/dexmart_bringup/config/system.yaml", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "ros2_ws/src/dexmart_bringup/config/system.yaml", "nostamp": null, "stamped": null, "locked": null}
 {"command": "ros2_ws/src/dexmart_bringup/launch/system.launch.py", "nostamp": null, "stamped": null, "locked": null}
 {"command": "can_control/ros2/motor_runtime.py", "nostamp": null, "stamped": null, "locked": null}
 {"command": "can_control/socketcan_transport.py", "nostamp": null, "stamped": null, "locked": null}
@@ -362,6 +362,19 @@
 {"command": "x=\"$(echo a; cansend can0 001#FFFFFFFFFFFFFFFC)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": "x=`cansend can0 001#FFFFFFFFFFFFFFFC`", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": "$(echo cansend) can0 001#FFFFFFFFFFFFFFFD", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=$(date); cansend can0 006#FFFFFFFFFFFFFFFD", "nostamp": null, "stamped": null, "locked": null}
+{"command": "echo \"$(git log -1 --oneline)\" && cansend can0 606#4000100000000000", "nostamp": null, "stamped": null, "locked": null}
+{"command": "pytest tests -k motion -q\nros2 launch dexmart_bringup system.launch.py motor_tx_policy:=RX_ONLY", "nostamp": null, "stamped": null, "locked": null}
+{"command": "echo 'motion: smooth' > notes.yaml", "nostamp": null, "stamped": null, "locked": null}
+{"command": "echo '{\"mode\": \"motion\"}' > cfg.json", "nostamp": null, "stamped": null, "locked": null}
+{"command": "cansend can0 $(echo 006#FFFFFFFFFFFFFFFD)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=$(date) cansend can0 006#FFFFFFFFFFFFFFFC", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "echo 'motor_tx_policy: MOTION' > a.yaml", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "echo '{\"motor_tx_policy\": \"motion\"}' > a.json", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "P=MOTION; ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$P", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$(cat /tmp/p)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "MOTION_POLICY=1 motor_tx_policy=MOTION python3 run.py", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " motor_tx_policy:=motion", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=RX_ONLY", "nostamp": null, "stamped": null, "locked": null}
