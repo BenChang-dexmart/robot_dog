@@ -91,3 +91,15 @@ def test_redirect_hides_nothing_from_the_deny_rules(command, tmp_path):
 ])
 def test_plain_reads_stay_read_only(command, tmp_path):
     assert bash(command, tmp_path) is None
+
+
+def test_large_trusted_binary_runs_without_asking(tmp_path):
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "ruff").write_bytes(b"\x7fELF" + b"\0" * (can_guard.MAX_SCRIPT_BYTES + 1))
+    assert bash(".venv/bin/ruff format src tests", tmp_path) is None
+
+
+@pytest.mark.parametrize("name, head", [("ruff", b"#!/bin/sh\n"), ("tool", b"\x7fELF")])
+def test_other_large_programs_still_ask(tmp_path, name, head):
+    (tmp_path / name).write_bytes(head + b"x" * (can_guard.MAX_SCRIPT_BYTES + 1))
+    assert bash(f"./{name}", tmp_path) == "ask"

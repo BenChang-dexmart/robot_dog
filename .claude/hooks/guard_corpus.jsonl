@@ -14,6 +14,7 @@
 {"command": "args", "nostamp": null, "stamped": null, "locked": null}
 {"command": "name", "nostamp": null, "stamped": null, "locked": null}
 {"command": "x: 1  # motor_tx_policy: MOTION is Gate C\nmotor_tx_policy: RX_ONLY\n", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "bench_up.sh", "nostamp": null, "stamped": null, "locked": null}
 {"command": "script", "nostamp": null, "stamped": null, "locked": null}
 {"command": "ok", "nostamp": null, "stamped": null, "locked": null}
 {"command": "tool_name", "nostamp": null, "stamped": null, "locked": null}

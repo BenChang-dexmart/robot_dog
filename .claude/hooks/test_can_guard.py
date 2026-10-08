@@ -865,9 +865,13 @@ def test_a_script_that_calls_itself_many_times_is_read_once(tmp_path):
     assert time.monotonic() - start < 5
 
 
+OPERATOR_ONLY_CHECKLISTS = {"bench_up.sh"}  # can pass motor_tx_policy MOTION: Gate C, operator only
+
+
 @pytest.mark.parametrize("script", sorted(p.name for p in (PROJECT / "docs/checklists").glob("*.sh")))
 def test_the_repo_checklist_scripts_pass_the_guard(script):
-    assert bash(f"bash docs/checklists/{script}", STAMPED) is None
+    expected = "deny" if script in OPERATOR_ONLY_CHECKLISTS else None
+    assert bash(f"bash docs/checklists/{script}", STAMPED) == expected
 
 
 @pytest.mark.parametrize("command", [

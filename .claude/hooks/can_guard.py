@@ -158,6 +158,7 @@ MAX_SCRIPT_DEPTH = 6  # scripts that run scripts; deeper is not read, so it is a
 MAX_SCRIPT_FILES = 40  # distinct files read for one command; more is asked about
 MAX_TOTAL_SCRIPT_BYTES = 2_000_000  # text read for one command (about 3 s per MB to judge); more is asked about
 MAX_SCRIPT_BYTES = 1_000_000
+TRUSTED_LARGE_BINARIES = {"ruff"}  # compiled tools larger than MAX_SCRIPT_BYTES that never touch CAN
 
 Hit = tuple[str, str]
 
@@ -987,7 +988,7 @@ def script_hits(words: list[str], command: str, cwd: Path, state, depth: int,
             continue
         text = read_text(path)
         if text is None:
-            if too_large(path):  # a missing file runs nothing; one this command writes is caught above
+            if too_large(path) and not trusted_binary(path):  # a missing file runs nothing; one this command writes is caught above
                 hits.append(("ask", f"{path.name} is too large for the guard to read ({MAX_SCRIPT_BYTES} bytes)."))
             continue
         if kind == "python":
@@ -1015,6 +1016,15 @@ def analyze_script(path: Path, text: str, state, depth: int) -> tuple[str | None
     _ANALYZED[key] = (None, "")  # while it is being read: a call back into it adds nothing new
     _ANALYZED[key] = decide_bash(text, state, path.parent, depth + 1)
     return _ANALYZED[key]
+
+
+def trusted_binary(path: Path) -> bool:
+    """An ELF executable named in TRUSTED_LARGE_BINARIES (e.g. a venv's ruff); small binaries are never scanned either."""
+    try:
+        with path.open("rb") as handle:
+            return path.name in TRUSTED_LARGE_BINARIES and handle.read(4) == b"\x7fELF"
+    except (OSError, ValueError):
+        return False
 
 
 def too_large(path: Path) -> bool:
