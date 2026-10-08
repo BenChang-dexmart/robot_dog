@@ -92,7 +92,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 | `can_setup.sh` | `install.sh` 會把它複製成 root 擁有的 `/usr/local/sbin/dexmart-can-setup`，由 `dexmart-can.service`（root，oneshot）執行：等 USB 轉接頭出現（最多 30 秒），確認是 CAN 介面，設定 bitrate 並 up。不送任何幀，不動其他網路介面。改了腳本要重跑 `install.sh` |
 | `start_robot.sh` | `dexmart-robot.service`（使用者 `aaeon`）：source Humble 和 workspace 後跑 `ros2 launch dexmart_bringup system.launch.py` |
 | `dexmart-can.service`、`dexmart-robot.service` | systemd unit。driver 結束時 launch 會整個停掉（`on_exit=Shutdown`，exit 0），`Restart=always` 3 秒後重啟；設定錯誤（exit 2）不重啟 |
-| `install.sh` | `sudo deploy/ipc/install.sh`：安裝 unit 和 env（不覆蓋已存在的 env）、`loginctl enable-linger aaeon`、enable 兩個服務 |
+| `install.sh` | `sudo deploy/ipc/install.sh`：安裝 unit 和 env（不覆蓋已存在的 env）、`loginctl enable-linger`、enable 兩個服務。檔案裡寫的帳號 `aaeon`／uid 1000 會換成執行 `sudo` 的帳號（§8 第二台用） |
 
 - 啟用：`sudo deploy/ipc/install.sh`，編輯 `/etc/dexmart/robot.env`，再 `sudo systemctl start dexmart-can dexmart-robot`。
 - 停用：`sudo systemctl disable --now dexmart-robot dexmart-can`。
@@ -112,4 +112,33 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
   - DHCP 拿到的 IP 可能會變，建議請 IT 做 DHCP 保留。
   - TL-WN823N（2.4 GHz）訊號只有 −94 dBm、延遲最大 318 ms，不適合用。
 - **sudo：** `/etc/sudoers.d/aaeon`（免密碼）是安裝時暫時用的，**交付前要刪除**。apt 的 SOCKS 代理已在 2026-10-08 移除（備份在 `~/95socks-proxy.removed-2026-10-08`），apt 改成直接經 Wi-Fi 連線。
-- **兩個 USB CAN 轉接頭的名稱可能互換：** 開機時列舉順序不保證固定，要用 udev 依序號固定名稱。序號：`UNKNOWN`，接上 IPC 後讀取。
+- **兩個 USB CAN 轉接頭的名稱：** 已用 udev 依序號固定（§4，2026-10-08）。換轉接頭要改 `80-dexmart-can.rules` 的序號。
+
+## 8. 第二台 IPC：nvidia-desktop（2026-10-08）
+
+操作員要求第二台做到和 AAEON 相同的進度（DRT2-9～14）。以下是 2026-10-08 透過 SSH 在這台實測或執行的結果；原始紀錄在這台的 `~/env_record_2026-10-08.txt`、`~/dpkg_list_2026-10-08.txt`。
+
+| 項目 | 值 |
+|---|---|
+| 主機名／帳號 | `nvidia-desktop`／`nvidia`（uid 1000） |
+| 機型 | `/proc/device-tree/model` = `EX5 - ONX-16GB`（Jetson Orin NX 16GB；家目錄有 `Axiomtek` 資料夾，廠商 `UNVERIFIED`） |
+| 系統 | L4T R36.4.4、Ubuntu 22.04.5、kernel 5.15.148-tegra、Python 3.10.12、iproute2 5.15.0 |
+| 記憶體／儲存 | 15 GiB；NVMe 467 GB |
+| ROS 2 | Humble `ros-humble-ros-base` 0.10.0、`python3-colcon-common-extensions` 0.3.0 |
+| pip（`--user`） | `pytest 8.4.2`、`python-can[gs-usb] 4.6.1` |
+| 內建 CAN | `can0`（mttcan），不使用 |
+| 網路 | 沒有 Wi-Fi 網卡、沒有網際網路。`eth0` 用 nmcli 連線 `bench-link`（link-local，自動連線），2026-10-08 是 `169.254.33.163`；台架機 `ssh nvidia@169.254.33.163` |
+
+和 AAEON 不同的安裝方式：
+
+- **離線裝 ROS：** 這台不能上網。在台架機建一個 arm64 jammy 的 apt 根目錄（sources 和 dpkg status 都從這台複製），`apt-get update` 後 `apt-get -d install --no-install-recommends ros-humble-ros-base python3-colcon-common-extensions` 下載 279 個 deb（36 MB），連同套件索引複製到這台的 `/var/cache/apt/archives/` 和 `/var/lib/apt/lists/`，再 `apt-get --no-download install`。乾跑確認沒有更動 `nvidia-l4t-*`、`linux-*`；連帶升級了 `libsqlite3-0`、`libxml2`、`libxml2-dev`（jammy-updates 安全更新）。`ros2-apt-source 1.3.0` 和 pip wheel 也是台架機下載後複製過去。
+- **gs_usb：** 同 §2，原始碼 sha256 相同（`d1ee028f…ac06`），vermagic `5.15.148-tegra`。
+- **測試（2026-10-08 18:09，這台實機）：** 建置通過；sourced workspace＋`/usr/bin/python3` 全套 550 passed、7 skipped，fence stamp 已寫入。
+
+還沒做（要轉接頭或操作員）：
+
+- **CAN 轉接頭：** 還沒插上。序號 `UNKNOWN`，插上後加進 `80-dexmart-can.rules`（兩台的規則可以放同一個檔，名稱一樣是 `can_imu`、`can_motor`）。
+- **DRT2-10～12 實測**（IMU 50 Hz、FD_ONLY 同步量測）：`UNVERIFIED`，要轉接頭。
+- **DRT2-13：** `install.sh` 由操作員在這台執行，再做冷開機重複測試：`UNVERIFIED`。
+- **NTP：** 沒有網路，沒有對時；2026-10-08 讀到的時間是正確的。RTC 斷電後是否保住：`UNKNOWN`。
+- **sudo：** `/etc/sudoers.d/nvidia`（免密碼）是安裝時暫時用的，**交付前要刪除**。

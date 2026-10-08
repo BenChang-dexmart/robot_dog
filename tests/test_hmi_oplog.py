@@ -82,6 +82,7 @@ def test_real_message_classes_convert():
 def test_ros_requests_build_from_controller_fields():
     pytest.importorskip("rclpy")
     pytest.importorskip("dexmart_msgs.srv")        # sourced workspace only; no node is created
+    pytest.importorskip("PySide6")                 # hmi.live imports the GUI; absent on the IPC
     from can_control.hmi.live import POSITION, RAW_MIT, STIFFNESS
     from can_control.hmi.ros_bridge import build_request
     kp, kd = STIFFNESS["soft"]
