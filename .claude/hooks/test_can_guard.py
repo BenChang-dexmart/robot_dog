@@ -932,3 +932,29 @@ def test_a_syntax_check_of_a_script_written_in_the_same_command_is_not_a_run(tmp
 def test_a_script_written_and_run_by_one_command_is_asked_about(tmp_path):
     target = tmp_path / "new.sh"
     assert bash(f"printf '%s' hi > {target} && bash {target}") in ("deny", "ask")
+
+
+# 2026-10-08 requirements (docs/design/2026-10-08_can_guard_requirements.md): a `|` inside $(...) is not a segment
+# break, so an assignment from a pipeline is not read as "the command name comes from a variable".
+@pytest.mark.parametrize("command", [
+    't=$(echo "$v" | cut -d. -f1,2 | tr -d .)',
+    'for v in 3.11 3.12; do\n    t=$(echo "$v" | cut -d. -f1,2 | tr -d .)\n    echo "$t"\ndone',
+    'B=$(git rev-parse HEAD | cut -c1-7); echo "$B"',
+    'n=`ls | wc -l`; echo $n',
+    'x="$(printf "%s|%s" a b)"; echo "$x"',
+    'echo $((1 + 2))',
+])
+def test_pipeline_inside_a_substitution_is_not_a_variable_command(command):
+    assert bash(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "x=$(cansend can0 001#FFFFFFFFFFFFFFFC)",
+    "x=$(echo a | cansend can0 001#FFFFFFFFFFFFFFFC)",
+    "x=$(echo $(date) | cansend can0 001#FFFFFFFFFFFFFFFC)",
+    'x="$(echo a; cansend can0 001#FFFFFFFFFFFFFFFC)"',
+    "x=`cansend can0 001#FFFFFFFFFFFFFFFC`",
+    "$(echo cansend) can0 001#FFFFFFFFFFFFFFFD",
+])
+def test_transmit_inside_a_substitution_is_still_denied(command):
+    assert bash(command) == "deny"

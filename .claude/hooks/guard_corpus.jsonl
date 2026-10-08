@@ -350,6 +350,18 @@
 {"command": "\"$(git rev-parse --show-toplevel)/docs/checklists/ros_gate_a.sh\"", "nostamp": "ask", "stamped": "ask", "locked": "ask"}
 {"command": "$(which python3) -c 'print(1)'", "nostamp": "ask", "stamped": "ask", "locked": "ask"}
 {"command": "new.sh", "nostamp": null, "stamped": null, "locked": null}
+{"command": "t=$(echo \"$v\" | cut -d. -f1,2 | tr -d .)", "nostamp": null, "stamped": null, "locked": null}
+{"command": "for v in 3.11 3.12; do\n    t=$(echo \"$v\" | cut -d. -f1,2 | tr -d .)\n    echo \"$t\"\ndone", "nostamp": null, "stamped": null, "locked": null}
+{"command": "B=$(git rev-parse HEAD | cut -c1-7); echo \"$B\"", "nostamp": null, "stamped": null, "locked": null}
+{"command": "n=`ls | wc -l`; echo $n", "nostamp": null, "stamped": null, "locked": null}
+{"command": "x=\"$(printf \"%s|%s\" a b)\"; echo \"$x\"", "nostamp": null, "stamped": null, "locked": null}
+{"command": "echo $((1 + 2))", "nostamp": null, "stamped": null, "locked": null}
+{"command": "x=$(cansend can0 001#FFFFFFFFFFFFFFFC)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=$(echo a | cansend can0 001#FFFFFFFFFFFFFFFC)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=$(echo $(date) | cansend can0 001#FFFFFFFFFFFFFFFC)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=\"$(echo a; cansend can0 001#FFFFFFFFFFFFFFFC)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "x=`cansend can0 001#FFFFFFFFFFFFFFFC`", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "$(echo cansend) can0 001#FFFFFFFFFFFFFFFD", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " motor_tx_policy:=motion", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=RX_ONLY", "nostamp": null, "stamped": null, "locked": null}

@@ -395,8 +395,87 @@ def pipelines(command: str) -> list[list[str]]:
     return groups
 
 
+def opens_substitution(text: str, i: int) -> bool:
+    return text[i] == "`" or (text[i] == "$" and text[i + 1:i + 2] == "(")
+
+
+def substitution_end(text: str, i: int) -> int:
+    """Index just past the `$(...)` or backtick substitution that starts at i, skipping nested substitutions,
+    brackets and quotes inside it; len(text) when it never closes."""
+    j = i + 1
+    if text[i] == "`":
+        while j < len(text) and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, len(text))
+    depth, quote = 0, None
+    while j < len(text):
+        c = text[j]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\":
+            j += 1
+        elif quote == '"' and c == '"':
+            quote = None
+        elif c in "`$" and opens_substitution(text, j):
+            j = substitution_end(text, j) - 1
+        elif quote:
+            pass
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return len(text)
+
+
+def substitution_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every outermost `$(...)` / backtick substitution outside single quotes."""
+    spans, quote, i = [], None, 0
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif opens_substitution(text, i):
+            end = substitution_end(text, i)
+            spans.append((i, end))
+            i = end
+            continue
+        elif c == '"':
+            quote = None if quote == '"' else '"'
+        elif c == "'" and quote is None:
+            quote = "'"
+        i += 1
+    return spans
+
+
+def substitution_bodies(text: str) -> list[str]:
+    """The commands inside each outermost substitution (nested ones are found when the body is parsed)."""
+    bodies = []
+    for start, end in substitution_spans(text):
+        inner = text[start + (1 if text[start] == "`" else 2):end]
+        bodies.append(inner[:-1] if inner.endswith((")", "`")) else inner)
+    return bodies
+
+
+def mask_substitutions(segment: str) -> str:
+    """Each outermost substitution becomes the single word `$(SUBST)`: its body is judged on its own, and an
+    assignment from it (`t=$(a | b)`) stays one word."""
+    out, last = [], 0
+    for start, end in substitution_spans(segment):
+        out += [segment[last:start], "$(SUBST)"]
+        last = end
+    return "".join(out) + segment[last:]
+
+
 def scan_segments(command: str) -> list[tuple[str, str]]:
-    """(segment, the separator that ended it) pairs; empty segments are dropped."""
+    """(segment, the separator that ended it) pairs; empty segments are dropped. A substitution is kept whole:
+    a `|` or `;` inside `$(...)` does not end the segment."""
     parts: list[tuple[str, str]] = []
     buf: list[str] = []
     quote = None
@@ -404,6 +483,11 @@ def scan_segments(command: str) -> list[tuple[str, str]]:
     while i < len(command):
         c = command[i]
         nxt = command[i + 1] if i + 1 < len(command) else ""
+        if quote != "'" and c in "`$" and opens_substitution(command, i):
+            end = substitution_end(command, i)
+            buf.append(command[i:end])
+            i = end
+            continue
         if quote:
             buf.append(c)
             if c == quote:
@@ -464,7 +548,7 @@ def strip_wrappers(words: list[str]) -> list[str]:
 
 def segment_words(segment: str) -> list[str]:
     """Words of one segment with subshell/group brackets removed: `(cansend can0 ...)` is the command cansend."""
-    segment = segment.strip()
+    segment = mask_substitutions(segment.strip())
     while segment and segment[0] in "({!":
         segment = segment[1:].lstrip()
     extra = segment.count(")") - segment.count("(")
@@ -518,10 +602,8 @@ def command_units(command: str, depth: int = 0) -> list[list[str]]:
     """Word lists of every simple command, including bash/sh -c strings and $(...) / `...` bodies."""
     units: list[list[str]] = []
     if depth < MAX_DEPTH:
-        for groups in SUBSTITUTION.findall(command):
-            for body in groups:
-                if body:
-                    units += command_units(body, depth + 1)
+        for body in substitution_bodies(command):
+            units += command_units(body, depth + 1)
     for segment in split_segments(command):
         raw = segment_words(segment)
         words = strip_wrappers(raw)
@@ -546,10 +628,8 @@ def opaque_tx_words(command: str, depth: int = 0) -> list[str]:
     found: list[str] = []
     if depth >= MAX_DEPTH:
         return [command[:60]] if STRICT_TX_WORD.search(command) else found
-    for groups in SUBSTITUTION.findall(command):
-        for body in groups:
-            if body:
-                found += opaque_tx_words(body, depth + 1)
+    for body in substitution_bodies(command):
+        found += opaque_tx_words(body, depth + 1)
     for segment in split_segments(command):
         raw = segment_words(segment)
         words = strip_wrappers(raw)
