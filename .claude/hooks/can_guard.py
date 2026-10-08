@@ -104,9 +104,10 @@ REDIRECT_WORD = re.compile(r"^(?:\d*[<>]|&>)")  # a word that starts a redirect:
 SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec, ...
 PY_INLINE = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n]*?(\s-c\b|<<)", re.S)
 CAN_API = re.compile(r"AF_CAN|CAN_RAW|PF_CAN|CAN_BCM|\bimport\s+can\b|\bfrom\s+can\b|\bcan\.(?:Bus|ThreadSafeBus|interface)\b"
-                     r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend")
+                     r"|SocketCANTransport|GsUsb|socketcan_transport|gs_usb_transport|m2_can_backend"
+                     r"|\bsocket\s*\(\s*(?:family\s*=\s*)?29\b")  # AF_CAN = 29 on Linux, written as a number
 RUNS_COMMANDS = re.compile(r"subprocess|os\.(?:system|popen|exec\w*|spawn\w*)|pty\.spawn|create_subprocess|pexpect|\bsh\.\w+\(")
-TX_CALL = re.compile(r"\.(?:send|sendto|sendall|sendmsg|send_periodic)\s*\(")
+TX_CALL = re.compile(r"\.(?:send|sendto|sendall|sendmsg|send_periodic|makefile)\s*\(|\bos\.write\s*\(")
 FENCED_ENTRY_POINTS = {  # governed by their command-line rules, not by a scan of their source
     "can_control/node6_cli.py", "can_control/mit_panel.py", "can_control/m2_can_backend.py",
     "can_control/socketcan_transport.py", "can_control/gs_usb_transport.py", "can_control/sdo_preflight.py",

@@ -375,6 +375,12 @@
 {"command": "P=MOTION; ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$P", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": "ros2 launch dexmart_bringup system.launch.py motor_tx_policy:=$(cat /tmp/p)", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": "MOTION_POLICY=1 motor_tx_policy=MOTION python3 run.py", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "python3 -c \"import socket; s = socket.socket(29, 3, 1); s.bind(('can0',)); s.send(b'x' * 16)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "python3 -c \"import socket as k; s = k.socket(family=29, type=3, proto=1); s.sendto(b'x', ('can0',))\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "python3 -c \"import socket, os; s = socket.socket(socket.AF_CAN, 3, 1); os.write(s.fileno(), b'x' * 16)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "python3 -c \"import socket; s = socket.socket(29, 3, 1); f = s.makefile('wb'); f.write(b'x' * 16)\"", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
+{"command": "python3 -c \"import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'x', ('::1', 9))\"", "nostamp": null, "stamped": null, "locked": null}
+{"command": "python3 -c \"import os; os.write(1, b'hello 29')\"", "nostamp": null, "stamped": null, "locked": null}
 {"command": " backend:=socketcan motor_tx_policy:=MOTION", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " motor_tx_policy:=motion", "nostamp": "deny", "stamped": "deny", "locked": "deny"}
 {"command": " backend:=socketcan motor_can_interface:=can0 motor_tx_policy:=RX_ONLY", "nostamp": null, "stamped": null, "locked": null}

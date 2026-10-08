@@ -985,3 +985,22 @@ def test_narrowed_rules_pass_everyday_commands(command):
 ])
 def test_narrowed_rules_still_deny(command):
     assert bash(command) == "deny"
+
+
+# 2026-10-08 requirements: AF_CAN written as its number (29), and writes through os.write / a socket file object
+@pytest.mark.parametrize("command", [
+    'python3 -c "import socket; s = socket.socket(29, 3, 1); s.bind((\'can0\',)); s.send(b\'x\' * 16)"',
+    'python3 -c "import socket as k; s = k.socket(family=29, type=3, proto=1); s.sendto(b\'x\', (\'can0\',))"',
+    'python3 -c "import socket, os; s = socket.socket(socket.AF_CAN, 3, 1); os.write(s.fileno(), b\'x\' * 16)"',
+    'python3 -c "import socket; s = socket.socket(29, 3, 1); f = s.makefile(\'wb\'); f.write(b\'x\' * 16)"',
+])
+def test_can_socket_writes_in_other_spellings_are_denied(command):
+    assert bash(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    'python3 -c "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b\'x\', (\'::1\', 9))"',
+    'python3 -c "import os; os.write(1, b\'hello 29\')"',
+])
+def test_non_can_socket_writes_still_pass(command):
+    assert bash(command) is None
