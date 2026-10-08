@@ -15,7 +15,7 @@ source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
 case "$1" in --*) set -- 78 "$@" ;; esac   # "hmi_clean.sh --mock" alone: default domain
 [ $# -ge 2 ] || set -- "$1" --ros
-export ROS_DOMAIN_ID=${1:-78} ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=${1:-78} ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-1} ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}   # Humble reads the first, Lyrical only the second (its setup.bash sets SUBNET)
 exec env -u GTK_PATH -u GTK_EXE_PREFIX -u GIO_MODULE_DIR -u LOCPATH -u GTK_IM_MODULE_FILE \
     -u GSETTINGS_SCHEMA_DIR -u XDG_DATA_DIRS -u GTK_MODULES \
     /usr/bin/python3 -m can_control.hmi.app "${@:2}"

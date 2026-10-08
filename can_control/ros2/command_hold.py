@@ -36,7 +36,7 @@ class CommandHold:
         send: SendFn,
         *,
         on_stopped: StoppedFn | None = None,
-        reply_timeout_s: float = 1.0,
+        reply_timeout_s: float = 0.25,   # < the driver's 0.35 s command timeout: one lost reply must not release
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._send = send

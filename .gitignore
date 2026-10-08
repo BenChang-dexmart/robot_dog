@@ -14,3 +14,5 @@ __pycache__/
 scratch/
 .playwright-mcp/
 config/motors.*_candidate*.json
+# backups the HMI calibration writes before each save
+config/motors.json.bak-*

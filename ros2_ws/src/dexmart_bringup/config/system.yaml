@@ -13,6 +13,8 @@
     # FC re-sent to an enabled motor with no staged command once its feedback is older than 0.1 s
     # (MOTION policy only; 0 disables). Drive response to a repeated FC: UNVERIFIED on hardware.
     enable_keepalive_hz: 5.0
+    # Largest move of one staged POSITION/RAW_MIT target (rad); a program client must ramp. Bench value, UNVERIFIED.
+    max_position_step_rad: 0.1745
     publish_rate_hz: 50.0
     diagnostic_rate_hz: 1.0
 /dexmart_hi14_imu_driver:

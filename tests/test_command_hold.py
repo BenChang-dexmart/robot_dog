@@ -46,6 +46,7 @@ class World:
         self.bus = FakeTransport()
         self.rt._transport = self.bus
         self.rt._transmit_ready = True
+        self.rt._fd_ready = True
         self.rt._bus_healthy = True
         self.rt.receive_frame(FEEDBACK_ID6, received_at=self.t)
         self.rt.enable_motor("FR_calf")
@@ -187,6 +188,18 @@ def test_never_queues_behind_a_pending_request_but_retries_after_reply_timeout()
     t["now"] += 1.0
     hold.tick()
     assert len(sent) == 2  # lost reply is not waited on forever
+
+
+def test_default_reply_timeout_resends_before_the_driver_command_timeout():
+    """A lost reply must not pause the re-send past the driver's 0.35 s command timeout (audit 2026-10-07 #9)."""
+
+    t = {"now": 0.0}
+    sent: list[dict] = []
+    hold = CommandHold(lambda fields, on_result: sent.append(fields) or True, clock=lambda: t["now"])
+    hold.start("j", {"joint_name": "j"})
+    t["now"] += 0.30
+    hold.tick()
+    assert len(sent) == 2
 
 
 def test_late_failure_reply_after_stop_does_not_notify():

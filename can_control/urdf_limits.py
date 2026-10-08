@@ -398,7 +398,7 @@ def build_document(legs: tuple[str, ...] = ("RR", "RL"), **kwargs) -> dict:
         "not_written_to": "config/motors.json (enabled_in_config is the real enable gate)",
         "frame": "q = URDF joint angle in rad; the bench reference is the STAND pose (stand_q_rad); raw motor limits need "
                  "zero_offset and direction from the bench (can_control/leg_candidate.py)",
-        "urdf": {"path": str(URDF_PATH), "sha256": hashlib.sha256(Path(URDF_PATH).read_bytes()).hexdigest()},
+        "urdf": {"path": Path(URDF_PATH).resolve().relative_to(Path(__file__).resolve().parents[1]).as_posix(), "sha256": hashlib.sha256(Path(URDF_PATH).read_bytes()).hexdigest()},
         "method": {
             "surface_spacing_m": SPACING_M, "voxel_m": VOXEL_M, "clearance_m": kwargs.get("clearance", CLEARANCE_M),
             "grid_step_deg": kwargs.get("step_deg", STEP_DEG), "margin_deg": kwargs.get("margin_deg", MARGIN_DEG),

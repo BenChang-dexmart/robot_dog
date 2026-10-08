@@ -57,6 +57,7 @@ class World:
         self.bus = FakeTransport()
         self.rt._transport = self.bus
         self.rt._transmit_ready = True
+        self.rt._fd_ready = True
         self.rt._bus_healthy = True
 
     def feedback(self) -> None:

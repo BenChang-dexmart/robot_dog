@@ -1168,7 +1168,7 @@ class CalibPage(QWidget):
         head.addSpacing(SP["m"])
         head.addWidget(label("第一次往", "section"))
         self.sw_first = Segmented([("+", "＋"), ("-", "−")], "+")
-        self.sw_first.setToolTip("你定義的正負：第一次手掃要往哪邊（例：thigh 上＝＋；calf 先收＝−）")
+        self.sw_first.setToolTip("＋＝URDF 正方向：在 3D 視圖把這個關節角度調大時，模型轉的那一邊（2026-10-08 起的定義）")
         head.addWidget(self.sw_first)
         head.addSpacing(SP["m"])
         self.sw_start = QPushButton("開始記錄")
@@ -1181,7 +1181,7 @@ class CalibPage(QWidget):
         self.sw_state = Chip()
         head.addWidget(self.sw_state)
         bl.addLayout(head)
-        bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋／−，你自己的定義，不看 URDF）。　2. 按「開始記錄」，手掃：先往那邊到底停"
+        bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋＝URDF 正方向，也就是 3D 視圖裡角度變大時模型轉的那邊；不確定就先在 3D 視圖確認）。　2. 按「開始記錄」，手掃：先往那邊到底停"
                            "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
                            "寫入後要重啟 driver 才會生效。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
         self.sw_now = label("", "caption", wrap=True)

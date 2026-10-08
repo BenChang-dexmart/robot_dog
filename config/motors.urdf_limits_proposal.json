@@ -5,7 +5,7 @@
   "not_written_to": "config/motors.json (enabled_in_config is the real enable gate)",
   "frame": "q = URDF joint angle in rad; the bench reference is the STAND pose (stand_q_rad); raw motor limits need zero_offset and direction from the bench (can_control/leg_candidate.py)",
   "urdf": {
-    "path": "/home/ben.chang@dexmart.local/桌面/Dexmart/robot_dog/can_control/hmi/assets/cra373/cra373.urdf",
+    "path": "can_control/hmi/assets/cra373/cra373.urdf",
     "sha256": "e24b80bbb38b8343bd14536a3b628ff20fb272b60a16999a7d9cd5004e175f38"
   },
   "method": {

@@ -7,6 +7,7 @@ guard reads it before it allows a socketcan motor launch.
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ _MOTORS_FIXTURE = Path(__file__).with_name("fixtures") / "motors_20261001.json"
 def _hmi_fixed_motors_json(request, monkeypatch):
     """HMI tests read a fixed motors.json snapshot (2026-10-01, da0ee64), not the live bench config that the
     operator edits during a bench day; otherwise every slot filled on the bench breaks a GUI test."""
-    if request.node.module.__name__.startswith("test_hmi"):
+    # Without PySide6 (the IPC) the patch target cannot import; the pure-logic HMI tests must still run there.
+    if request.node.module.__name__.startswith("test_hmi") and importlib.util.find_spec("PySide6") is not None:
         monkeypatch.setattr("can_control.hmi.mock_source.MOTORS_JSON", _MOTORS_FIXTURE)
         monkeypatch.setattr("can_control.hmi.sim_source.MOTORS_JSON", _MOTORS_FIXTURE)
 

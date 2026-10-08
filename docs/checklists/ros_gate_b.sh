@@ -1,6 +1,7 @@
 #!/bin/bash
 # ROS Gate B runner: ROS 2 motor driver on a real CAN interface, motor_tx_policy FD_ONLY (Exit Motor Mode only).
-# Usage: docs/checklists/ros_gate_b.sh noload [seconds=60] [ros_domain_id=78] [interface=can0] [poll_seconds=10]
+# Usage: docs/checklists/ros_gate_b.sh noload <seconds> <ros_domain_id> <interface> [poll_seconds=10]   e.g. noload 60 78 can1
+#   No default interface: since 2026-10-06 can0 is the SDK bench and can1 the robot dog (audit 2026-10-07 #11).
 #   The word noload is required: FD releases torque, so run this only when no motor holds a load (CLAUDE.md MUST).
 #   Standing permission 2026-09-30 covers Gate B. Nothing here can enable a motor or send a MIT command.
 #
@@ -11,7 +12,8 @@
 # Real interfaces write a new dated folder under docs/evidence/ (append-only); a vcan* dry run writes to $TMPDIR.
 set +u   # the ROS setup scripts reference unset variables
 [ "$1" = noload ] || { echo "ABORT: first argument must be 'noload' (FD releases torque; confirm no motor holds a load)"; exit 2; }
-SECS=${2:-60}; DOMAIN=${3:-78}; IFACE=${4:-can0}; POLL=${5:-10}
+SECS=${2:-60}; DOMAIN=${3:-78}; IFACE=${4:-}; POLL=${5:-10}
+[ -n "$IFACE" ] || { echo "ABORT: name the interface (fourth argument), e.g. $0 noload 60 78 can1"; exit 2; }
 case "$SECS$DOMAIN$POLL" in *[!0-9]*|"") echo "ABORT: seconds, domain and poll_seconds must be integers"; exit 2;; esac
 # The probe needs about poll+27 s after the 12 s start wait; a shorter launch timeout would cut the E-stop step.
 [ "$SECS" -ge $((POLL + 40)) ] || { echo "ABORT: seconds must be >= poll_seconds+40 (got $SECS, poll $POLL)"; exit 2; }
@@ -24,7 +26,7 @@ OUT="$BASE/$(date +%F)_ros_gate_b_$(date +%H%M%S)_$TAG"   # created only after t
 cd "$ROOT"
 source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
-export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-1} ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}   # Humble reads the first, Lyrical only the second (its setup.bash sets SUBNET)
 # /usr/bin/python3 is used below: the shell python3 on this machine is a venv without rclpy (PROJECT_MEMORY P-18)
 
 /usr/bin/python3 -c "from can_control import fence_stamp; ok, d = fence_stamp.stamp_status(); print('fence stamp:', d); raise SystemExit(0 if ok else 1)" \
@@ -44,7 +46,7 @@ sleep 1
 READY=$(/usr/bin/python3 -c "from can_control.interface_status import inspect_interface as i; s = i('$IFACE'); print(s.operstate, s.can_state, s.bitrate, s.listen_only)" 2>&1)
 echo "$IFACE after reset: $READY"
 [ "$READY" = "UP ERROR-ACTIVE 1000000 False" ] || { echo "ABORT: $IFACE must be UP ERROR-ACTIVE 1000000 listen_only=False before any FD"; exit 1; }
-mkdir "$OUT" || { echo "ABORT: $OUT already exists (evidence is append-only)"; exit 1; }
+mkdir -p "$BASE" && mkdir "$OUT" || { echo "ABORT: cannot create $OUT (exists? evidence is append-only)"; exit 1; }
 echo "$IFACE after reset: $READY" > "$OUT/${IFACE}_ready.txt"
 echo "$0 $* | $(date -Is) | iface=$IFACE tx_policy=FD_ONLY domain=$DOMAIN | $TAG" > "$OUT/command.txt"
 

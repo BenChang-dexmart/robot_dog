@@ -1,6 +1,7 @@
 #!/bin/bash
 # ROS Gate A runner: ROS 2 motor driver on a real CAN interface, RX_ONLY (zero TX, including shutdown FD).
-# Usage: docs/checklists/ros_gate_a.sh [seconds=60] [ros_domain_id=77] [interface=can0]
+# Usage: docs/checklists/ros_gate_a.sh <seconds> <ros_domain_id> <interface>   e.g. 60 77 can1
+#   No default interface: since 2026-10-06 can0 is the SDK bench and can1 the robot dog (audit 2026-10-07 #11).
 # Writes a new dated folder under docs/evidence/ (append-only). Standing permission 2026-09-30 covers this.
 #
 # Recommended bench sequence: start this script, wait for "Motor driver ready" in launch.log, THEN power the
@@ -8,19 +9,20 @@
 # shows which IDs are on the bus without anything being transmitted. Whether an idle drive sends MIT feedback
 # on its own is UNKNOWN (vendor docs); if the bus stays silent, the /joint_states check belongs to Gate B.
 set +u   # the ROS setup scripts reference unset variables
-SECS=${1:-60}; DOMAIN=${2:-77}; IFACE=${3:-can0}
+SECS=${1:-60}; DOMAIN=${2:-77}; IFACE=${3:-}
+[ -n "$IFACE" ] || { echo "ABORT: name the interface (third argument), e.g. $0 60 77 can1"; exit 2; }
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/docs/evidence/$(date +%F)_ros_gate_a_$(date +%H%M)_logs"
-mkdir -p "$OUT"
+OUT="$ROOT/docs/evidence/$(date +%F)_ros_gate_a_$(date +%H%M%S)_logs"   # created only after the checks below
 cd "$ROOT"
 source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
-export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-1} ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}   # Humble reads the first, Lyrical only the second (its setup.bash sets SUBNET)
 # /usr/bin/python3 is used below: the shell python3 on this machine is a venv without rclpy (PROJECT_MEMORY P-18)
 
 /usr/bin/python3 -c "from can_control import fence_stamp; ok, d = fence_stamp.stamp_status(); print('fence stamp:', d); raise SystemExit(0 if ok else 1)" \
   || { echo "ABORT: fence stamp invalid; run the offline test suite first"; exit 1; }
 if pgrep -f 'dexmart_(motor|imu)_driver --ros-args' >/dev/null; then echo "ABORT: a DEXMART driver is already running"; exit 1; fi
+mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || { echo "ABORT: cannot create $OUT (evidence is append-only)"; exit 1; }
 
 stat() {
   echo "== $IFACE $1 $(date +%T)"

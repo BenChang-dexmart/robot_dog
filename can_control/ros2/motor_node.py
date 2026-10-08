@@ -81,11 +81,14 @@ class MotorDriverNode(Node):
         # FC re-send rate for an enabled motor with no staged command (0 disables); see
         # MitMotorRuntime._keepalive_locked. Only the MOTION policy can send it.
         self.declare_parameter("enable_keepalive_hz", 5.0)
+        # Largest move of one staged POSITION/RAW_MIT target (MitMotorRuntime._check_position_step_locked);
+        # 10 deg covers the GUI ramp and a reply stall. Bench value, UNVERIFIED on the robot.
+        self.declare_parameter("max_position_step_rad", 0.1745)
 
         backend = str(self.get_parameter("backend").value).strip().lower()
         interface = str(self.get_parameter("motor_can_interface").value).strip()
         bitrate = int(self.get_parameter("motor_can_bitrate").value)
-        tx_policy = str(self.get_parameter("motor_tx_policy").value).strip().upper()
+        tx_policy = str(self.get_parameter("motor_tx_policy").value)   # exact: no case or whitespace folding
         rate = float(self.get_parameter("control_rate_hz").value)
         feedback_timeout = float(self.get_parameter("feedback_timeout_sec").value)
         command_timeout = float(self.get_parameter("command_timeout_sec").value)
@@ -93,6 +96,7 @@ class MotorDriverNode(Node):
         publish_rate = float(self.get_parameter("publish_rate_hz").value)
         diagnostic_rate = float(self.get_parameter("diagnostic_rate_hz").value)
         keepalive_hz = float(self.get_parameter("enable_keepalive_hz").value)
+        max_step = float(self.get_parameter("max_position_step_rad").value)
         if bitrate <= 0:
             raise ValueError("motor_can_bitrate must be positive")
         if not math.isfinite(publish_rate) or publish_rate <= 0:
@@ -114,6 +118,7 @@ class MotorDriverNode(Node):
             "backend", "motor_can_interface", "motor_can_interfaces", "bus_fault_policy", "motor_can_bitrate",
             "motor_tx_policy", "control_rate_hz", "feedback_timeout_sec", "command_timeout_sec",
             "joint_config_path", "publish_rate_hz", "diagnostic_rate_hz", "enable_keepalive_hz",
+            "max_position_step_rad",
         ):
             current = self.get_parameter(name)
             self.set_descriptor(name, ParameterDescriptor(type=current.type_.value, read_only=True))
@@ -145,6 +150,7 @@ class MotorDriverNode(Node):
                 tx_policy=tx_policy,
                 bus_fault_policy=bus_fault_policy,
                 keepalive_hz=keepalive_hz,
+                max_position_step_rad=max_step,
             )
         else:
             self.runtime = MitMotorRuntime(
@@ -156,6 +162,7 @@ class MotorDriverNode(Node):
                 command_timeout_s=command_timeout,
                 tx_policy=tx_policy,
                 keepalive_hz=keepalive_hz,
+                max_position_step_rad=max_step,
             )
         if backend == "socketcan":
             if not interface and not buses:
@@ -372,7 +379,7 @@ class MotorDriverNode(Node):
             "mock": "mock backend, no physical CAN frame was sent.",
             "sent": "FD (Exit Motor Mode) sent.",
             "pending": "FD 未送出 (send failed, retried at 10 Hz until it goes out); watch /diagnostics fd_pending_ids.",
-            "bus_not_ready": "FD 未送出: CAN bus is not transmit-ready; FD goes out when the bus is ERROR-ACTIVE again "
+            "bus_not_ready": "FD 未送出: CAN bus is not transmit-ready; FD goes out once the bus is UP and no longer bus-off "
                              "(/diagnostics armed_ids lists IDs still owing FD). Use the physical E-stop if hardware must stop.",
             "blocked_by_policy": "FD 未送出: RX_ONLY policy blocked all CAN TX. Use the physical E-stop if hardware must stop.",
         }[status]
@@ -654,7 +661,9 @@ class MotorDriverNode(Node):
             status.message = f"CAN receive failed ({metrics.bus_state}); motors disabled, restart the node"
         elif self._interface_error or metrics.bus_state not in {"ERROR-ACTIVE"}:
             status.level = DiagnosticStatus.WARN
-            status.message = self._interface_error or f"CAN state {metrics.bus_state}; motor TX interlocked"
+            status.message = self._interface_error or (
+                f"CAN state {metrics.bus_state}; MIT/FC interlocked (FD release still sent in ERROR-WARNING/PASSIVE; "
+                "not when bus-off, stopped, down, listen-only or bitrate mismatch)")
         else:
             status.level = DiagnosticStatus.OK
             status.message = "SocketCAN motor RX active; motion remains explicitly gated"
@@ -692,6 +701,7 @@ class MotorDriverNode(Node):
             KeyValue(key="armed_ids", value=",".join(f"{i:#04x}" for i in metrics.armed_ids) or "none"),
             KeyValue(key="transmit_ready", value=str(metrics.transmit_ready).lower()),
             KeyValue(key="enable_keepalive_hz", value=f"{self.runtime.keepalive_hz:g}"),
+            KeyValue(key="max_position_step_rad", value=f"{self.runtime.max_position_step_rad:g}"),
             KeyValue(key="rejected_commands", value=str(self._command_rejections)),
         ]
         if interface_status is not None:

@@ -92,6 +92,7 @@ class World:
         self.bus = PolledDrives()
         self.rt._transport = self.bus
         self.rt._transmit_ready = True
+        self.rt._fd_ready = True
         self.rt._bus_healthy = True
         self.rt._running.set()
 

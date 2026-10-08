@@ -46,6 +46,7 @@ def _runtime(clock):
     transport = BrokenRxTransport()
     runtime._transport = transport
     runtime._transmit_ready = True
+    runtime._fd_ready = True
     runtime._bus_healthy = True
     return runtime, transport
 
@@ -102,6 +103,7 @@ def _multibus(policy: str):
         transports[name] = BrokenRxTransport()
         runtime._transport = transports[name]
         runtime._transmit_ready = True
+        runtime._fd_ready = True
         runtime._bus_healthy = True
     rt.buses["front"].receive_frame(_frame(6), received_at=now[0])
     rt.buses["rear"].receive_frame(_frame(3), received_at=now[0])

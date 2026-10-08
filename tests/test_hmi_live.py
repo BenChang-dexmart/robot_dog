@@ -260,6 +260,7 @@ def test_estop_stops_holds_and_calls_service():
     r = Rig().live_and_hold()
     r.c.estop()
     assert r.estops == [True] and not r.c.hold.holding() and not r.c.live
+    assert r.enables[-1] == ("FR_calf", False)            # a Disable per joint after the E-stop (design 3.8)
 
 
 def test_rejected_hold_disables_that_joint_but_live_stays():

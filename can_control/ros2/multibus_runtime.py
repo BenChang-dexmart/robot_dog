@@ -71,6 +71,7 @@ class MultiBusMotorRuntime:
         tx_policy: str | None = None,
         bus_fault_policy: str = "isolate",
         keepalive_hz: float = 5.0,
+        max_position_step_rad: float = 0.1745,
         transport_factory: Callable[[str], object] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -127,6 +128,7 @@ class MultiBusMotorRuntime:
                 command_timeout_s=command_timeout_s,
                 tx_policy=tx_policy,
                 keepalive_hz=keepalive_hz,
+                max_position_step_rad=max_position_step_rad,
                 transport_factory=transport_factory,
                 clock=clock,
             )
@@ -139,6 +141,7 @@ class MultiBusMotorRuntime:
         self.feedback_timeout_s = first.feedback_timeout_s
         self.command_timeout_s = first.command_timeout_s
         self.keepalive_hz = first.keepalive_hz
+        self.max_position_step_rad = first.max_position_step_rad
         self.manager = _ManagerView(self)
 
     # ------------------------------------------------------------------ info

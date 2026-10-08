@@ -180,6 +180,12 @@ def validate_motor_command(
             raise PanelSafetyError("position safety range has not been configured")
         if not config.min_position <= command.position <= config.max_position:
             raise PanelSafetyError("position safety limit exceeded")
+        # kp is quantized to 12 bits with truncation: below one LSB (0.12 for 0..500) it reaches the drive as 0.
+        if command.kp < limits.kp[0] + (limits.kp[1] - limits.kp[0]) / 4095:
+            # With no position term, v and torque_ff drive the joint like a velocity/torque command: the target
+            # alone does not bound the travel, so the VELOCITY boundary rule applies (audit 2026-10-07 #2).
+            _check_boundary(config, state, push=(command.velocity, command.torque_ff),
+                            mode_text="POSITION/RAW_MIT with kp == 0")
 
     if command.mode is ControlMode.VELOCITY:
         if command.kp != 0.0:
@@ -189,15 +195,21 @@ def validate_motor_command(
         # re-validates every cycle, so a held velocity command stops at the boundary.
         if config.min_position is None or config.max_position is None:
             raise PanelSafetyError("position safety range has not been configured")
-        current = state.position_rad
-        if current is None or not math.isfinite(current):
-            raise PanelSafetyError("current position feedback is required for velocity mode")
-        if not config.min_position <= current <= config.max_position:
-            raise PanelSafetyError("position safety limit exceeded: current position is outside the range")
-        if (current <= config.min_position and command.velocity < 0) or (
-            current >= config.max_position and command.velocity > 0
-        ):
-            raise PanelSafetyError("position safety limit reached: velocity would push outward")
+        _check_boundary(config, state, push=(command.velocity,), mode_text="velocity mode")
+
+
+def _check_boundary(config: MotorConfig, state: MotorState, *, push: tuple[float, ...], mode_text: str) -> None:
+    """The latest feedback must be inside the raw range, and no term may push outward at an edge."""
+
+    current = state.position_rad
+    if current is None or not math.isfinite(current):
+        raise PanelSafetyError(f"current position feedback is required for {mode_text}")
+    if not config.min_position <= current <= config.max_position:
+        raise PanelSafetyError("position safety limit exceeded: current position is outside the range")
+    if (current <= config.min_position and any(value < 0 for value in push)) or (
+        current >= config.max_position and any(value > 0 for value in push)
+    ):
+        raise PanelSafetyError("position safety limit reached: velocity or torque would push outward")
 
 
 def validate_panel_action(

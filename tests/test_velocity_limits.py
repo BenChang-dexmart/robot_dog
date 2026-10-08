@@ -106,6 +106,7 @@ def test_scheduler_disables_a_held_velocity_command_once_feedback_leaves_the_ran
     transport = FakeTransport()
     runtime._transport = transport
     runtime._transmit_ready = True
+    runtime._fd_ready = True
     runtime._bus_healthy = True
     runtime.receive_frame(_frame(6), received_at=now[0])
     runtime.enable_motor("FR_calf")
@@ -122,3 +123,63 @@ def test_scheduler_disables_a_held_velocity_command_once_feedback_leaves_the_ran
     assert record.command.mode is ControlMode.DISABLED
     assert (6, FD) in transport.sent
     assert runtime.metrics().scheduler_faults == 1
+
+
+# --- POSITION / RAW_MIT with kp == 0 drive like VELOCITY: same boundary rule (audit 2026-10-07 #2) ---------------
+def _no_kp(mode: ControlMode, v: float = 0.0, tff: float = 0.0) -> MotorCommand:
+    return MotorCommand(mode=mode, position=0.0, velocity=v, kp=0.0, kd=1.0, torque_ff=tff)
+
+
+@pytest.mark.parametrize("mode", [ControlMode.POSITION, ControlMode.RAW_MIT])
+@pytest.mark.parametrize("v, tff, edge", [(0.5, 0.0, 0.3), (0.0, 1.0, 0.3), (-0.5, 0.0, -1.0), (0.0, -1.0, -1.0)])
+def test_kp_zero_pushing_outward_at_a_limit_is_rejected(mode, v, tff, edge):
+    with pytest.raises(PanelSafetyError, match="push outward"):
+        _validate(_config(), _no_kp(mode, v, tff), _state(edge))
+
+
+@pytest.mark.parametrize("mode", [ControlMode.POSITION, ControlMode.RAW_MIT])
+def test_kp_zero_with_the_feedback_outside_the_range_is_rejected(mode):
+    with pytest.raises(PanelSafetyError, match="outside the range"):
+        _validate(_config(), _no_kp(mode, 0.5), _state(0.35))
+
+
+@pytest.mark.parametrize("mode", [ControlMode.POSITION, ControlMode.RAW_MIT])
+def test_kp_zero_inside_the_range_and_back_inward_is_accepted(mode):
+    _validate(_config(), _no_kp(mode, 0.5, 1.0), _state(0.0))
+    _validate(_config(), _no_kp(mode, -0.5, -1.0), _state(0.3))
+
+
+def test_kp_zero_held_in_the_scheduler_disables_at_the_boundary():
+    """The scheduler re-validates every cycle: a kp == 0 RAW_MIT command stops (FD) once the feedback leaves the range."""
+
+    from test_enable_keepalive import World
+
+    world = World()
+    world.enable()
+    state = world.rt.manager.records[6].state
+    high = world.rt.manager.records[6].config.max_position
+    command = MotorCommand(mode=ControlMode.RAW_MIT, position=state.position_rad, velocity=0.5, kp=0.0, kd=1.0,
+                           torque_ff=0.0)
+    world.rt.apply_command("FR_calf", command)
+    world.step(0.02)
+    world.feedback()
+    assert world.payloads() and world.payloads()[-1] != FD and world.requested()
+    world.bus.sent.clear()
+    state.position_rad = high + 0.01                 # the joint ran past the limit between two cycles
+    world.step(0.02)
+    assert world.payloads() == [FD] and not world.requested()
+
+
+def test_kp_below_one_quantization_step_counts_as_zero():
+    """kp 0.1 truncates to code 0 on the wire (12 bits over 0..500): the boundary rule must still apply."""
+
+    with pytest.raises(PanelSafetyError, match="push outward"):
+        _validate(_config(), MotorCommand(mode=ControlMode.RAW_MIT, position=0.0, velocity=0.5, kp=0.1, kd=1.0,
+                                          torque_ff=0.0), _state(0.3))
+
+
+def test_kp_positive_commands_keep_the_target_only_rule():
+    """The GUI's soft hold (kp 2.9) is unchanged: no feedback check, even with the feedback past the limit."""
+
+    _validate(_config(), MotorCommand(mode=ControlMode.POSITION, position=0.3, velocity=0.26, kp=2.9, kd=1.0,
+                                      torque_ff=0.0), _state(0.35))

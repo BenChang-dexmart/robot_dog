@@ -17,7 +17,7 @@ set +u
 source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
 set -u
-export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=$DOMAIN ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-1} ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}   # Humble reads the first, Lyrical only the second (its setup.bash sets SUBNET)
 
 /usr/bin/python3 -c "from can_control import fence_stamp; ok, d = fence_stamp.stamp_status(); print('fence stamp:', d); raise SystemExit(0 if ok else 1)" \
   || { echo "ABORT: fence stamp invalid; run the offline test suite first"; exit 1; }
@@ -30,7 +30,7 @@ if [ "$READY" != "UP ERROR-ACTIVE 1000000 False" ]; then
 fi
 
 D="docs/evidence/$(date +%F)_ros_${NAME}_$(echo "$POLICY" | tr 'A-Z' 'a-z')_$(date +%H%M%S)_logs"
-mkdir "$D" || { echo "ABORT: $D exists (evidence is append-only)"; exit 1; }
+mkdir -p docs/evidence && mkdir "$D" || { echo "ABORT: cannot create $D (exists? evidence is append-only)"; exit 1; }
 cp config/motors.json "$D/"
 echo "$0 $* | $(date -Is) | iface=$IFACE tx_policy=$POLICY domain=$DOMAIN" > "$D/command.txt"
 echo "== evidence: $D"

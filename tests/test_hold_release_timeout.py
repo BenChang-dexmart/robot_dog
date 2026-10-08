@@ -285,11 +285,11 @@ def test_fd_owed_after_a_bus_fault_goes_out_when_the_bus_is_healthy_again():
     world = World()
     world.enable()
     _hold_for(world, 0.5)
-    _bus(world, "ERROR-PASSIVE")
+    _bus(world, "BUS-OFF")
     world.bus.sent.clear()
     for _ in range(10):
         world.step(0.02)
-    assert world.payloads() == [] and world.rt._armed == {6}   # cannot transmit while the bus is unhealthy
+    assert world.payloads() == [] and world.rt._armed == {6}   # cannot transmit while the bus is off
     _bus(world, "ERROR-ACTIVE")
     world.step(0.02)
     assert world.payloads() == [FD] and world.rt._armed == set()

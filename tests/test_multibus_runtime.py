@@ -69,6 +69,7 @@ class World:
             self.bus[name] = FakeTransport()
             runtime._transport = self.bus[name]
             runtime._transmit_ready = True
+            runtime._fd_ready = True
             runtime._bus_healthy = True
         self.feed()
         self.rt.enable_motor("FR_calf")

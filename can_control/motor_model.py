@@ -316,6 +316,10 @@ def validate_motor_configs(configs: Iterable[MotorConfig]) -> list[MotorConfig]:
     ids = [config.motor_id for config in items if config.motor_id is not None]
     if len(ids) != len(set(ids)):
         raise MotorModelError("a motor_id cannot be assigned to more than one slot")
+    names = [config.joint_name for config in items]
+    if len(names) != len(set(names)):
+        # A repeated name makes Disable by joint_name ambiguous: the driver could not release that joint.
+        raise MotorModelError("a joint_name cannot be used by more than one slot")
     return sorted(items, key=lambda config: config.slot_index)
 
 

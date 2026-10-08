@@ -4,7 +4,8 @@ The operator moves one joint by hand under FD_ONLY / RX_ONLY: first toward the s
 ``first_sign``), through both ends, and finally holds the stand pose for >= 3 s. From the raw p samples:
 
 - ``direction``: sign of the first move beyond 10 deg from the start, times ``first_sign``
-  (the operator's sign convention, not the URDF: URDF values are not ground truth, PROJECT_MEMORY 2026-10-05);
+  ("+" = the URDF positive direction, operator 2026-10-08: the way the 3D view turns the joint when q grows, so
+  the 3D view, 3D drag and pose files can trust the sign; URDF limit values are still not ground truth);
 - ``zero_offset``: mean of the final plateau (>= 3 s, spread <= 0.5 deg);
 - ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.01 rad inward.
 

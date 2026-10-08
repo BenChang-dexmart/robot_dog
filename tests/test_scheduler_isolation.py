@@ -60,6 +60,7 @@ def test_one_slot_failing_validation_does_not_skip_the_other_slots_that_cycle():
     bus = FakeTransport()
     runtime._transport = bus
     runtime._transmit_ready = True
+    runtime._fd_ready = True
     runtime._bus_healthy = True
     for motor_id, joint, command in ((3, "RR_calf", _velocity(0.5)), (6, "FR_calf", _position(0.1))):
         runtime.receive_frame(_frame(motor_id), received_at=now[0])

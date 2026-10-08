@@ -235,6 +235,62 @@
 
 ## 6. 未提交狀態與整合注意事項
 
+- **2026-10-06 晚（未開工，計畫於 2026-10-07 處理）：**
+  - **can1 FD 探測，硬體結果：** 送給 ID 1／2／3 的 FD 都沒有 ACK，連早上有回覆的 RR 腿也沒回，`can1` 變成 ERROR-PASSIVE。之後已重設成 ERROR-ACTIVE，沒有再送幀。研判馬達沒上電，或 ID 7–8 修線期間線束沒接，原因 `UNKNOWN`。log 只存在 scratchpad，沒有存進證據資料夾。
+  - **can1 下一步：** 操作員接回線束後重新探測 → RL_hip 單顆重測（`MOTION`，操作員執行）→ RL 整腿出力。
+  - **Jira：** 站台是 `dexmart.atlassian.net`，專案 DRT2，issue DRT2-9..15，都屬於 IPC／IMU。操作員表示 IMU 只剩 timestamp 同步（DRT2-12）。
+  - **讀碼結果：** `imu_node` 在收到每個 CAN 幀時打 ROS 時間戳。`motor_node._publish_state` 的 `/joint_states` 時間戳則是 50 Hz 計時器發佈當下的時間，不是收到回授的時間。
+  - **擬定修法：** runtime 收到回授時同時記下 ROS 時間，`/joint_states` 改用其中最舊那顆關節的收到時間。另寫離線量測工具，算 `/imu/data` 與 `/joint_states` 的頻率和時間差。
+  - **待操作員或 Gear 決定：** (1) 「同步」是否也包含 IMU 發佈頻率要跟 50 Hz 一致；(2) 可接受的時間差。
+- **2026-10-07 IPC（DRT2-9，今天到期；以下為透過 SSH 讀到的實機結果）：**
+  - **機器：** 機器狗用的 IPC 是 AAEON **BOXER-8652AI-B1**，帳號 `aaeon`。手邊的手冊是 8651 型的。另一台 `nvidia@nvidia-desktop` 不是機器狗用的那台。
+  - **連線方式：** 台架機 `enp3s0f1` 用網路線直接接 IPC `ether0`，透過 IPv6 本機位址連線：`ssh 'aaeon@fe80::f657:b011:3e86:4359%enp3s0f1'`。金鑰由操作員安裝，台架機的網路設定沒有改。
+  - **系統：** `BOXER-8652AI-B1_J6.2.1_A00_1.0.0_20260205`，L4T R36.4.4，JetPack 6.2.1，Ubuntu 22.04.5 arm64，Python 3.10.12，記憶體 7.4 GiB，NVMe 219 GB。沒有 Wi-Fi。
+  - **CAN：** `can0` 已經 UP，500 kbps、支援 CAN FD，狀態 ERROR-ACTIVE。
+  - **sudo：** 操作員已設定免密碼（`/etc/sudoers.d/aaeon`），交付前要刪除。
+  - **時鐘：** 開機時是 1970 年，Claude 從台架機手動對時。重開機就會失效，還要設定 NTP，這會影響 DRT2-12 和 DRT2-13。
+  - **ROS 2：** 官方 arm64 套件只有 Humble 支援 jammy（22.04），Lyrical 只有 resolute（26.04）。IPC 原生只能裝 Humble；要跑 Lyrical 得用 Docker。操作員的決定待定，建議先裝 Humble，再測跟台架機 Lyrical 的互通。
+  - **程式碼（mock／離線）：** repo 複製到 IPC 的 `~/robot_dog`（排除 `.git`、`.claude`、`docs/evidence`），在 3.10 下 `compileall` 全部通過。執行期缺 `python3-can` 和 `pytest`。
+  - **卡住的地方：** IPC 沒有網路。Claude 想用 `ssh -R` 反向 SOCKS 讓 IPC 透過台架機上網，被 auto mode 拒絕。要由操作員自己開通道，或接回手機 USB 共用網路。
+  - **注意：** ROS 安裝指南寫的 `apt upgrade` 不能跑，會蓋掉 AAEON 的 kernel 和 DTB。安裝前先用 `apt-get -s` 乾跑，確認沒有 `nvidia-l4t-*` 或 `linux-*` 被更動。
+  - **後續（同日下午；以下都是在 IPC 實機上跑的，driver 全程用 mock，沒有碰 CAN）：**
+    - **網路：** 操作員在台架機自己跑 `ssh -N -R 1080 aaeon@169.254.127.118`，IPC 的 apt 透過 `/etc/apt/apt.conf.d/95socks-proxy` 經由 SOCKS 上網；pip 用 `--proxy socks5h://127.0.0.1:1080`。
+    - **IPC 網路設定：** 在 `ether0` 新增 nmcli 連線 `bench-link`（IPv4、IPv6 都用 link-local），目前 IPv4 是 `169.254.127.118`。副作用：IPv6 位址變了，`fe80::f657…` 已經不能用。
+    - **安裝：** 用 ros2-apt-source 1.3.0（jammy）裝 `ros-humble-ros-base` 和 colcon 等工具。乾跑確認過沒有更動 L4T 或 kernel 套件，只升級了 libssl3、libsqlite3、python3-pkg-resources。另外用 pip（`--user`）裝 `pytest 8.4.2` 和 `python-can 4.6.1`：apt 的 pytest 6.2.5 沒有 `pytest.StashKey`，apt 的 python3-can 3.3.2 不符合 `setup.py` 要求的 `>=4.6,<5`。`~/.bashrc` 已加上 source Humble。
+    - **編譯：** 在 Humble 下 `colcon build` 3 個套件全部通過。
+    - **離線測試：** 排除 GUI 相關的 `test_hmi*` 和 `test_m2_*`（缺 PySide6，IPC 不跑 GUI），結果 **291 passed、4 failed**，4 個失敗都跟環境有關：(1) 3 個是 rsync 時排除了 `docs/evidence`，找不到檔案；(2) `test_urdf_limits::test_committed_proposal_names_the_current_urdf_and_is_marked_provisional`，原因是提案檔寫死了台架機的絕對路徑 `/home/ben.chang@dexmart.local/…/cra373.urdf`，這是可攜性問題，還沒修。
+    - **互通：** IPC 跑 Humble mock launch，台架機跑 Lyrical，`ROS_DOMAIN_ID=79`。台架機看得到全部 topic，`/imu/data`、`/joint_states`、`/motor_status`（自訂訊息 `MotorStatusArray`）都收得到；從台架機呼叫 `/motor/discover`、`/motor/e_stop`（自訂 srv）也都有回應。另外用 `std_msgs/String` 測了兩個方向，都通。每次都會出現警告 `sequence size exceeds remaining buffer`（推測是跨版本 discovery 資訊的解析差異），但不影響收發。
+    - **環境紀錄：** 存在 IPC 的 `~/env_record_2026-10-07.txt` 和 `~/dpkg_list_2026-10-07.txt`，給 DRT2-14 用。
+    - **還沒做：** 在 IPC 上跑 socketcan（接真的 IMU 或馬達）、NTP、開機自啟（DRT2-13）、操作員筆電端的 ROS 版本確認。
+- **2026-10-07 晚 全專案稽核（操作員要求；全部離線讀碼與 mock，六個唯讀 agent 並行，主 session 核對；未改程式、未碰 CAN）：** 報告 `docs/reviews/2026-10-07_project_audit.md`。進入「全部校準」與多顆 MOTION 前要先處理的：(1) 🔴 slot 6／12 用台架值卻可 Enable，`request_enable` 不要求框架啟用（`motor_manager.py:220`）；(2) 🔴 POSITION／RAW_MIT 限位只查目標值，kp＝0 加 v／tff 會越限一直轉（`panel_safety.py:178-200`）；(3) 🔴 手掃 `direction` 是操作員自定正負，3D／姿勢檔卻當 URDF 正方向；(4) 🔴 「筆電經 SSH 隧道連 IPC」做不到（DDS 走 UDP）；(5) 🟠 bus 非 ERROR-ACTIVE 時所有 FD 釋放都被擋（已登記，多顆前要重決）；(6) 🟠 driver 無 kp·Δp／步幅限制、Enable 不查回授在限位內；(7) 🟠 HMI 校準寫 GUI 主機的 `motors.json`；(8) 🟠 即時模式 F12 不逐顆 Disable；(9) 🟠 hold `reply_timeout_s=1.0` > 0.35 s；(10) 🟠 `ROS_LOCALHOST_ONLY=1` 在 Lyrical 無效，台架 MOTION driver 對子網可見；(11) 🟠 `ros_gate_*.sh` 預設 `can0`（現在是 SDK 台架）。文件層：`docs/evidence/2026-10-06_ros_rr_leg_enable_motion_135440_logs/` 是三顆同時 MOTION 約 287 s 的硬體紀錄，HANDOFF 未記錄、授權與結果 `UNKNOWN`；§4「只有 slot 6 可 Enable」等多處過期（報告附錄 F）。待操作員決定的 7 項在報告 §三。
+  - **操作員 2026-10-08 的回覆（決策列見 PROJECT_MEMORY §3）：** （編號依報告 §三）第 1、2 項先不處理，馬達暫停，先做機構整理與整線；第 3 項手掃「＋」改成固定＝URDF 正方向；第 4 項（安全層要不要改）待討論；第 6 項全部整合後開機自啟直接用 `MOTION`（該行由操作員自己寫）。第 5 項（10-06 13:55 RR 三顆同時出力那次的經過與授權）與第 7 項（DRT2-12 同步定義）未答。
+- **2026-10-08 安全與細節收尾（操作員：「只剩校準，把剩餘的安全或細節處理乾淨」；全部 mock／離線，未碰 CAN、未啟動 driver，未 commit）：** 依稽核報告 `docs/reviews/2026-10-07_project_audit.md`。
+  - **已改（driver，fence 檔；fence 測試通過、stamp 已重蓋）：** 項 2：POSITION／RAW_MIT 在 kp＝0 時套 VELOCITY 的邊界規則（回授須在 raw 限位內、v 或 tff 在邊界不得往外推；kp＞0 的 GUI 軟保持不變，避免 50 Hz 重驗誤跳放力）`panel_safety._check_boundary`；TX policy 參數只接受精確字串（小寫或前後空白一律拒，`motor_node.py`／`motor_runtime.py`）；`validate_motor_configs` 拒重複 `joint_name`（附錄 A#6）。
+  - **driver 另外三項（第一次被 auto-mode 分類器擋下、未繞過；操作員說「再試一次」後套用）：**
+    - 項 5：bus 在 ERROR-WARNING／PASSIVE 時仍送 FD（`_fd_ready`）。MIT 和 FC 照舊只在 ERROR-ACTIVE 時送；BUS-OFF、STOPPED、listen-only、RX 死掉時連 FD 也不送。**後果：bus 一降級，該 bus 上所有出力的關節會立刻放力，有負載的會掉下來**（取代選項 B「等回到 ERROR-ACTIVE 才送 FD」）。
+    - 項 6：步幅上限。ROS 參數 `max_position_step_rad`，預設 0.1745（10°），唯讀；只在 staging 時檢查，不在 50 Hz 週期內檢查。比較對象是前一個 POSITION／RAW_MIT 目標，沒有的話用回授。台架值，`UNVERIFIED`。
+    - Enable 時回授必須在限位 ±3° 內。
+    - `reviewer` 審了一輪這三項，修了以下問題：
+      - 🟡 步幅原本跟「上一個 staged 目標」比，在兩個 tick 之間連續 staging 可以一步一步把目標推走。現在改成跟排程器實際送出的上一個 MIT 位置比（`_last_sent_position`，Enable 時清掉）。
+      - 🟢 診斷訊息和 `bus_not_ready` 的回覆文字改成符合新行為。
+      - 🟢 補測試：限位 min 側、operstate DOWN、bitrate 不符。
+    - 審查列出的需上機確認：
+      - FD 已交給 kernel 後若進 BUS-OFF 並 restart，FD 可能遺失，而舊設計回到 ERROR-ACTIVE 時會補送；
+      - MOTION 中多常進入 ERROR-WARNING（現在每次都會讓關節放力）；
+      - 驅動器在 MIT 停送、又沒收到 FD 時是否繼續出力。
+    - `/diagnostics` 新增 `max_position_step_rad`；bus 降級時的訊息改為「MIT/FC 鎖住、FD 仍會送」。測試在 `tests/test_tx_policy_fence.py`（stamp 依賴這些測試）；4 個鎖住舊行為的測試已改成新行為。
+  - **已改（HMI，非 fence）：** 項 8 即時模式 F12 在 `/motor/e_stop` 後逐顆送 Disable（同 `PoseController.estop`）；項 15 姿勢模式第一個命令在限位外 ≤3° 時改為最近限位（同即時模式）；項 9 `CommandHold` 預設 `reply_timeout_s` 1.0 → 0.25 s（< driver 0.35 s）；項 3 手掃頁「＋」文字改為 URDF 正方向（計算不變）——**已填的 slot（1–3、7–9、12）的 `direction` 是用舊定義量的，在新定義下 `UNVERIFIED`**；不需出力的確認法：FD_ONLY 安全輪詢下手扳關節，看 3D 視圖是否同向。
+  - **已改（腳本與可攜性）：** 項 11 `ros_gate_a.sh`／`ros_gate_b.sh` 不再預設 `can0`，必須寫介面（例 `ros_gate_b.sh noload 60 78 can1`），未給就在任何動作前中止（已實跑確認 exit 2）；`ros_gate_a.sh` 證據資料夾到秒、檢查通過後才建；項 10 五支腳本加 `ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}`（Lyrical 的 setup.bash 會先設 `SUBNET`，所以不能用 `:-` 讀原變數；已驗證 source 後為 `LOCALHOST`）；`.gitignore` 加 `config/motors.json.bak-*`；`tests/conftest.py` 沒有 PySide6 時不 patch（IPC）；`requirements.txt` 加 `pytest>=7`；兩個提案 JSON 的 URDF 路徑改相對 repo（只改 path，sha 不變）。
+  - **`reviewer` 一輪（diff-only）與修正：** 🔴 姿勢模式夾限位沒設上限，離限位 20° 的關節會被一步拉回：現在離限位超過 3° 時，在確認和 Enable 回覆兩處都拒絕（`pose._outside_reason`，同即時模式 `range_reason`）。🟡 kp 小於 12-bit 量化的 1 LSB（0.12）時，送到線上就是 0，所以也套用邊界規則。🟡 `.gitignore` 行內註解讓整行失效，已改成獨立一行，並用 `git check-ignore` 確認生效。🟢 新增測試，鎖住 hold 預設值會在 0.35 s 前重送。審查留下、只改說明的一項：kp＝0 時，不能用 tff 在邊界上撐住負載（scheduler 會判失敗並放力）。
+  - **檢查（mock／離線）：**
+    - review 修正前跑過全套（不含 `test_ros_nodes_mock.py`），600 passed、3 skipped。
+    - driver 三項加上之後跑全套：615 passed、3 skipped。
+    - `test_ros_nodes_mock.py`（sourced＋`/usr/bin/python3`）：14 passed、1 failed。失敗的是診斷等級測試的 ERROR-PASSIVE 案例，單獨重跑 3 次都通過，判定為時序偶發。
+    - 第二輪 review 修正後（最終版）：全套 620 passed、3 skipped；`test_ros_nodes_mock.py` 15 passed；fence stamp 有效（2026-10-08 11:17:19）。
+  - **上面 §5 第 2 項與 §2.8 寫的 `ros_gate_b.sh noload`（不帶介面）已不能用；機器狗是 `can1`。**
+  - **沒做：** 項 1、4（slot 6／12、部署拓樸）操作員決定先不處理；項 7（校準寫 GUI 主機的 `motors.json`）、項 12（手掃繞過 `leg_candidate`、`set_mapping` 非原子）、項 13（開機自啟前提）、項 14（DRT2-11／12）、項 17 其餘、`bench_up.sh --no-gui`：留到整合／IPC 部署時。
+  - **欠的實機確認（操作員在自己終端機出力）：** 每顆單顆重測即時模式與姿勢模式一次（kp＝0 規則只影響進階頁 RAW_MIT；F12 現在多送 Disable）。IPC 要重新 rsync 並在 IPC 上跑 fence 測試蓋自己的 stamp。
+
 - **2026-10-06 11:00–11:17 新 GUI 多顆即時模式第一次上實機（RR 腿 ID 1／2／3 在 `can1`；操作員在自己的終端機跑 `MOTION` driver 與 GUI；硬體 candump `docs/evidence/2026-10-06_ros_rr_multi_live_motion_110013_logs/`、GUI oplog `~/dexmart_hmi_logs/2026-10-06.jsonl`，未 commit）：多顆同時出力在實機上做不到。** (1) **第二顆 Enable 一律被拒** `motor is offline; fresh feedback is required`（8 次）。根因（讀碼＋candump 確認）：driver 在第一顆 Enable 時停掉安全輪詢（`MitMotorRuntime.request_enable` 內 `stop_safe_feedback_poll`，2026-09-30 決定 A1）；馬達只在被輪詢時回覆（P-34），所以其他顆 0.35 s 後就沒有新鮮回授。11:16:51–11:17:22 只出力 calf 時，ID 1／2 沒有任何幀，只有 ID 3 的 MIT 1550 幀與回覆 1550 幀。這也是操作員看到「其他顆不即時」的原因：沒出力的關節顯示凍結，而且是軟的，calf 動時 hip 跟著甩。2026-10-05 的離線測試沒抓到，因為 mock 回授永遠新鮮。(2) **第一個命令「`position safety limit exceeded`」5 次都是真的超出限位**（candump 解碼原始 p）：calf 自然垂下的位置 raw 1.325／1.320 > `max_position` 1.298（約超出 1.5°）；hip 沒出力時甩到 raw +1.565 與 −1.283，超出 −1.15..1.16。要重新校準限位（10-05 的手掃兩端是憑感覺，不是擋塊）。單顆出力時，calf、thigh、hip 各自的 Enable 與送出目標都成功。
   - **操作員決定（2026-10-06）與修改（mock／離線，未上實機，未 commit）：** (a) driver 在有馬達出力時**繼續**用 FD 輪詢沒出力的馬達（`MitMotorRuntime._safe_poll_loop` 跳過 `requested_enable` 或有命令的 ID、跳過的 ID 仍佔時槽；`start_safe_feedback_poll` 重複呼叫不多開執行緒；`enable_motor` 不再停輪詢）——取代 A1 前半，見 PROJECT_MEMORY §5；(b) GUI「整腿出力」：按住 1 秒，該腿已標定關節依 hip→thigh→calf 逐顆 Enable，先全部檢查（回授、限位），中途任一顆失敗整腿放力；操作員說之後要 12 顆一起，現在只做整腿；(c) 出力前若目前位置在限位外超過 3°，GUI 直接擋下並顯示差幾度（3° 以內見下一條）；(d) 限位用新校準頁重掃。新測試 `tests/test_safe_poll_with_enabled.py`（假匯流排只回覆送給自己的幀，P-35）、`tests/test_hmi_live_leg.py`；`tests/test_enable_keepalive.py` 的 A1 測試改成新行為；`tests/test_hmi_app.py::test_stale_joints_get_no_box_in_the_3d_view` 的 spy 改成不算 chip pixmap（虛線 chip 是設計，秒數文字變了就重畫，造成誤判；已實測 `grab()` 時 `painter.device()` 仍是 widget，view 自己的虛線仍會被抓到）。`reviewer`（A 級）一輪：🔴 整腿鏈第一顆 Enable 傳輸失敗時鏈沒清掉，之後一次無關的單顆 Enable 成功會接著 Enable 該腿其他顆——已修並加測試；🟢 重複 start 輪詢在有馬達出力時會拋例外（multibus 回滾會停掉正在跑的輪詢）——已修（「已在輪詢」的判斷移到前面）並加測試。測試（venv，mock／離線）：`tests/` 569 passed、4 skipped、1 failed（`test_hmi_pose_app.py::test_rows_show_participation_and_reasons`，整套跑 12 分鐘時回授年齡超時；單檔重跑 18 passed，判為時間誤判，與本次改動無關），修審查問題後相關 5 檔 87 passed；fence 測試 24 passed，stamp 2026-10-06T11:50:56。待實機：鄰近馬達跑 50 Hz MIT 時其他顆 5 Hz FD 回授能否在 0.35 s 內新鮮。
   - **calf 垂下的位置貼著限位上端（2026-10-06，candump 解碼）：** ID 3 歷來掃到的原始上端最高 1.3277，今天垂下停在 1.320–1.325，只差 0.2–0.4°，內縮過的限位都會把它排除在外。**操作員 2026-10-06 下午說明：calf 有機械擋塊，今天 calf 手掃的兩端就是擋塊**（所以垂下時確實靠在上端擋塊）；**hip、thigh 沒有擋塊**，手掃兩端是操作員認為的正常運動範圍。**操作員決定：** (1) 校準頁限位內縮 0.05 → 0.01 rad（`can_control/hmi/sweep.py` `MARGIN_RAD`）；(2) 即時模式在限位外 3° 以內允許 Enable，第一個命令改為最近的限位（軟增益下移動 < 3°，oplog 記一筆「起點在限位外」），超過 3° 照樣擋（`can_control/hmi/live.py` `OUTSIDE_OK_RAD`）。`reviewer`（A 級）一輪：🔴 Enable 回覆時沒重新檢查 3°（回覆前關節被扳遠，會被大幅拉回）——已修（回覆時超過就放力），並改成 NaN 位置一律拒絕，加測試。測試（mock／離線）：`tests/test_hmi_live_leg.py`、`tests/test_hmi_live.py`、`tests/test_sweep_calib.py` 71 passed；GUI 相關 111 passed（修審查前）。待實機：Kp 2.9 能否把靠擋塊的 calf 拉離 2–3°、限位只內縮 0.6° 會不會撞擋塊。pose 模式的第一個命令路徑沒有改。未 commit。

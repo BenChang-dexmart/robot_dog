@@ -62,6 +62,9 @@
 
 | 2026-10-05 | guard 的差異語料快照由操作員跑（`guard_corpus.py --rebuild`），不為了讓 guard 放行而把樣本字串搬出腳本 | 被 guard 擋下的東西不改寫、不拆分（CLAUDE.md Safety）；guard 已停損、改動少，每次一條指令可接受 | 操作員 2026-10-05 凌晨授權 Claude 決定；HANDOFF §6 |
 | 2026-10-05 | 廠商 PDF 留在 private repo；轉 public 前先移除並改寫歷史 | repo 目前 private，風險低；授權條款未查（`UNKNOWN`） | 同上 |
+| 2026-10-08 | 稽核（`docs/reviews/2026-10-07_project_audit.md`）§三 第 1、2 項（slot 6／12 是否停用、筆電與 IPC 的拓樸）先不處理：馬達暫停，先做機構整理與整線 | 操作員優先處理實體結構；slot 6／12 仍可 Enable 的風險不變，重新接線上機前要回來決定 | 操作員 2026-10-08 |
+| 2026-10-08 | 手掃校準的「＋」改成固定＝URDF 正方向，不再由操作員自定 | 3D 視圖、3D 拖拉、姿勢檔都把 driver 的 q 當 URDF 的 q；手掃與 URDF 同一套正負，兩邊才一致 | 操作員 2026-10-08；稽核 §一 第 3 項 |
+| 2026-10-08 | 全部整合後，開機自啟直接以 `motor_tx_policy` `MOTION` 啟動 driver（取代稽核建議的「自啟只跑 RX_ONLY」） | 操作員決定。`MOTION` 只是允許 driver 送命令，Enable 仍要 GUI 逐顆按住 1 秒；設定 `MOTION` 的 unit／launch 行依 CLAUDE.md 由操作員自己寫（guard 也會擋 Claude 寫入），Claude 只準備其餘部分與檢查清單 | 操作員 2026-10-08 |
 
 ## 4. 可重現的陷阱
 
@@ -139,3 +142,4 @@
 | Gate C2 的 19 秒沒有 FD 實機重現仍未做（2026-10-04） | 2026-10-05 12:53–12:57 在 ID 12 單顆（slot 12）做了 3 輪「出力、靜止保持、`pkill -KILL` GUI」：每輪最後 MIT 到 FD 都是 0.020 s（門檻 0.5 s），無 `unhealthy`、can0 全程 ERROR-ACTIVE。**Gate C2 命名阻塞項沒有解除，也不是「已修好」**：1 顆馬達、3 輪，原本的 19 秒沒有重現、根因仍 `UNKNOWN`；10-04 的兩個離線假設與結果相符但不證明；三顆同時出力、ERROR-PASSIVE 未測。 | `docs/evidence/2026-10-05_ros_id12_gatec2_19s_124640_logs/`（硬體，操作員執行），2026-10-05 |
 | URDF（`cra373_full_new.urdf`）的關節限位、零位與軸向，當作模擬限位提案與站姿定義的依據（`docs/design/ui_inputs.md`、`config/motors.urdf_limits_proposal.json`，2026-10-01） | 操作員 2026-10-05 下午口述：**URDF 的設定是隨便打的、只供測試動作**，不是機構真值（`UNVERIFIED`：口述，來源是誰查證的沒有記錄）。現行：限位、零點、方向一律以台架手動量到的實體擋塊與操作員目測站姿為準；URDF 角只是顯示用標籤，不當範圍判斷的依據。**舊文件裡的 URDF 數字（thigh −90°～+45°、calf ±62°、站姿＝URDF 零位）都不再可用來判斷「行程合不合理」。** | 操作員口述 2026-10-05 |
 | Enable 後回授保鮮採 A1 的前半：`enable_motor` 在鎖內**自行停掉** FD-only 安全輪詢再送 FC（§3，2026-09-30） | 安全輪詢在 Enable 後**繼續跑**，只對「沒有 `requested_enable`、也沒有命令」的馬達送 FD；已 Enable 或有命令的 ID 跳過但仍佔時槽（每 ID ≤ 輪詢頻率），armed 但 `requested_enable` 被清掉的照樣送（那個 FD 就是欠的放力）；重複 start 不再多開執行緒、每輪用新的 stop Event。A1 的後半（keep-alive FC、0.35 秒新鮮度）不變。mock／離線，未硬體驗證 | 硬體 2026-10-06 11:00–11:17（`docs/evidence/2026-10-06_ros_rr_multi_live_motion_110013_logs/`）：第一顆 Enable 後其他顆完全沒有幀、0.35 s 後變 offline，第二顆 Enable 被拒 8 次；馬達只在被輪詢時回覆（P-34）。操作員 2026-10-06 選「driver 繼續輪詢沒出力的」；`tests/test_safe_poll_with_enabled.py` |
+| ERROR-PASSIVE／WARNING 時不放行 FD，等回到 ERROR-ACTIVE 才送欠送的 FD（§3 2026-10-04；10-05 的選項 B；「週一前不改安全層」） | bus 是 UP、bitrate 相符、非 listen-only、RX 還活著，而且狀態是 ERROR-ACTIVE／WARNING／PASSIVE 時，**FD 照送**（`MitMotorRuntime._fd_ready`）。MIT、FC、安全輪詢、Discover 仍只在 ERROR-ACTIVE 時送；BUS-OFF／STOPPED 連 FD 也不送。代價：bus 一降級，出力中的關節立刻放力，有負載的會掉。同批加上 driver 端步幅上限 `max_position_step_rad`（10°，只在 staging 檢查），以及 Enable 時回授須在限位 ±3° 內。 | 2026-10-07 稽核項 5、6：整腿出力中一顆驅動器電源被扯（10-05 實際發生過）時，其他關節收不到命令也收不到放開，停在最後設定點，關掉 driver 也不送 FD。操作員 2026-10-08 要求把剩餘安全問題處理乾淨，並在第一次被分類器擋下後說「再試一次」。全部 mock／離線，實機 `UNVERIFIED`。 |

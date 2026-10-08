@@ -31,8 +31,8 @@ import time
 from collections.abc import Callable
 
 from ..ros2.command_hold import CommandHold
-from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, POSITION, STATUS_STALE_S, STIFFNESS, TICK_S,
-                   TRANSPORT_FAILED, SendFn)
+from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, OUTSIDE_OK_RAD, POSITION, STATUS_STALE_S,
+                   STIFFNESS, TICK_S, TRANSPORT_FAILED, SendFn)
 from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa: F401  (why_not_member re-exported)
 
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
@@ -47,6 +47,16 @@ EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
 
 def to_p(mv: MotorView, q: float) -> float:
     return q if mv.frame_active else mv.zero_offset + mv.direction * q
+
+
+def _outside_reason(joint: str, mv: MotorView) -> str | None:
+    """As LiveController.range_reason: more than OUTSIDE_OK_RAD outside the limits = the first command would jump."""
+    if mv.position is None or mv.min_position is None or mv.max_position is None:
+        return None
+    if mv.min_position - OUTSIDE_OK_RAD <= mv.position <= mv.max_position + OUTSIDE_OK_RAD:   # NaN fails: refused
+        return None
+    return (f"{slot_joint(joint)} 目前在限位外超過 {math.degrees(OUTSIDE_OK_RAD):.0f}°："
+            "用手扳回範圍內，或到校準頁重掃")
 
 
 def to_q(mv: MotorView, p: float) -> float:
@@ -172,6 +182,9 @@ class PoseController:
         stale = [slot_joint(j) for j in joints if not self.mv(j).fresh]
         if stale:
             return f"{'、'.join(stale)} 沒有新鮮回授：先到診斷頁開安全輪詢"
+        for joint in joints:
+            if (why := _outside_reason(joint, self.mv(joint))) is not None:
+                return why
         return None
 
     def why_not_send(self) -> str | None:
@@ -253,7 +266,14 @@ class PoseController:
             if not self.status_fresh() or mv is None or not mv.fresh:
                 self.release_all(f"{slot_joint(joint)} Enable 後沒有新鮮回授：全部放力")
                 return
+            if (why := _outside_reason(joint, mv)) is not None:   # checked again: the joint may have moved
+                self.release_all(f"{why}：全部放力")
+                return
             p = mv.position                       # first command = where the motor is: no jump
+            if mv.min_position is not None and mv.max_position is not None:
+                # resting just outside its limits (the hanging calf on its stop, <= OUTSIDE_OK_RAD): start at the
+                # nearest limit, as LiveController does; the driver refuses a target outside (audit 2026-10-07 #15)
+                p = min(mv.max_position - EDGE, max(mv.min_position + EDGE, p))
             self.p_cmd[joint] = self.start[joint] = self.goal[joint] = p
             self.velocity[joint] = 0.0
             self.rejected.pop(joint, None)

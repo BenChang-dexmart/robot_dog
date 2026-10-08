@@ -91,7 +91,7 @@ def proposal():
 
 def test_committed_proposal_names_the_current_urdf_and_is_marked_provisional():
     doc = proposal()
-    assert doc["urdf"]["sha256"] == hashlib.sha256(Path(doc["urdf"]["path"]).read_bytes()).hexdigest()
+    assert doc["urdf"]["sha256"] == hashlib.sha256((Path(__file__).resolve().parents[1] / doc["urdf"]["path"]).read_bytes()).hexdigest()
     assert "PROVISIONAL" in doc["category"] and "NOT hardware verified" in doc["category"]
     assert "ground / stand height" in doc["method"]["not_modelled"]
     for leg in doc["legs"].values():                              # the weak spot is stated, not hidden

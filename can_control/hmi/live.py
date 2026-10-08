@@ -558,6 +558,7 @@ class LiveController:
             self._leg = None
             self.hold.stop()
             self.live = False
+            joints = set(self.enabled) | set(self._holds) | ({self.pending} if self.pending else set())
             self._holds.clear()
             self.pending = None
             self.enabled.clear()
@@ -570,6 +571,9 @@ class LiveController:
         if not self._try_send(self._send_estop, True, done):
             self._event("reply", service="/motor/e_stop", success=False,
                         message="service 不可用：軟體急停沒有送出，請按實體急停" + self.last_send_error, origin="GUI")
+        with self._lock:   # a Disable per joint as well, as PoseController.estop (design 3.8; audit 2026-10-07 #8)
+            for joint in sorted(joints):
+                self._disable(joint, "軟體急停後保險起見送 Disable")
 
     def reset_estop(self) -> None:
         def done(ok: bool, message: str) -> None:

@@ -54,10 +54,21 @@ def test_explicit_fd_is_rate_limited_to_10_hz_per_id():
     assert 1 <= world.payloads().count(FD) <= 10             # float steps may skip a slot, never exceed 10 Hz
 
 
-def test_explicit_disable_while_the_bus_is_not_ready_is_owed_and_sent_when_it_recovers():
+def test_explicit_disable_on_a_degraded_bus_sends_fd_at_once():
+    """ERROR-PASSIVE still transmits: a release must not wait for ERROR-ACTIVE (audit 2026-10-07 #5, 2026-10-08)."""
+
     world = World()
     world.enable()
     _bus(world, "ERROR-PASSIVE")
+    world.bus.sent.clear()
+    world.rt.disable_motor("FR_calf")
+    assert world.payloads() == [FD] and 6 not in world.rt._armed
+
+
+def test_explicit_disable_while_the_bus_is_off_is_owed_and_sent_when_it_recovers():
+    world = World()
+    world.enable()
+    _bus(world, "BUS-OFF")
     world.bus.sent.clear()
     world.rt.disable_motor("FR_calf")
     assert world.payloads() == [] and 6 in world.rt._armed
@@ -121,6 +132,8 @@ def test_release_status_reports_whether_fd_can_go_out():
     world.enable()
     assert world.rt.release_status() == "sent"
     _bus(world, "ERROR-PASSIVE")
+    assert world.rt.release_status() == "sent"          # FD still goes out on a degraded bus
+    _bus(world, "BUS-OFF")
     assert world.rt.release_status() == "bus_not_ready"
     rx = World(policy="RX_ONLY")
     assert rx.rt.release_status() == "blocked_by_policy"
@@ -160,19 +173,31 @@ def test_metrics_report_armed_ids_and_clear_them_after_fd():
     assert world.rt.metrics().armed_ids == ()
 
 
-# --- 1e (pins current behaviour, operator option B) -----------------------------------------------------------------
-def test_error_warning_locks_tx_clears_enable_and_sends_no_fd_until_error_active():
+# --- 1e (operator 2026-10-08 replaces option B: a degraded bus releases at once, MIT stays locked) -----------------
+@pytest.mark.parametrize("state", ["ERROR-WARNING", "ERROR-PASSIVE"])
+def test_degraded_bus_locks_mit_clears_enable_and_sends_one_fd(state):
     world = World()
     world.enable()
     _hold_for(world, 0.3)
     world.bus.sent.clear()
-    _bus(world, "ERROR-WARNING")
+    _bus(world, state)
     assert world.rt.metrics().transmit_ready is False and not world.requested()
     for _ in range(10):
         world.step(0.02)
-    assert world.payloads() == [] and world.rt._armed == {6}
-    _bus(world, "ERROR-ACTIVE")
-    world.step(0.02)
+    assert world.payloads() == [FD] and world.rt._armed == set()   # no MIT, no keep-alive FC, one FD
+    with pytest.raises(MotorRuntimeError):
+        world.rt.enable_motor("FR_calf")
+
+
+def test_degraded_bus_send_path_passes_fd_only():
+    world = World()
+    world.enable()
+    _bus(world, "ERROR-PASSIVE")
+    world.bus.sent.clear()
+    for payload in (FC, bytes.fromhex("7F FF 81 F0 00 33 37 FF")):
+        with pytest.raises(MotorRuntimeError, match="interlock"):
+            world.rt._send_locked(6, payload)
+    world.rt._send_locked(6, FD)
     assert world.payloads() == [FD]
 
 

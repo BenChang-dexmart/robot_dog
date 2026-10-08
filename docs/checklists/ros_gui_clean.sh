@@ -9,7 +9,7 @@ cd "$ROOT" || exit 1
 set +u
 source /opt/ros/lyrical/setup.bash
 source ros2_ws/install/setup.bash
-export ROS_DOMAIN_ID=${1:-78} ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=${1:-78} ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-1} ROS_AUTOMATIC_DISCOVERY_RANGE=${DEXMART_DISCOVERY_RANGE:-LOCALHOST}   # Humble reads the first, Lyrical only the second (its setup.bash sets SUBNET)
 exec env -u GTK_PATH -u GTK_EXE_PREFIX -u GIO_MODULE_DIR -u LOCPATH -u GTK_IM_MODULE_FILE \
     -u GSETTINGS_SCHEMA_DIR -u XDG_DATA_DIRS -u GTK_MODULES \
     ros2 run can_control dexmart_ros_gui

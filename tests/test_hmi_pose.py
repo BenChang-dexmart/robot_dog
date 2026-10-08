@@ -159,6 +159,29 @@ def test_first_command_is_the_current_position():
     assert (f["mode"], f["kp"], f["kd"], f["torque_ff"]) == (POSITION, 2.9, 1.0, 0.0)
 
 
+def test_first_command_outside_the_limits_starts_at_the_nearest_limit():
+    """The hanging calf rests on its stop, past the inset limit: the first target is the limit (driver accepts it)."""
+
+    r = Rig()
+    lo = SLOTS["FR_calf_joint"]["limits"][0]
+    r.measured["FR_calf_joint"] = lo - 0.02
+    r.feed()
+    r.hold_all()
+    first = r.sent("FR_calf_joint")[0]["position"]
+    assert lo < first < lo + 1e-5
+
+
+def test_confirm_refused_when_a_member_is_far_outside_the_limits():
+    """More than OUTSIDE_OK_RAD outside: clamping would be a jump (review 2026-10-08), so nothing is enabled."""
+
+    r = Rig()
+    r.measured["FR_calf_joint"] = SLOTS["FR_calf_joint"]["limits"][0] - 0.2
+    r.feed()
+    assert r.c.enter() is None
+    assert "限位外" in (r.c.confirm_enable() or "")
+    assert r.commands == [] and not any(on for _, on in r.enables)
+
+
 @pytest.mark.parametrize("degs", [(20.0, -10.0), (35.0, -3.0)])   # either joint can be the slowest one
 def test_synchronized_ramp_equal_arrival_and_speed_caps(degs):
     r = Rig().hold_all()

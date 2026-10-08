@@ -73,7 +73,7 @@ class World:
         self.t = 100.0
         configs = [cfg if c.slot_index == 6 else c for c in default_motor_configs()]
         self.rt = MitMotorRuntime(configs, backend="socketcan", interface="can0", tx_policy="MOTION",
-                                  clock=lambda: self.t)
+                                  clock=lambda: self.t, max_position_step_rad=10.0)   # frames only; step: own tests
 
         class Bus:
             sent: list = []
@@ -88,6 +88,7 @@ class World:
         self.bus.sent = []
         self.rt._transport = self.bus
         self.rt._transmit_ready = True
+        self.rt._fd_ready = True
         self.rt._bus_healthy = True
         self.rt.receive_frame(FEEDBACK_ID6, received_at=self.t)
         self.rt.enable_motor("FR_calf")
