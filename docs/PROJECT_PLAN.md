@@ -84,7 +84,7 @@ Motor services: `/motor/enable`, `/motor/set_command`, `/motor/e_stop`, `/motor/
 
 ### Motor configuration (`config/motors.json`)
 
-Twelve slots, `slot_index` 1–12. Slots 1–10 are named `{leg}_{joint}` (`FL/FR/RL/RR` × `hip/thigh/calf`, inner to outer; as of 2026-10-05 the file holds RR 1–3, FR 4–6, RL 7–9, FL_hip 10); slots 11–12 are still generic (`Joint 11`, `Joint 12`; `default_motor_configs` makes all twelve generic). Per slot:
+Twelve slots, `slot_index` 1–12. Slots 1–10 are named `{leg}_{joint}` (`FL/FR/RL/RR` × `hip/thigh/calf`, inner to outer; as of 2026-10-08 the file holds RR 1–3, FR 4–6, RL 7–9, FL 10–12; `default_motor_configs` makes all twelve generic `Joint NN`). Per slot:
 
 - `motor_id` — CAN node ID (command `0x00N`, feedback `0x01N`), or null when no motor is assigned. IDs are globally unique across buses.
 - `enabled_in_config` — the only gate that lets the driver Enable or command the slot. `mapping_confirmed` records that the physical joint identity was verified; `enable_motor` refuses a slot without it (since 2026-10-05). `/motor/set_mapping` only changes `motor_id`/`joint_name` and always writes `mapping_confirmed` false; the operator confirms wiring by editing the file.

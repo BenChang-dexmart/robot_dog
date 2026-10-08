@@ -1,0 +1,5 @@
+requester: making request: dexmart_msgs.srv.SetSafePoll_Request(enable=False)
+
+response:
+dexmart_msgs.srv.SetSafePoll_Response(success=True, message='Safe disabled polling stopped.')
+

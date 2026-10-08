@@ -60,3 +60,24 @@ def test_a_hung_ip_raises_instead_of_blocking(monkeypatch):
         assert "did not answer" in str(exc)
     else:
         raise AssertionError("expected CLIError")
+
+
+IPC_FIXTURE = Path(__file__).parent / "fixtures" / "ipc_can_motor_iproute2_5.15_2026-10-08.json"
+
+
+def test_iproute2_5_15_without_ctrlmode_means_listen_only_off():
+    """IPC (Ubuntu 22.04, iproute2 5.15): neither ctrlmode nor ctrlmode_supported when no mode is on."""
+    status = parse_interface_status("can_motor", IPC_FIXTURE.read_text(encoding="utf-8"))
+    assert (status.operstate, status.can_state, status.bitrate, status.listen_only) == ("UP", "ERROR-ACTIVE", 1_000_000, False)
+
+
+def test_iproute2_5_15_with_listen_only_on_is_detected():
+    links = json.loads(IPC_FIXTURE.read_text(encoding="utf-8"))
+    links[0]["linkinfo"]["info_data"]["ctrlmode"] = ["LISTEN-ONLY"]   # what the IPC printed with listen-only on
+    assert parse_interface_status("can_motor", json.dumps(links)).listen_only is True
+
+
+def test_can_details_without_bittiming_const_stay_unknown():
+    links = json.loads(IPC_FIXTURE.read_text(encoding="utf-8"))
+    del links[0]["linkinfo"]["info_data"]["bittiming_const"]
+    assert parse_interface_status("can_motor", json.dumps(links)).listen_only is None

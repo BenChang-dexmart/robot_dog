@@ -1,0 +1,5 @@
+{"event": "PREFLIGHT_START", "channel": "can0", "bitrate": 1000000, "node_id": 10}
+{"can_id": "0x60A", "data": "40 08 10 00 00 00 00 00", "dlc": 8, "event": "SDO_TX_ATTEMPT", "label": "1008:00"}
+{"event": "SDO_TX_SUBMITTED", "label": "1008:00", "submitted_monotonic_ns": 296532115687726}
+{"can_id": "0x024", "data": "00 30 00 00 00 00 80 00", "dlc": 8, "event": "CAN_RX", "is_error_frame": true, "is_extended_id": false, "is_fd": false, "is_remote_frame": false, "label": "1008:00", "received_monotonic_ns": 296533088239207, "timestamp": 1791430728.8242173}
+{"event": "PREFLIGHT_FAIL", "error": "SDO timeout waiting for 1008:00 from Node 10"}

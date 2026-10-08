@@ -81,7 +81,7 @@ ROS callback 只做驗證與暫存期望狀態；時序由排程器掌控。`Soc
 完整檔案表：`docs/REPO_MAP.md`（英文）。其中兩個承載安全規則：
 
 - `can_control/ros2/motor_runtime.py`——**TX 策略圍籬**在 `MitMotorRuntime._send_locked`（`RX_ONLY` 擋下所有 TX；`FD_ONLY` 只放行 `FF FF FF FF FF FF FF FD`）；預設策略（`RX_ONLY`）在 `MitMotorRuntime.__init__` 設定。
-- `config/motors.json`——12 個槽：槽 1–10 命名 `{腿}_{關節}`（例如 `RR_hip`），槽 11–12 目前仍是通用名稱 `Joint 11`／`Joint 12`；`enabled_in_config` 才是實際的啟用閘。不要寫入推算或猜測的值；提案放 `config/motors.derived_proposal.json`。欄位語意：`docs/PROJECT_PLAN.md`「Motor configuration」；目前填了哪些槽：`docs/HANDOFF.md` §4。
+- `config/motors.json`——12 個槽：12 個槽都命名為 `{腿}_{關節}`（例如 `RR_hip`；槽 11 自 2026-10-08 起是 `FL_thigh`，槽 12 是 `FL_calf`）；`enabled_in_config` 才是實際的啟用閘。不要寫入推算或猜測的值；提案放 `config/motors.derived_proposal.json`。欄位語意：`docs/PROJECT_PLAN.md`「Motor configuration」；目前填了哪些槽：`docs/HANDOFF.md` §4。
 
 ## 建置與執行
 

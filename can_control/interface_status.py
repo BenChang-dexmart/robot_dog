@@ -68,6 +68,11 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
     elif isinstance(info_data.get("ctrlmode_supported"), list) and "LISTEN-ONLY" in info_data["ctrlmode_supported"]:
         # iproute2 omits ctrlmode entirely when no controller mode is enabled.
         listen_only = False
+    elif "ctrlmode_supported" not in info_data and isinstance(info_data.get("bittiming_const"), dict):
+        # iproute2 5.15 (Ubuntu 22.04, the IPC) prints neither ctrlmode nor ctrlmode_supported when no mode is on, and
+        # ctrlmode ["LISTEN-ONLY"] when it is (checked both ways on the IPC 2026-10-08). Full CAN details without
+        # ctrlmode therefore mean off; output without bittiming_const stays unknown (fail closed).
+        listen_only = False
     operstate = link.get("operstate")
     if not isinstance(operstate, str):
         raise CLIError(f"Could not determine operational state for {channel}")

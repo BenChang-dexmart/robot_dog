@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, Shutdown
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -43,12 +43,14 @@ def generate_launch_description():
         DeclareLaunchArgument("params_file", default_value=default_params,
                               description="ROS parameter YAML for both drivers (system.yaml)"),
         Node(package="can_control", executable="dexmart_motor_driver", name="dexmart_motor_driver", output="screen",
+             on_exit=Shutdown(reason="motor driver exited"),   # the whole launch ends, so systemd can restart it
              parameters=[params_file, {"backend": motor_backend, "motor_can_interface": motor_interface,
                                        "motor_can_interfaces": LaunchConfiguration("motor_can_interfaces"),
                                        "bus_fault_policy": LaunchConfiguration("bus_fault_policy"),
                                        "motor_tx_policy": motor_tx_policy,
                                        "joint_config_path": joint_config_path}]),
         Node(package="can_control", executable="dexmart_imu_driver", name="dexmart_hi14_imu_driver", output="screen",
+             on_exit=Shutdown(reason="IMU driver exited"),
              parameters=[params_file, {"backend": imu_backend, "imu_can_interface": imu_interface}]),
         Node(package="can_control", executable="dexmart_ros_gui", name="dexmart_ros_gui", output="screen",
              condition=IfCondition(start_gui)),

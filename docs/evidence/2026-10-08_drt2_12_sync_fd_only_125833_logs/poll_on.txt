@@ -1,0 +1,6 @@
+waiting for service to become available...
+requester: making request: dexmart_msgs.srv.SetSafePoll_Request(enable=True)
+
+response:
+dexmart_msgs.srv.SetSafePoll_Response(success=True, message='Safe disabled polling active at 5 Hz per known motor; FD only.')
+

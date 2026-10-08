@@ -1,0 +1,14 @@
+[Unit]
+Description=DEXMART CAN interfaces (bitrate and up; no frames sent)
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/dexmart/robot.env
+# root-owned copy (install.sh): aaeon must not be able to edit what root runs
+ExecStart=/usr/local/sbin/dexmart-can-setup
+
+[Install]
+WantedBy=multi-user.target

@@ -62,3 +62,36 @@ def test_socketcan_frames_are_drained_by_a_slow_timer_not_a_2ms_poll(monkeypatch
             node.destroy_node()
         rclpy.shutdown()
     assert not node._rx_thread.is_alive()
+
+
+class IdleTransport(OneCycleTransport):
+    def __init__(self, channel):
+        self._frames = []
+
+
+@pytest.mark.parametrize("rate_hz, expected", [(50.0, 10), (100.0, 20), (200.0, 20)])
+def test_imu_publish_rate_parameter_decimates_the_tpdo4_stream(monkeypatch, rate_hz, expected):
+    """DRT2-11: /imu/data at imu_publish_rate_hz from a ~100 Hz TPDO stream; stamps stay the receive times."""
+
+    monkeypatch.setattr(imu_module, "SocketCANTransport", IdleTransport)
+    monkeypatch.setattr(imu_module, "inspect_interface", lambda channel: InterfaceStatus(
+        channel=channel, operstate="UP", bitrate=500_000, listen_only=False, can_state="ERROR-ACTIVE"))
+    monkeypatch.setenv("ROS_DOMAIN_ID", os.environ.get("ROS_DOMAIN_ID") or str(random.randint(100, 200)))
+    rclpy.init(args=["--ros-args", "-p", "backend:=socketcan", "-p", "imu_can_interface:=fake0",
+                     "-p", f"imu_publish_rate_hz:={rate_hz}"])
+    node = None
+    try:
+        node = imu_module.HI14ImuNode()
+        published = []
+        node.imu_pub = SimpleNamespace(publish=published.append)
+        t0 = time.monotonic()
+        for cycle in range(20):                                   # 20 cycles at 100 Hz = 0.2 s
+            for can_id, data in imu_module.MOCK_TPDO_FIXTURES:
+                stamp = node.get_clock().now().to_msg()
+                node._rx_queue.put((can_id, data, False, False, False, False, t0 + cycle * 0.01, stamp))
+            node._drain_rx_queue()
+        assert len(published) == expected
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.shutdown()

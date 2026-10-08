@@ -10,6 +10,8 @@ import types
 
 import pytest
 
+pytest.importorskip("PySide6")   # the M2 backend imports Qt; the IPC has no GUI stack
+
 from can_control.m2_can_backend import SocketCANWorker
 from can_control.motor_model import MotorConfig
 

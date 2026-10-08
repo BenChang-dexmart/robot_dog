@@ -1,0 +1,15 @@
+[INFO] [launch]: All log files can be found below /home/aaeon/.ros/log/2026-10-08-13-09-22-258221-BOXER-8652AI-B1-5417
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [dexmart_motor_driver-1]: process started with pid [5418]
+[INFO] [dexmart_imu_driver-2]: process started with pid [5420]
+[dexmart_motor_driver-1] [INFO] [1791436162.947342112] [dexmart_motor_driver]: Motor CAN bus can_motor healthy: can_motor state=ERROR-ACTIVE, link=UP, bitrate=1000000, listen_only=False; TX authorized (FD_ONLY)
+[dexmart_motor_driver-1] [INFO] [1791436163.006468704] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=can_motor, slots=12, control_rate=50 Hz
+[dexmart_imu_driver-2] [INFO] [1791436163.058928032] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=socketcan, interface=can_imu, node_id=8, frame_id=imu_link; receive-only
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT) again, ignoring...
+[INFO] [dexmart_imu_driver-2]: sending signal 'SIGINT' to process[dexmart_imu_driver-2]
+[INFO] [dexmart_motor_driver-1]: sending signal 'SIGINT' to process[dexmart_motor_driver-1]
+[INFO] [dexmart_imu_driver-2]: process has finished cleanly [pid 5420]
+[INFO] [launch]: process[dexmart_imu_driver-2] was required: shutting down launched system
+[INFO] [dexmart_motor_driver-1]: process has finished cleanly [pid 5418]
+[INFO] [launch]: process[dexmart_motor_driver-1] was required: shutting down launched system

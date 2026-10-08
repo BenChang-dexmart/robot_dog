@@ -191,8 +191,8 @@
   },
   {
     "slot_index": 11,
-    "joint_name": "Joint 11",
-    "motor_id": null,
+    "joint_name": "FL_thigh",
+    "motor_id": 11,
     "direction": null,
     "zero_offset": null,
     "min_position": null,
@@ -203,9 +203,9 @@
     "max_kd": null,
     "enabled_in_config": false,
     "mapping_confirmed": false,
-    "mit_p_max": null,
-    "mit_v_max": null,
-    "mit_t_max": null,
+    "mit_p_max": 3.2,
+    "mit_v_max": 65.0,
+    "mit_t_max": 60.0,
     "bus": null
   },
   {

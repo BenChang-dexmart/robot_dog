@@ -80,3 +80,9 @@
 ## 5. 歷史
 
 （尚無。值有變時在此新增：日期、ID、參數、舊值→新值、證據檔。ID 10 若日後 CAN 接上並讀取，與 A_HMI 值的比對也記在這裡。）
+
+- **2026-10-08 11:39，`can0` 1 Mbps，Claude 只送 SDO 讀取（`node6_cli preflight --allow-unknown-identity`），硬體讀值：** 三顆的 identity 都是 `01-OMS2C-N015RE`／`OMS2MD1V100b 2026070210T11`／hw `02`，`01-11`＝6、`01-29`＝9、`01-30`＝1、`01-31`＝910、`09-22`＝4（1000K）、`09-32`＝1、`01-04`＝4188、`03-05`＝100、`05-30`＝1；`09-19` 依序是 10、11、12。
+  - ID 10：`07-23/24/25`＝0/0/0，也就是預設的 ±12.5 rad、±65.0 rad/s、±18.0 Nm。`01-12`＝1。**第一次經 CAN 讀到**，MIT 範圍與 A_HMI 匯出值一致，A_HMI 其餘欄位未逐一比對。證據 `docs/evidence/2026-10-08_preflight_id10_113940.jsonl`。
+  - ID 11：`07-23/24/25`＝32/0/600，也就是 ±3.2 rad、±65.0 rad/s、±60.0 Nm。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id11_113940.jsonl`。
+  - ID 12：`07-23/24/25`＝32/0/600，與 `config/motors.json` slot 12 的 `mit_*` 一致。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id12_113940.jsonl`。
+  - 同一次稍早的第一輪（11:38，馬達未上電）三顆都 SDO 逾時、`can0` 進入 ERROR-PASSIVE，殘缺紀錄是 `docs/evidence/2026-10-08_preflight_id*_113846.jsonl`。

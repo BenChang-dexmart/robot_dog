@@ -1,0 +1,26 @@
+[Unit]
+Description=DEXMART robot dog ROS 2 drivers (motor + HI14 IMU)
+After=network-online.target dexmart-can.service user-runtime-dir@1000.service
+Wants=network-online.target
+Requires=dexmart-can.service user-runtime-dir@1000.service
+
+[Service]
+Type=simple
+User=aaeon
+EnvironmentFile=/etc/dexmart/robot.env
+# Same lock directory as an interactive login of aaeon (needs: loginctl enable-linger aaeon), so a manual
+# driver launch and this service exclude each other on the same CAN interface.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=HOME=/home/aaeon
+ExecStart=/home/aaeon/robot_dog/deploy/ipc/start_robot.sh
+# SIGINT like Ctrl+C: the motor driver's shutdown path sends FD (unless RX_ONLY) before it exits.
+KillSignal=SIGINT
+TimeoutStopSec=15
+# always: a driver exit ends the launch with status 0 (launch Shutdown), which on-failure would not restart
+Restart=always
+RestartSec=3
+# exit 2 = a configuration error in robot.env: restarting cannot fix it
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

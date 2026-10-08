@@ -264,6 +264,76 @@
     - **還沒做：** 在 IPC 上跑 socketcan（接真的 IMU 或馬達）、NTP、開機自啟（DRT2-13）、操作員筆電端的 ROS 版本確認。
 - **2026-10-07 晚 全專案稽核（操作員要求；全部離線讀碼與 mock，六個唯讀 agent 並行，主 session 核對；未改程式、未碰 CAN）：** 報告 `docs/reviews/2026-10-07_project_audit.md`。進入「全部校準」與多顆 MOTION 前要先處理的：(1) 🔴 slot 6／12 用台架值卻可 Enable，`request_enable` 不要求框架啟用（`motor_manager.py:220`）；(2) 🔴 POSITION／RAW_MIT 限位只查目標值，kp＝0 加 v／tff 會越限一直轉（`panel_safety.py:178-200`）；(3) 🔴 手掃 `direction` 是操作員自定正負，3D／姿勢檔卻當 URDF 正方向；(4) 🔴 「筆電經 SSH 隧道連 IPC」做不到（DDS 走 UDP）；(5) 🟠 bus 非 ERROR-ACTIVE 時所有 FD 釋放都被擋（已登記，多顆前要重決）；(6) 🟠 driver 無 kp·Δp／步幅限制、Enable 不查回授在限位內；(7) 🟠 HMI 校準寫 GUI 主機的 `motors.json`；(8) 🟠 即時模式 F12 不逐顆 Disable；(9) 🟠 hold `reply_timeout_s=1.0` > 0.35 s；(10) 🟠 `ROS_LOCALHOST_ONLY=1` 在 Lyrical 無效，台架 MOTION driver 對子網可見；(11) 🟠 `ros_gate_*.sh` 預設 `can0`（現在是 SDK 台架）。文件層：`docs/evidence/2026-10-06_ros_rr_leg_enable_motion_135440_logs/` 是三顆同時 MOTION 約 287 s 的硬體紀錄，HANDOFF 未記錄、授權與結果 `UNKNOWN`；§4「只有 slot 6 可 Enable」等多處過期（報告附錄 F）。待操作員決定的 7 項在報告 §三。
   - **操作員 2026-10-08 的回覆（決策列見 PROJECT_MEMORY §3）：** （編號依報告 §三）第 1、2 項先不處理，馬達暫停，先做機構整理與整線；第 3 項手掃「＋」改成固定＝URDF 正方向；第 4 項（安全層要不要改）待討論；第 6 項全部整合後開機自啟直接用 `MOTION`（該行由操作員自己寫）。第 5 項（10-06 13:55 RR 三顆同時出力那次的經過與授權）與第 7 項（DRT2-12 同步定義）未答。
+- **2026-10-08 接線改變（操作員口述，取代 10-06 的分工）：** `can0`（1 Mbps）接馬達 ID 10／11／12；`can1` 接 HI14 IMU（500 kbps）。SDK 台架不再占用 `can0`。`bench_up.sh` 預設介面仍是 `can1`，接馬達時要明確寫 `can0`。slot 狀態：
+  - slot 10（FL_hip）：只有 motor_id，沒有限位，`mit_*` 還沒用 SDO 讀；
+  - slot 11（名稱仍是 `Joint 11`）：motor_id 為 null；
+  - slot 12（FL_calf）：仍是台架目測值卻可以 Enable（稽核項 1），重掃前不要出力。
+
+  實體 ID 有沒有回應、IMU 的 COB-ID：`UNVERIFIED`。
+  - **11:39 實測（硬體；Claude 只送 SDO 讀取，旁聽 5 s）：**
+    - `can1` 收到 Node 8 TPDO1–4（`0x188`／`0x288`／`0x388`／`0x488`），每個約 100 Hz，錯誤幀 0。
+    - `can0` 閒置時沒有任何幀。ID 10、11、12 的 SDO 讀取都成功，讀值與證據檔在 `docs/motor_can_params.md` §5。
+    - ID 10 的 MIT 範圍是預設 ±12.5 rad，ID 11、12 是 ±3.2 rad。
+    - 第一輪在馬達未上電時跑，三顆都逾時，`can0` 進入 ERROR-PASSIVE。重設後恢復；第二輪開始前又是 ERROR-PASSIVE，第二輪跑完再重設一次。
+  - **slot 11 已填（操作員確認 ID 11＝FL_thigh，Claude 改檔，備份 `config/motors.json.bak-20261008-114330`）：** `joint_name` 改為 `FL_thigh`、`motor_id` 填 11、`mit_*` 填 3.2／65.0／60.0（CAN 讀值）。兩個旗標維持 false，限位、方向、零點仍是 null。
+  - **操作員：各顆驅動器參數「還沒有全部統一重新對齊過」。** 之後操作員若用 SDO 改了 `07-23/24/25`，對應 slot 的 `mit_*` 必須重新讀取並更新；不然回授和命令的換算倍率會錯（例如 ±12.5 對 ±3.2，差 3.9 倍），而且之前用舊倍率手掃的限位也要重掃。
+- **2026-10-08 下午 IPC／IMU／ROS 2（DRT2-11～14；操作員目標「今天全部處理好，除了校準」；未 commit）：** 操作員決定：
+  - IMU 經 gs_usb 接 IPC（IPC 的 CAN 全部用 USB 轉接頭）；
+  - `/imu/data` 預設 50 Hz、可設定；
+  - 同步方式是「同一時鐘、收到 CAN 幀當下蓋章」，容許誤差 10 ms；
+  - 自啟先帶 IMU＋motor `RX_ONLY`。
+
+  完成的部分：
+  - **DRT2-11：** `imu_node` 新增參數 `imu_publish_rate_hz`（`system.yaml` 預設 50）。降頻規則：距離上一筆已發佈的樣本超過 90 % 週期才發佈。**台架硬體實測：IMU 在 `can1`、只收不送，`/imu/data` 49.35／49.5 Hz。**
+  - **DRT2-12：**
+    - `motor_node._feedback_stamp`：`/joint_states` 的 stamp 改成最新一筆已發佈回授的接收時間，從 monotonic 換算到 ROS clock。IMU 本來就在 RX thread 收到時蓋章。
+    - 量測工具 `docs/checklists/drt2_12_sync_check.py`，判定：配對差 p95 ≤10 ms，延遲 p95 在 0–50 ms（只用來證明同一個時鐘），重複的 stamp 只算一次。
+    - **真實 IMU 實測：延遲 p50 9.7 ms、p95 12.2 ms**，這是佇列每 10 ms 處理一次加上 DDS 的時間，不是時間戳誤差。
+    - **配對差還沒有實測：** 需要馬達回授，也就是 FD_ONLY 安全輪詢 `can0` 的 ID 10–12，等操作員確認沒有撐重。
+  - **DRT2-13：** `deploy/ipc/` 下的 env、`can_setup.sh`、`start_robot.sh`、兩個 systemd unit、`install.sh`；launch 加了 `on_exit=Shutdown`。
+    - 台架硬體驗證（寫死 `RX_ONLY`、motor mock、IMU `can1`）：topic 清單 8 個，driver 一結束整個 launch 就停。
+    - `start_robot.sh` 的 policy 來自變數，guard 拒絕讓 Claude 執行，要由操作員在 IPC 上驗證。
+  - **DRT2-14：** `docs/ipc_environment.md`。
+  - **`reviewer` 一輪：**
+    - 🔴 launch 因 `Shutdown` 結束時 exit 0，`Restart=on-failure` 不會重啟，改成 `Restart=always`。
+    - 🟡 `can_setup` 會先關掉介面才發現不是 CAN，改成先確認是 ARPHRD_CAN 280。
+    - 🟡 重複的 joint stamp 會把延遲灌大。
+    - 🟡 文件寫排除 evidence 會讓 stamp 寫不出來。
+    - 🟡 root 執行 aaeon 可以改寫的腳本，改成 install 一份到 `/usr/local/sbin`。
+    - 🟢 `user-runtime-dir@1000` 的排序、exit code 改成 2。
+
+    以上都已修。🟢「joint stamp 測試沒有經過 topic」沒修。
+  - **檢查（mock／離線）：** 全套 627 passed、3 skipped（review 修正前）；修正後 `test_drt2_12_sync_check` 5 passed。
+  - **13:00–13:10 IPC（硬體；IPC 恢復連線，IMU 和馬達 10–12 各用一個 gs_usb 接到 IPC）：**
+    - 程式碼同步到 IPC，Humble 建置通過，整套測試 512 passed、11 skipped（第一次在 IPC 上全綠）。
+    - IPC 時鐘慢了一週，已手動對時，沒有 NTP。
+    - **L4T kernel 沒有 gs_usb，自己編譯了模組**（步驟寫在 `docs/ipc_environment.md` §2）。
+    - udev 依序號固定介面名稱：`can_imu`、`can_motor`。
+    - iproute2 5.15 不開 listen-only 時不輸出 `ctrlmode`，driver 原本判 `listen_only=None`、bus 不健康。已修 `interface_status`（fence 檔），加了 IPC 的真實 fixture 測試。
+    - IPC 上實測：
+      - topic 清單 8 個；
+      - `/imu/data` 50.0 Hz，台架機透過網路線收到也是 50.0 Hz；
+      - **DRT2-12 PASS**：配對差 p95 9.93 ms，證據 `docs/evidence/2026-10-08_drt2_12_sync_ipc_fd_only_130921_logs/`，只送了 FD。
+    - 前一輪在台架機上跑也 PASS（p95 9.9 ms，`…_125833_logs`）；更前面 12:54 那輪 FAIL，原因是時間戳每次換算有微秒抖動，已修。
+  - **DRT2-13 冷開機測試（硬體；操作員執行 `install.sh`、啟動服務並重開機，Claude 用 SSH 唯讀檢查）：**
+    - 開機 8 分鐘時，兩個服務都是 enabled、active；
+    - 開機 2 秒內 `can_motor`、`can_imu` up，約 6 秒 driver 就緒，馬達 `RX_ONLY`；
+    - IPC 上 topic 清單 8 個，`/imu/data` 50.0 Hz；
+    - 台架機用 domain 78 透過網路線（SUBNET）看到同樣 8 個 topic，`/imu/data` 50.05 Hz，`tx_policy` 是 `RX_ONLY`；
+    - 用 SIGKILL 砍兩次 IMU driver：launch 整個停掉，systemd 約 4 秒後重啟（`NRestarts` 0→2），重啟後 50.0 Hz。所以 Humble 的 launch 在 `Shutdown` 後也會正常結束，`Restart=always` 是必要的。
+  - **14:40–14:50 IPC Wi-Fi（硬體）：** 操作員把 USB Wi-Fi 網卡 TL-WN823N（RTL8192EU）插到 IPC。L4T 沒有這張卡的驅動，Claude 自己編譯了 rtl8xxxu 模組；NetworkManager 原本把 Wi-Fi 無線電關著，已打開；Wi-Fi 由操作員自己連上 `Dexmart`。
+    - 品質：訊號 −94 dBm，ping 平均 124 ms、最大 318 ms、0 % 掉封包。只用來上網，**不能拿來跑 GUI 控制**。
+    - **改用 Netgear A6210（MT7612U，USB 3）：** Claude 編譯 mt76 系列 6 個模組。結果：5 GHz、−69 dBm、468／390 Mbps；ping 8.8.8.8 平均 5.8 ms；台架機經 Wi-Fi ping IPC 平均 6.8 ms、最大 49 ms。
+      - SSH 可以直接連 `aaeon@192.168.11.56`（host key 比對過，相同）。
+      - **DDS 經 Wi-Fi 互通**（IPC 跑 mock，台架機收到 8 個 topic，`/imu/data` 間隔 19–21 ms）。
+      - 經 Wi-Fi 用 GUI 出力和長時間穩定度：`UNVERIFIED`。DHCP 的 IP 可能會變。
+    - NTP（timesyncd）已同步，時間寫進 RTC；apt 的 SOCKS 代理已移除，apt 直接連線可用。
+    - 兩個 USB CAN 轉接頭暫時拔掉了（USB 孔不夠）。插回去後要 `sudo systemctl restart dexmart-can dexmart-robot`；之後需要 USB hub。
+  - **還欠：**
+    - 冷開機只測了一次，Jira 要求「重複測試」。CAN 轉接頭插回去後再測。
+    - RTC 斷電後能不能保住時間：`UNKNOWN`。
+    - DRT2-11 頻率和 DRT2-12 門檻在 Jira 上寫「與 Gear 確認」，目前用的是操作員決定的值。
+    - 50 Hz 下配對差的理論最大值剛好是 10 ms，餘裕很小。
 - **2026-10-08 安全與細節收尾（操作員：「只剩校準，把剩餘的安全或細節處理乾淨」；全部 mock／離線，未碰 CAN、未啟動 driver，未 commit）：** 依稽核報告 `docs/reviews/2026-10-07_project_audit.md`。
   - **已改（driver，fence 檔；fence 測試通過、stamp 已重蓋）：** 項 2：POSITION／RAW_MIT 在 kp＝0 時套 VELOCITY 的邊界規則（回授須在 raw 限位內、v 或 tff 在邊界不得往外推；kp＞0 的 GUI 軟保持不變，避免 50 Hz 重驗誤跳放力）`panel_safety._check_boundary`；TX policy 參數只接受精確字串（小寫或前後空白一律拒，`motor_node.py`／`motor_runtime.py`）；`validate_motor_configs` 拒重複 `joint_name`（附錄 A#6）。
   - **driver 另外三項（第一次被 auto-mode 分類器擋下、未繞過；操作員說「再試一次」後套用）：**

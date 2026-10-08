@@ -13,6 +13,7 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rcl_interfaces.msg import ParameterDescriptor
+from rclpy.duration import Duration
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from dexmart_msgs.msg import MotorCommand as MotorCommandMsg
@@ -543,8 +544,31 @@ class MotorDriverNode(Node):
             joint_state.velocity.append(velocity)
             joint_state.effort.append(effort)
         if joint_state.name:
+            joint_state.header.stamp = self._feedback_stamp(joint_state.name, snapshots)
             self.joint_state_pub.publish(joint_state)
         self.motor_status_pub.publish(status_array)
+
+    def _feedback_stamp(self, names, snapshots):
+        """ROS time at which the newest published feedback frame was received (DRT2-12), not the publish time.
+
+        The runtime keeps receive times on time.monotonic (its default clock); the age of the newest frame is
+        subtracted from the ROS clock, the same clock the IMU node stamps its frames with on receive. Joints in
+        one message can be up to feedback_timeout_sec older than the stamp.
+        """
+
+        times = [r.state.last_feedback_time for r in snapshots
+                 if r.config.joint_name in names and r.state.last_feedback_time is not None]
+        now = self.get_clock().now()
+        if not times:
+            return now.to_msg()
+        newest = max(times)
+        cached = getattr(self, "_stamp_cache", None)
+        if cached is not None and cached[0] == newest:
+            return cached[1]   # the same frame keeps exactly the same stamp (a fresh conversion jitters by µs)
+        age = min(max(0.0, time.monotonic() - newest), self.runtime.feedback_timeout_s)
+        stamp = (now - Duration(nanoseconds=int(age * 1e9))).to_msg()
+        self._stamp_cache = (newest, stamp)
+        return stamp
 
     def _motor_status(self, record) -> MotorStatus:
         config, state, command = record.config, record.state, record.command

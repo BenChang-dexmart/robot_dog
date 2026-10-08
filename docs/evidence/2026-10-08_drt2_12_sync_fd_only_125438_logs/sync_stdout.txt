@@ -1,0 +1,38 @@
+{
+  "imu": {
+    "rate_hz": 49.75,
+    "stamp_lag": {
+      "n": 1494,
+      "p50_ms": 6.807,
+      "p95_ms": 9.086,
+      "max_ms": 19.42,
+      "min_ms": 3.085
+    }
+  },
+  "joint_states": {
+    "rate_hz": 48.15,
+    "stamp_lag": {
+      "n": 1442,
+      "p50_ms": 76.192,
+      "p95_ms": 176.562,
+      "max_ms": 196.988,
+      "min_ms": 7.043
+    }
+  },
+  "joint_to_nearest_imu": {
+    "n": 1442,
+    "p50_ms": 5.553,
+    "p95_ms": 8.071,
+    "max_ms": 11.221,
+    "min_ms": 0.418
+  },
+  "tolerance_ms": 10.0,
+  "checks": {
+    "both_topics_present": true,
+    "imu_on_this_clock": true,
+    "joint_on_this_clock": false,
+    "alignment_p95_within_tolerance": true
+  },
+  "result": "FAIL",
+  "seconds": 30.0
+}

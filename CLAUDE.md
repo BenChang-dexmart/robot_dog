@@ -79,7 +79,7 @@ ROS callbacks only validate and stage desired state; the scheduler owns timing. 
 Full file table: `docs/REPO_MAP.md`. The two that carry safety rules:
 
 - `can_control/ros2/motor_runtime.py` — **TX policy fence** in `MitMotorRuntime._send_locked` (`RX_ONLY` blocks all TX; `FD_ONLY` passes only `FF FF FF FF FF FF FF FD`); the default policy (`RX_ONLY`) is set in `MitMotorRuntime.__init__`.
-- `config/motors.json` — 12 slots; slots 1–10 are named `{leg}_{joint}` (e.g. `RR_hip`), slots 11–12 are still generic `Joint 11` / `Joint 12`; `enabled_in_config` is the real gate. Never write derived or guessed values here; proposals go to `config/motors.derived_proposal.json`. Field semantics: `docs/PROJECT_PLAN.md` "Motor configuration"; filled slots today: `docs/HANDOFF.md` §4.
+- `config/motors.json` — 12 slots; all 12 slots are named `{leg}_{joint}` (e.g. `RR_hip`; slot 11 `FL_thigh` since 2026-10-08, slot 12 `FL_calf`); `enabled_in_config` is the real gate. Never write derived or guessed values here; proposals go to `config/motors.derived_proposal.json`. Field semantics: `docs/PROJECT_PLAN.md` "Motor configuration"; filled slots today: `docs/HANDOFF.md` §4.
 
 ## Build and run
 

@@ -276,3 +276,24 @@ def test_imu_rx_thread_failure_is_sticky_and_reported_as_error(harness, monkeypa
     assert imu._rx_failed                                          # the flag itself, not only a message that may predate clear()
     status = sticky_error()[-1]
     assert "restart" in status.message and "bus vanished" in status.message
+
+
+def test_joint_states_stamp_is_the_feedback_receive_time(harness):
+    """DRT2-12: /joint_states carries the receive time of the newest feedback frame, not the publish time."""
+    from types import SimpleNamespace
+
+    record = lambda name, at: SimpleNamespace(config=SimpleNamespace(joint_name=name),   # noqa: E731
+                                              state=SimpleNamespace(last_feedback_time=at))
+    motor = harness.motor
+    before = motor.get_clock().now().nanoseconds
+    stamp = motor._feedback_stamp(["A", "B"], [record("A", time.monotonic() - 0.030),
+                                               record("B", time.monotonic() - 0.012), record("C", time.monotonic())])
+    after = motor.get_clock().now().nanoseconds
+    stamp_ns = stamp.sec * 1_000_000_000 + stamp.nanosec
+    assert before - 20_000_000 <= stamp_ns <= after - 10_000_000   # about 12 ms old: B is the newest of A and B
+    # A stub, not the harness node: its own publish timer also calls _feedback_stamp and would replace the cache.
+    stub = SimpleNamespace(get_clock=motor.get_clock, runtime=motor.runtime)
+    newest = [record("A", 5.0), record("B", 6.0)]
+    first = type(motor)._feedback_stamp(stub, ["A", "B"], newest)
+    time.sleep(0.01)
+    assert type(motor)._feedback_stamp(stub, ["A", "B"], newest) == first   # same frame, same stamp

@@ -25,4 +25,6 @@
     frame_id: imu_link
     feedback_timeout_sec: 0.25
     mock_rate_hz: 100.0
+    # /imu/data rate (DRT2-11): 50 Hz = the motor control loop; TPDO4 arrives at about 100 Hz.
+    imu_publish_rate_hz: 50.0
     diagnostic_rate_hz: 2.0

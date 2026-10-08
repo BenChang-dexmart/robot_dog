@@ -44,6 +44,10 @@ class HI14ImuNode(Node):
         self.declare_parameter("feedback_timeout_sec", 0.25)
         self.declare_parameter("mock_rate_hz", 100.0)
         self.declare_parameter("diagnostic_rate_hz", 2.0)
+        # /imu/data rate (DRT2-11; operator 2026-10-08: 50 Hz = the motor control loop). The HI14 sends TPDO4 at about
+        # 100 Hz; a sample is published when at least 90 % of the period has passed since the last one, so 50 Hz takes
+        # every second sample and a rate at or above the TPDO rate publishes every sample.
+        self.declare_parameter("imu_publish_rate_hz", 50.0)
 
         self.backend = str(self.get_parameter("backend").value).strip().lower()
         self.interface = str(self.get_parameter("imu_can_interface").value).strip()
@@ -53,6 +57,7 @@ class HI14ImuNode(Node):
         self.timeout_sec = float(self.get_parameter("feedback_timeout_sec").value)
         mock_rate = float(self.get_parameter("mock_rate_hz").value)
         diagnostic_rate = float(self.get_parameter("diagnostic_rate_hz").value)
+        self.publish_rate_hz = float(self.get_parameter("imu_publish_rate_hz").value)
         if self.backend not in {"mock", "socketcan"}:
             raise ValueError("backend parameter must be 'mock' or 'socketcan'")
         if self.backend == "socketcan" and not self.interface:
@@ -63,9 +68,11 @@ class HI14ImuNode(Node):
             raise ValueError("mock_rate_hz must be finite and positive")
         if not math.isfinite(diagnostic_rate) or diagnostic_rate <= 0:
             raise ValueError("diagnostic_rate_hz must be finite and positive")
+        if not math.isfinite(self.publish_rate_hz) or self.publish_rate_hz <= 0:
+            raise ValueError("imu_publish_rate_hz must be finite and positive")
         # Parameters are read once; a later `ros2 param set` would be silently ignored, so freeze them.
         for name in ("backend", "imu_can_interface", "imu_can_bitrate", "imu_node_id", "frame_id",
-                     "feedback_timeout_sec", "mock_rate_hz", "diagnostic_rate_hz"):
+                     "feedback_timeout_sec", "mock_rate_hz", "diagnostic_rate_hz", "imu_publish_rate_hz"):
             current = self.get_parameter(name)
             self.set_descriptor(name, ParameterDescriptor(type=current.type_.value, read_only=True))
 
@@ -85,6 +92,7 @@ class HI14ImuNode(Node):
         self._rx_failed = False
         self._rx_error = ""
         self._last_frame_ros_stamp = None
+        self._last_imu_publish_at: float | None = None   # monotonic receive time of the last published sample
 
         if self.backend == "socketcan":
             self._read_interface_status()
@@ -154,18 +162,22 @@ class HI14ImuNode(Node):
             self._last_frame_ros_stamp = ros_stamp
             if sample.tpdo_number == 3:
                 self._publish_euler(sample, ros_stamp)
-            if sample.tpdo_number == 4:
-                self._publish_imu(ros_stamp)
+            if sample.tpdo_number == 4 and self._imu_due(monotonic_stamp) and self._publish_imu(ros_stamp):
+                self._last_imu_publish_at = monotonic_stamp
 
-    def _publish_imu(self, ros_stamp) -> None:
+    def _imu_due(self, received_at: float) -> bool:
+        last = self._last_imu_publish_at
+        return last is None or received_at - last >= 0.9 / self.publish_rate_hz
+
+    def _publish_imu(self, ros_stamp) -> bool:
         fresh = self.telemetry.fresh_snapshot()
         if fresh is None:
-            return
+            return False
         acceleration = fresh[1].sample.acceleration_mg
         angular_rate = fresh[2].sample.angular_rate_dps
         quaternion_sample = fresh[4].sample
         if acceleration is None or angular_rate is None:
-            return
+            return False
         ax, ay, az = acceleration_mg_to_m_s2(acceleration)
         gx, gy, gz = angular_rate_dps_to_rad_s(angular_rate)
         qx, qy, qz, qw = self.telemetry.ros_quaternion_xyzw(quaternion_sample)
@@ -186,6 +198,7 @@ class HI14ImuNode(Node):
         # and do not claim a calibrated covariance or body-axis transform.
         self.imu_pub.publish(message)
         self.telemetry.mark_published()
+        return True
 
     def _publish_euler(self, sample, ros_stamp) -> None:
         if sample.euler_deg is None:

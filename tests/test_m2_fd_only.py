@@ -11,6 +11,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
+pytest.importorskip("PySide6")   # the M2 backend imports Qt; the IPC has no GUI stack
+
 from can_control.interface_status import InterfaceStatus
 from can_control.m2_can_backend import (
     EXIT_MOTOR_MODE_PAYLOAD,
