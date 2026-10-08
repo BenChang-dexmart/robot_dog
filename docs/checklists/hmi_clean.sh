@@ -11,7 +11,7 @@
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 1
 set +u
-source /opt/ros/lyrical/setup.bash
+for d in lyrical humble; do [ -f /opt/ros/$d/setup.bash ] && { source /opt/ros/$d/setup.bash; break; }; done   # bench / IPC
 source ros2_ws/install/setup.bash
 case "$1" in --*) set -- 78 "$@" ;; esac   # "hmi_clean.sh --mock" alone: default domain
 [ $# -ge 2 ] || set -- "$1" --ros
