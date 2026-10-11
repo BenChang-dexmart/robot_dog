@@ -1,17 +1,19 @@
 #!/bin/bash
-# Offline installer, run from the unpacked bundle (the .run file does this): bash install.sh [options]
-# Installs ROS 2 Humble and the Dexmart software from the files in this bundle; uses no network.
+# Installer, run from the unpacked bundle (the .run file does this): bash install.sh [options]
+# Installs ROS 2 and the Dexmart software. Ubuntu 22.04 (and the IPC) is offline: files from this bundle, no network.
+# Ubuntu 24.04 / 26.04 (PC) and --online use the internet: ROS 2 and Python packages are downloaded.
 # Run as the normal login user: it calls sudo for the system steps. It never starts a driver and sends no CAN frame.
 set -euo pipefail
 export LC_ALL=C
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TARGET="$(cat "$HERE/TARGET")"
 VERSION="$(cat "$HERE/VERSION")"
-YES=0; TESTS=quick; AUTOSTART=1; DEST="$HOME/robot_dog"
+YES=0; TESTS=quick; AUTOSTART=1; ONLINE=0; DEST="$HOME/robot_dog"
 usage() {
   cat <<E
-Dexmart offline installer: target $TARGET, version $VERSION
+Dexmart installer: target $TARGET, version $VERSION
   --yes            do not ask before installing system packages
+  --online         (pc) download ROS 2 and Python packages from the internet; forced on Ubuntu 22.04 too (uses the network)
   --dest DIR       install the software to DIR (default: $HOME/robot_dog)
   --full-tests     run the whole offline test suite at the end (15-30 min) instead of the quick check
   --skip-tests     run no tests at the end
@@ -21,7 +23,7 @@ E
 }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --yes) YES=1 ;; --skip-tests) TESTS=none ;; --full-tests) TESTS=full ;; --no-autostart) AUTOSTART=0 ;;
+    --yes) YES=1 ;; --online) ONLINE=1 ;; --skip-tests) TESTS=none ;; --full-tests) TESTS=full ;; --no-autostart) AUTOSTART=0 ;;
     --dest) DEST="${2:?--dest needs a directory}"; shift ;;
     --list) cat "$HERE/MANIFEST.txt"; exit 0 ;;
     -h|--help) usage; exit 0 ;;
@@ -42,7 +44,28 @@ case "$TARGET" in ipc) WANT_ARCH=arm64 ;; pc) WANT_ARCH=amd64 ;; *) die "unknown
 # Read in subshells: os-release defines VERSION, which is this script's bundle version.
 OS_CODENAME="$(. /etc/os-release; echo "${VERSION_CODENAME:-}")"
 PRETTY_NAME="$(. /etc/os-release; echo "${PRETTY_NAME:-unknown}")"
-[ "$OS_CODENAME" = jammy ] || die "this bundle is for Ubuntu 22.04 (jammy), this machine is $PRETTY_NAME"
+# One table: Ubuntu codename -> ROS 2 distro and where the GUI libraries come from (online mode).
+# PYSIDE/VTK: pip versions (6.12.0 crashed on 22.04). GUIAPT: apt packages instead, as on the 26.04 bench laptop
+# (PyPI has no vtk 9.5.2 wheel for Python 3.14).
+GUIAPT=""; VTK=9.5.2
+case "$OS_CODENAME" in
+  jammy)    ROS=humble;  PYSIDE=6.9.3 ;;
+  noble)    ROS=jazzy;   PYSIDE=6.9.3 ;;
+  resolute) ROS=lyrical; PYSIDE=""; VTK=""
+            GUIAPT="python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtsvg python3-vtk9" ;;
+  *)        ROS=""; PYSIDE="" ;;
+esac
+if [ "$TARGET" = ipc ]; then
+  [ "$ONLINE" -eq 0 ] || die "--online is not supported for the IPC"
+  [ "$OS_CODENAME" = jammy ] || die "this bundle is for Ubuntu 22.04 (jammy), this machine is $PRETTY_NAME"
+  MODE=offline
+elif [ "$OS_CODENAME" = jammy ] && [ "$ONLINE" -eq 0 ]; then
+  MODE=offline
+elif [ -n "$ROS" ]; then
+  MODE=online
+else
+  die "this machine is $PRETTY_NAME. Supported: Ubuntu 22.04 (offline), Ubuntu 24.04 and 26.04 (online, needs internet). On Windows 11 use the dexmart-windows folder (WSL2)"
+fi
 if [ "$TARGET" = ipc ]; then
   [ "$(uname -r)" = 5.15.148-tegra ] || die "kernel $(uname -r) is not 5.15.148-tegra (L4T R36.4.4); the bundle was only prepared for that kernel"
   [ "$DEST" = "$HOME/robot_dog" ] || die "on the IPC the boot service runs $HOME/robot_dog; --dest is not supported for this target"
@@ -59,10 +82,14 @@ fi
 FREE_KB="$(df -Pk "$HOME" | awk 'NR==2{print $4}')"
 [ "$FREE_KB" -ge 3000000 ] || die "less than 3 GB free in $HOME"
 (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) || die "bundle files are damaged (checksum mismatch); copy the .run file again"
-echo "target $TARGET, version $VERSION, install to $DEST: checks passed"
+echo "target $TARGET, version $VERSION, mode $MODE, ROS 2 $ROS, install to $DEST: checks passed"
 
-step "1/7 system packages (apt, from the bundle only)"
 PKGS="$(grep -v '^#' "$HERE/apt.txt" | tr '\n' ' ')"
+PKGS="${PKGS//ros-humble-/ros-$ROS-}"
+[ "$MODE" = offline ] || PKGS="$PKGS $GUIAPT"
+NOCHANGE="nothing was changed"
+if [ "$MODE" = offline ]; then
+step "1/7 system packages (apt, from the bundle only)"
 L="$(mktemp -d)"
 trap 'sudo rm -rf "$L"' EXIT
 mkdir -p "$L/lists/partial"
@@ -71,14 +98,41 @@ echo "deb [trusted=yes] file:$HERE/debs ./" > "$L/dexmart.list"
 APTO=(-o "Dir::Etc::sourcelist=$L/dexmart.list" -o Dir::Etc::sourceparts=/dev/null -o "Dir::State::lists=$L/lists"
       -o APT::Get::List-Cleanup=0 -o Acquire::Languages=none)
 sudo apt-get "${APTO[@]}" -q update
+else
+step "1/7 system packages (apt, online: the machine's sources plus packages.ros.org)"
+APTO=()   # no bundle sources: the machine's own apt sources are used
+sudo apt-get -q update   # refresh the lists first, so the candidate test below sees the machine's current sources
+CAND="$(apt-cache policy "ros-$ROS-ros-base" 2>/dev/null | awk '/Candidate:/{print $2}')" || true
+if [ -z "$CAND" ] || [ "$CAND" = "(none)" ]; then
+  # active entries in files apt reads only: a commented line or a *.save file is not a configured source
+  if grep -qsE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.ros\.org/ros2' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; then
+    die "a ROS 2 apt source is already configured on this machine but it offers no ros-$ROS-ros-base for $OS_CODENAME; fix or remove that source, then start the installer again. $NOCHANGE"
+  fi
+  echo "ROS 2 $ROS is not in the apt sources of this machine. Will add the packages.ros.org source for $OS_CODENAME"
+  echo "(key: /usr/share/keyrings/ros-archive-keyring.gpg; source: /etc/apt/sources.list.d/ros2.list; also installs curl and ca-certificates)"
+  if [ "$YES" -ne 1 ]; then
+    read -r -p "Add the ROS 2 apt source? [y/N] " A
+    case "$A" in y|Y) ;; *) die "stopped by the user; $NOCHANGE" ;; esac
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-install-recommends install curl ca-certificates
+  sudo curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o /usr/share/keyrings/ros-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu $OS_CODENAME main" \
+    | sudo tee /etc/apt/sources.list.d/ros2.list >/dev/null
+  NOCHANGE="the installation did not finish. The ROS 2 apt source was added; to remove it: sudo rm -f /etc/apt/sources.list.d/ros2.list /usr/share/keyrings/ros-archive-keyring.gpg && sudo apt-get update"
+  trap 'echo "NOTE: $NOCHANGE" >&2' EXIT
+  sudo apt-get -q update
+else
+  echo "ROS 2 $ROS is already in the apt sources: nothing added"
+fi
+fi
 # shellcheck disable=SC2086
 PLAN="$(sudo apt-get "${APTO[@]}" -s --no-install-recommends install $PKGS)"
 if grep -q '^Remv ' <<<"$PLAN"; then
   grep '^Remv ' <<<"$PLAN"
-  die "the installation would remove packages; nothing was changed"
+  die "the installation would remove packages; $NOCHANGE"
 fi
 if grep -E '^Inst (nvidia-l4t|linux-image|linux-headers|linux-modules|linux-tegra|linux-firmware)' <<<"$PLAN"; then
-  die "the installation would change kernel or NVIDIA L4T packages; nothing was changed"
+  die "the installation would change kernel or NVIDIA L4T packages; $NOCHANGE"
 fi
 NEW="$(grep -c '^Inst [^ ]* (' <<<"$PLAN" || true)"
 UPG="$(grep '^Inst [^ ]* \[' <<<"$PLAN" || true)"
@@ -89,15 +143,28 @@ if [ -n "$UPG" ]; then
 fi
 if [ "$YES" -ne 1 ]; then
   read -r -p "Install these system packages? [y/N] " A
-  case "$A" in y|Y) ;; *) die "stopped by the user; nothing was changed" ;; esac
+  case "$A" in y|Y) ;; *) die "stopped by the user; $NOCHANGE" ;; esac
 fi
 # shellcheck disable=SC2086
 sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APTO[@]}" -q -y --no-remove --no-install-recommends install $PKGS
+if [ "$MODE" = online ]; then trap - EXIT; fi
 
+if [ "$MODE" = offline ]; then
 step "2/7 Python packages (pip --user, from the bundle only)"
 /usr/bin/python3 -m pip install --user --no-index --no-warn-script-location --find-links "$HERE/wheels" -r "$HERE/pip.txt"
 if [ -f "$HERE/pip-nodeps.txt" ]; then
   /usr/bin/python3 -m pip install --user --no-index --no-deps --no-warn-script-location --find-links "$HERE/wheels" -r "$HERE/pip-nodeps.txt"
+fi
+else
+step "2/7 Python packages (pip --user, from PyPI)"
+# Ubuntu 24.04+ marks the system Python as externally managed; --user is still what we want.
+PIPHELP="$(/usr/bin/python3 -m pip install --help 2>/dev/null || true)"
+PIPX=()
+case "$PIPHELP" in *--break-system-packages*) PIPX=(--break-system-packages) ;; esac
+PIPGUI=()
+[ -z "$PYSIDE" ] || PIPGUI=("PySide6-Essentials==$PYSIDE" "shiboken6==$PYSIDE")
+/usr/bin/python3 -m pip install --user --no-warn-script-location "${PIPX[@]}" 'python-can[gs-usb]>=4.6,<5' 'pytest>=7' "${PIPGUI[@]}"
+[ -z "$VTK" ] || /usr/bin/python3 -m pip install --user --no-warn-script-location "${PIPX[@]}" --no-deps "vtk==$VTK"
 fi
 
 step "3/7 Dexmart software -> $DEST"
@@ -145,7 +212,7 @@ trap failed ERR
 step "4/7 build the ROS 2 workspace"
 set +u
 # shellcheck disable=SC1091
-source /opt/ros/humble/setup.bash
+source /opt/ros/$ROS/setup.bash
 set -u
 (cd "$DEST/ros2_ws" && colcon build --symlink-install)
 
@@ -174,6 +241,56 @@ else
   step "5/7 GUI launcher"
   chmod +x "$DEST/deploy/pc/dexmart_gui.sh"
   echo "start the GUI with: $DEST/deploy/pc/dexmart_gui.sh        (add --mock to try it without a robot)"
+  # --- desktop entries begin
+  # Optional step: called with || below, so set -e does not stop the installer here.
+  desktop_entries() {
+    if grep -qi microsoft /proc/version 2>/dev/null; then
+      echo "WSL: no desktop entries (on Windows use the .bat launchers in the dexmart-windows folder)"
+      return 0
+    fi
+    # Absolute path for Exec=; a relative --dest would leave the launcher dead.
+    local D
+    D="$(cd -- "$DEST" >/dev/null && pwd)" || return 1   # >/dev/null: cd prints the path when CDPATH resolves it
+    APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    # desktop_entry FILE NAME ZH_NAME COMMENT [EXTRA_ARG]: one launcher in $APPS; reads $D
+    desktop_entry() {
+      cat > "$APPS/$1" <<E
+[Desktop Entry]
+Type=Application
+Name=$2
+Name[zh_TW]=$3
+Comment=$4
+Exec="$D/deploy/pc/dexmart_gui.sh"${5:+ $5}
+Terminal=true
+Categories=Utility;
+E
+    }
+    mkdir -p "$APPS" || return 1
+    desktop_entry dexmart-gui.desktop "Dexmart GUI" "Dexmart 操作介面" "Operator GUI, client of the driver on the IPC" || return 1
+    desktop_entry dexmart-gui-mock.desktop "Dexmart GUI (mock)" "Dexmart 操作介面（模擬）" "Simulated robot, no IPC, nothing reaches CAN" --mock || return 1
+    echo "desktop launchers written: $APPS/dexmart-gui.desktop, $APPS/dexmart-gui-mock.desktop"
+    DESK="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    [ -n "$DESK" ] || DESK="$HOME/Desktop"
+    DESK="${DESK%/}"
+    if [ -d "$DESK" ] && [ "$DESK" != "$HOME" ]; then
+      N=0
+      for f in dexmart-gui.desktop dexmart-gui-mock.desktop; do
+        if cp "$APPS/$f" "$DESK/$f" && chmod +x "$DESK/$f"; then
+          N=$((N + 1))
+          gio set "$DESK/$f" metadata::trusted true 2>/dev/null || true
+        else
+          echo "NOTE: could not copy $f to $DESK"
+        fi
+      done
+      if [ "$N" -gt 0 ]; then
+        echo "desktop icons copied to: $DESK"
+      fi
+    else
+      echo "no Desktop folder found: the launchers are in the applications menu only (search for Dexmart)"
+    fi
+  }
+  desktop_entries || echo "NOTE: the desktop launchers were not created; start the GUI from a terminal with the command above"
+  # --- desktop entries end
 fi
 
 step "6/7 self-check"
@@ -188,6 +305,7 @@ CHECK=PASS
 {
   echo "Dexmart install report"
   echo "target: $TARGET   version: $VERSION   date: $(date '+%Y-%m-%d %H:%M:%S')   host: $(hostname)   user: $(id -un)"
+  echo "mode: $MODE   ros: $ROS"
   echo "os: $PRETTY_NAME   kernel: $(uname -r)   python: $(/usr/bin/python3 --version 2>&1)"
   echo
   echo "## Python modules"

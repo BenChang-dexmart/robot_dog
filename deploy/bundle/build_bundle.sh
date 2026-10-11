@@ -79,7 +79,7 @@ echo "== 4/5 manifest and checksums"
 cp "$HERE/install.sh" "$PAY/install.sh"
 {
   echo "# Dexmart offline bundle"
-  echo "target: $TARGET ($ARCH, Ubuntu 22.04 jammy, ROS 2 Humble)"
+  echo "target: $TARGET ($ARCH, Ubuntu 22.04 jammy, ROS 2 Humble); other Ubuntu versions: online mode, see install.sh --help"
   echo "version: $VERSION"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname)"
   echo "apt_requested: $APT_PKGS"
@@ -96,6 +96,7 @@ echo "$VERSION" > "$PAY/VERSION"
 
 echo "== 5/5 self-extracting installer"
 RUN="$OUT/dexmart-$TARGET-$VERSION.run"
+rm -f "$RUN"   # a new file: an earlier hand-over folder may hard-link the old one
 cat > "$RUN" <<'E'
 #!/bin/bash
 # Dexmart offline installer (self-extracting). Usage: bash dexmart-*.run [install.sh options]; --help lists them.
@@ -113,4 +114,18 @@ tar -czf - --owner=0 --group=0 --numeric-owner -C "$PAY" . >> "$RUN"
 chmod +x "$RUN"
 cp "$PAY/MANIFEST.txt" "$OUT/dexmart-$TARGET-$VERSION.MANIFEST.txt"
 (cd "$OUT" && sha256sum "$(basename "$RUN")" > "$(basename "$RUN").sha256")
+if [ "$TARGET" = pc ]; then   # Windows 11 (WSL2) hand-over folder: setup script, launchers and this bundle
+  W="$OUT/dexmart-windows-$VERSION"
+  mkdir -p "$W"
+  cp "$REPO"/deploy/windows/* "$RUN.sha256" "$W/"
+  ln -f "$RUN" "$W/" 2>/dev/null || cp "$RUN" "$W/"
+  echo "Windows folder: $W"
+fi
+if [ "$TARGET" = pc ]; then   # Ubuntu hand-over folder: this bundle and its README (the launchers are written by install.sh)
+  LIN="$OUT/dexmart-linux-$VERSION"
+  mkdir -p "$LIN"
+  cp "$RUN.sha256" "$REPO/deploy/pc/README_zh-TW.txt" "$LIN/"
+  ln -f "$RUN" "$LIN/" 2>/dev/null || cp "$RUN" "$LIN/"
+  echo "Linux folder: $LIN"
+fi
 echo "Built $RUN ($(du -h "$RUN" | cut -f1)); debs: $(ls "$PAY/debs" | grep -c '\.deb$'), wheels: $(ls "$PAY/wheels" | wc -l)"
