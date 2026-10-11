@@ -55,7 +55,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 | 項目 | 需求 |
 |---|---|
-| 系統 | Ubuntu 22.04（x86_64） |
+| 系統 | Ubuntu 22.04（x86_64）。Windows 11 可用 WSL2 裡的 Ubuntu 22.04，見 4.2 |
 | 磁碟 | 家目錄至少 3 GB 可用 |
 | 顯示 | 最小解析度 1280×720；3D 畫面需要 OpenGL |
 
@@ -97,6 +97,31 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
    bash dexmart-pc-<版本>.run
    ```
 3. 看到 `RESULT: PASS` 才算成功。
+
+#### Windows 11：用 WSL2
+
+沒有 Ubuntu 電腦時，可以在 Windows 11 的 WSL2 裡安裝同一個安裝包。Windows 10 不支援下面的網路模式，不建議。
+
+1. PowerShell：`wsl --update`，再 `wsl --install -d Ubuntu-22.04`。
+2. 讓 WSL 和 Windows 共用區網位址，GUI 才找得到 IPC。建立 `C:\Users\<帳號>\.wslconfig`（檔名不要被加上 `.txt`）：
+   ```
+   [wsl2]
+   networkingMode=mirrored
+   ```
+3. 建立 `C:\Users\<帳號>\.wslgconfig`（關掉顯示卡加速）：
+   ```
+   [system-distro-env]
+   LIBGL_ALWAYS_SOFTWARE=1
+   ```
+4. PowerShell：`wsl --shutdown`，再重開 Ubuntu。`hostname -I` 應顯示和 Windows 相同的區網位址。
+5. 把安裝包放到 Windows 的資料夾，在 Ubuntu 裡複製到家目錄再執行：
+   ```bash
+   cp /mnt/c/Users/<帳號>/Downloads/dexmart-pc-<版本>.run ~/
+   bash ~/dexmart-pc-<版本>.run
+   ```
+6. 啟動 GUI 的方式和 Ubuntu 相同。工作列圖示是企鵝（WSL 的預設圖示）。
+
+視窗沒出現、只有工作列多一個企鵝時：點企鵝後按 `Win + ↑`；仍沒有就確認第 1、3、4 步都做過。
 
 ### 4.3 IPC 上要檢查的兩個檔案
 
@@ -311,6 +336,7 @@ sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟
 | 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過 |
 | IPC 安裝包 | 未驗證：只建好檔案，沒有在 IPC 上執行過 |
 | 精簡後的 GUI（關節／IMU／進階） | 離線：模擬機器狗 |
+| 電腦安裝包裝在 Windows 11 WSL2（Ubuntu 22.04.5） | 人工觀察，2026-10-11：`RESULT: PASS`；GUI 模擬模式可顯示（做了 `Win + ↑`、`wsl --update`、`.wslgconfig` 三項後；未分辨哪一項必要）；模擬 driver 的 topic 經區網被另一台電腦收到。GUI 連 IPC 未驗證 |
 | 電腦上的 GUI 經網路控制 IPC 上的 driver | 未驗證。離線只測過：同一台機器上，ROS 2 Lyrical 的程式對 Humble 的模擬 driver 做急停與出力的 service 往返，有回覆 |
 | 用 GUI 讓 IPC 上的馬達出力（`MOTION`） | 未驗證 |
 | Wi-Fi 下出力的延遲 | 未驗證 |

@@ -224,6 +224,8 @@
 
     - **（2026-10-10 深夜，操作員）交付範圍更正：** 工研院只有一隻腿（3 顆馬達、一條匯流排）；兩台 IPC 都給，**不給 IMU**。小驗收內容：(1) IPC ROS 2；(2) GUI 控制腿。腿的馬達 ID `UNKNOWN`，操作員另給 `mit_hmi` 讓對方改 ID。改動（mock／離線）：`system.launch.py` 新增 `start_imu`（預設 true）；`deploy/ipc/start_robot.sh` 在 `IMU_CAN_INTERFACE` 空白時傳 `start_imu:=false`（原本 exit 2）；`tests/test_ipc_start_script.py` 4 個測試；`reviewer` 一輪「可以合併」。檢查：fence＋新測試 50 passed；Lyrical `backend:=mock start_imu:=false` 節點清單只有 `/dexmart_motor_driver`。**未驗證：** Humble／IPC 上的 `start_imu:=false`；systemd 行為。**上機注意：** 既有 IPC 的 `/etc/dexmart/robot.env` 不會被安裝程式覆寫，沒接 IMU 要手動把 `IMU_CAN_INTERFACE=` 留空，否則 `dexmart-can` 等 30 秒後失敗、`dexmart-robot` 不啟動。`config/motors.json` 的方向／零點／限位是在本公司的腿上量的，工研院那隻腿是否相同 `UNKNOWN`。
 
+    - **（2026-10-11）電腦包裝在 Windows 11 WSL2（人工觀察，非實機 CAN）：** 操作員的第二台筆電，Ubuntu 22.04.5（WSL2 6.6.114.1），`dexmart-pc-ee874b7-20261011.run` 經 scp 傳入、雜湊相同，操作員執行後 `RESULT: PASS`（52 passed）。WSL 預設 NAT 網段外部連不到；改 `.wslconfig` `networkingMode=mirrored` 後取得區網位址。該機跑 Humble 模擬 driver（domain 201），本機 Lyrical 經區網看到全部 topic、`/motor_status` 約 46 Hz（第一次經實體網路）。GUI：WSLg 起初只有工作列圖示、視窗看不到（最簡單的 Qt 測試視窗也一樣，與本專案程式無關）；操作員做了 `Win+↑`、`wsl --update`、`.wslgconfig` `LIBGL_ALWAYS_SOFTWARE=1` 三項後正常，**哪一項必要未分辨**。`deploy/pc/dexmart_gui.sh` 改為在 WSL 預設 `QT_QPA_PLATFORM=xcb`（操作員確認不加設定直接啟動正常；Wayland 外掛在修好後是否可用未測）。說明書 4.2 新增 WSL2 步驟。**未驗證：** WSL 上的 GUI 連 IPC、service 呼叫經實體網路。Windows 原生安裝包不做，改用 WSL2。
+
 **2026-10-04 改為週一直接做 RR 腿（檢查表 `2026-10-05_monday_rr_rl_bench.md`；ID 6 在第 3 部分要斷電）；「單顆 6 號 GUI 拖曳」是否仍要先做，HANDOFF 沒有紀錄，週一開始前問操作員。** 以下為 2026-10-02 晚定的舊順序：
 1. 用 GUI 拖曳，實機控制單顆 6 號（`docs/checklists/2026-10-01_hmi_phase2_test.md` 第 3 節；`MOTION` 由操作員執行）。
 2. 6 號過了之後，接 1、2、3 號（RR 腿），做一條腿的完整測試。
