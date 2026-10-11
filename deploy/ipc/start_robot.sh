@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the motor driver and the HI14 IMU driver from /etc/dexmart/robot.env (dexmart-robot.service, as aaeon).
+# Start the motor driver and, when IMU_CAN_INTERFACE is set, the HI14 IMU driver, from /etc/dexmart/robot.env (dexmart-robot.service, as aaeon).
 set -u
 [ -n "${DEXMART_ROOT:-}" ] && [ -n "${ROS_SETUP:-}" ] || { echo "dexmart-robot: set DEXMART_ROOT and ROS_SETUP"; exit 2; }
 case "${MOTOR_TX_POLICY:-}" in RX_ONLY|FD_ONLY|MOTION) ;; *) echo "dexmart-robot: bad MOTOR_TX_POLICY"; exit 2;; esac
@@ -16,8 +16,12 @@ if [ -n "${MOTOR_CAN_INTERFACE:-}" ]; then
 else
   echo "dexmart-robot: MOTOR_CAN_INTERFACE blank, motor driver on the MOCK backend"
 fi
-[ -n "${IMU_CAN_INTERFACE:-}" ] || { echo "dexmart-robot: set IMU_CAN_INTERFACE in /etc/dexmart/robot.env"; exit 2; }
-IMU_ARGS=(imu_backend:=socketcan "imu_can_interface:=$IMU_CAN_INTERFACE")
+IMU_ARGS=(start_imu:=false)
+if [ -n "${IMU_CAN_INTERFACE:-}" ]; then
+  IMU_ARGS=(imu_backend:=socketcan "imu_can_interface:=$IMU_CAN_INTERFACE")
+else
+  echo "dexmart-robot: IMU_CAN_INTERFACE blank, IMU driver not started"
+fi
 cd "$DEXMART_ROOT" || exit 1
 exec ros2 launch dexmart_bringup system.launch.py "${MOTOR_ARGS[@]}" "${IMU_ARGS[@]}" \
   "motor_tx_policy:=$MOTOR_TX_POLICY" start_gui:=false

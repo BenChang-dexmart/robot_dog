@@ -38,6 +38,8 @@ def generate_launch_description():
         DeclareLaunchArgument("imu_can_interface", default_value="",
                               description="IMU CAN interface for imu_backend=socketcan; blank = none. "
                                           "Confirm the name on the target host"),
+        DeclareLaunchArgument("start_imu", default_value="true",
+                              description="Start the HI14 IMU driver when true; false = no IMU node at all"),
         DeclareLaunchArgument("joint_config_path", default_value=default_joint_config,
                               description="12-slot motor configuration file (motors.json)"),
         DeclareLaunchArgument("params_file", default_value=default_params,
@@ -51,6 +53,7 @@ def generate_launch_description():
                                        "joint_config_path": joint_config_path}]),
         Node(package="can_control", executable="dexmart_imu_driver", name="dexmart_hi14_imu_driver", output="screen",
              on_exit=Shutdown(reason="IMU driver exited"),
+             condition=IfCondition(LaunchConfiguration("start_imu")),
              parameters=[params_file, {"backend": imu_backend, "imu_can_interface": imu_interface}]),
         Node(package="can_control", executable="dexmart_ros_gui", name="dexmart_ros_gui", output="screen",
              condition=IfCondition(start_gui)),
