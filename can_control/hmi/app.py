@@ -162,7 +162,7 @@ class TopBar(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(SP["m"], 0, SP["m"], 0)
         lay.setSpacing(SP["s"])
-        self.title = label("姿勢控制", "title")
+        self.title = label("關節控制", "title")
         self.title.setFont(theme.app_font(FS["title"], QFont.Weight.DemiBold))
         lay.addWidget(self.title)
         lay.addSpacing(SP["s"])
@@ -234,8 +234,9 @@ class ReplyBar(QFrame):
 
 
 class NavRail(QFrame):
-    ITEMS = [("pose", "pose", "姿勢"), ("table", "diag", "總表"), ("diag", "poll", "診斷"), ("calib", "calib", "校準"),
-             ("imu", "imu", "IMU"), ("advanced", "discover", "進階"), ("log", "log", "日誌")]
+    ITEMS = [("pose", "pose", "關節"), ("table", "diag", "總表"), ("diag", "poll", "診斷"), ("calib", "calib", "校準"),
+             ("imu", "imu", "IMU"), ("advanced", "discover", "MIT"), ("log", "log", "日誌")]
+    PRIMARY = ("pose", "imu")   # always shown; the other ITEMS sit behind the 「進階」 toggle (self.more)
     changed = Signal(str)
 
     def __init__(self, parent=None) -> None:
@@ -255,22 +256,45 @@ class NavRail(QFrame):
         self.group = QButtonGroup(self)
         self.buttons = {}
         for key, icon_name, text in self.ITEMS:
-            b = QToolButton()
-            b.setText(text)
-            b.setIcon(theme.icon(icon_name, T["text_secondary"], T["accent"], 22))
-            b.setIconSize(QSize(22, 22))
-            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            b.setCheckable(True)
+            b = self._nav_button(text, icon_name)
             b.setChecked(key == "pose")
-            b.setProperty("nav", True)
-            b.setFixedSize(48, 56)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setToolTip(f"{text}（換頁會釋放出力並回到預覽）")
             b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
             self.group.addButton(b)
-            lay.addWidget(b)
             self.buttons[key] = b
+        self.secondary = tuple(k for k, _icon, _text in self.ITEMS if k not in self.PRIMARY)
+        self.more = self._nav_button("進階", "discover")   # not in self.group: a toggle, not a page
+        self.more.setToolTip("顯示或收起進階頁面（總表、診斷、校準、MIT、日誌）")
+        self.more.toggled.connect(self._show_secondary)
+        for key in self.PRIMARY:
+            lay.addWidget(self.buttons[key])
+        lay.addWidget(self.more)
+        for key in self.secondary:
+            self.buttons[key].hide()
+            lay.addWidget(self.buttons[key])
         lay.addStretch(1)
+
+    @staticmethod
+    def _nav_button(text: str, icon_name: str) -> QToolButton:
+        b = QToolButton()
+        b.setText(text)
+        b.setIcon(theme.icon(icon_name, T["text_secondary"], T["accent"], 22))
+        b.setIconSize(QSize(22, 22))
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        b.setCheckable(True)
+        b.setProperty("nav", True)
+        b.setFixedSize(48, 56)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return b
+
+    def _show_secondary(self, shown: bool) -> None:
+        for key in self.secondary:
+            self.buttons[key].setVisible(shown)
+
+    def reveal(self, key: str) -> None:
+        """A page selected from code must never be a hidden checked button: open the toggle for secondary keys."""
+        if key not in self.PRIMARY:
+            self.more.setChecked(True)
 
 
 # ---- live entry dialog ----------------------------------------------------------------------------
@@ -1842,9 +1866,10 @@ class MainWindow(QMainWindow):
             self.release(f"換頁（{self.page} → {key}）")
         self.page = key
         c.page = key
+        self.rail.reveal(key)
         self.rail.buttons[key].setChecked(True)
         self.pages.setCurrentWidget(self.page_widgets[key])
-        self.top.title.setText({"pose": "姿勢控制", "table": "關節總表", "diag": "時序與匯流排診斷",
+        self.top.title.setText({"pose": "關節控制", "table": "關節總表", "diag": "時序與匯流排診斷",
                                 "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌",
                                 "calib": "校準：手掃（方向・零點・限位）"}[key])
         if key == "pose":
