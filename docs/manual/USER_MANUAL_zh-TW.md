@@ -24,17 +24,20 @@
 
 ## 2. 交付內容
 
-| 檔案 | 用途 | 裝在哪 |
+| 項目 | 內容 | 裝在哪 |
 |---|---|---|
 | `dexmart-ipc-<版本>.run` | driver、ROS 2 Humble、USB CAN 驅動、開機自動啟動 | IPC |
-| `dexmart-pc-<版本>.run` | GUI、ROS 2 Humble | 電腦（Ubuntu 22.04） |
-| `dexmart-*-<版本>.MANIFEST.txt` | 安裝包內全部套件與版本 | 參考用 |
-| `dexmart-*-<版本>.run.sha256` | 檢查檔案有沒有損壞 | 參考用 |
-| 本說明書 | | |
+| `dexmart-linux-<版本>/` | 電腦安裝包 `dexmart-pc-<版本>.run`、`README_zh-TW.txt` | Ubuntu 電腦 |
+| `dexmart-windows-<版本>/` | 同一個電腦安裝包，加上 `1_setup.bat`、`2_start_gui.bat`、`3_start_gui_mock.bat`、`README_zh-TW.txt` | Windows 11 電腦 |
+| `*.MANIFEST.txt` | 安裝包內全部套件與版本 | 參考用 |
+| `*.run.sha256` | 檢查檔案有沒有損壞：`sha256sum -c <檔名>.run.sha256` | 參考用 |
+| 本說明書 | 安裝後也在 `~/robot_dog/docs/manual/` | |
 
-兩個安裝包都**不需要網路**：所有套件都在檔案裡。
+需不需要網路：
 
-Windows 版的電腦安裝包尚未提供。
+- IPC、Ubuntu 22.04 的電腦：**不需要**，所有套件都在安裝包裡。
+- Ubuntu 24.04、26.04 的電腦：**需要**，安裝包會從網路下載對應版本的套件。
+- Windows 11：第一次安裝 WSL 和 Ubuntu 22.04 需要網路，之後的安裝不需要。
 
 ## 3. 系統需求
 
@@ -44,7 +47,7 @@ Windows 版的電腦安裝包尚未提供。
 |---|---|
 | 機型 | NVIDIA Jetson（已用於 AAEON BOXER-8652AI 與 Orin NX 16GB 兩台） |
 | 系統 | L4T R36.4.4（JetPack 6.2.1）、Ubuntu 22.04、kernel `5.15.148-tegra` |
-| 磁碟 | 家目錄至少 3 GB 可用 |
+| 磁碟 | 家目錄至少 4 GB 可用（複製安裝包之前） |
 | CAN | gs_usb 相容的 USB CAN 轉接頭：馬達 1 個（1 Mbps）。有接 IMU 時再加 1 個（500 kbps） |
 
 kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
@@ -55,8 +58,8 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 | 項目 | 需求 |
 |---|---|
-| 系統 | Ubuntu 22.04（x86_64）。Windows 11 可用 WSL2 裡的 Ubuntu 22.04，見 4.2 |
-| 磁碟 | 家目錄至少 3 GB 可用 |
+| 系統 | Ubuntu 22.04（x86_64）：離線安裝。Ubuntu 24.04、26.04：同一個安裝包，改為線上安裝（需要網路）。Windows 11：用 WSL2 裡的 Ubuntu 22.04。見 4.2 |
+| 磁碟 | 家目錄至少 5 GB 可用（複製安裝包之前） |
 | 顯示 | 最小解析度 1280×720；3D 畫面需要 OpenGL |
 
 ### 網路
@@ -98,30 +101,36 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
    ```
 3. 看到 `RESULT: PASS` 才算成功。
 
+安裝程式會讀這台電腦的 Ubuntu 版本，自己決定安裝方式：
+
+| Ubuntu | ROS 2 | 安裝方式 |
+|---|---|---|
+| 22.04 | Humble | 離線：套件全部來自安裝包，不用網路 |
+| 24.04 | Jazzy | 線上：從網路下載 ROS 2 與 Python 套件 |
+| 26.04 | Lyrical | 線上：同上（GUI 套件改用系統的 apt 套件） |
+| 其他 | 無 | 停止並顯示原因，不會安裝。請改用上面的版本或 Windows 11 |
+
+線上安裝時，如果這台電腦還沒有 ROS 2 的套件來源，安裝程式會先說明並詢問，同意後才加入 `packages.ros.org`（寫入 `/etc/apt/sources.list.d/ros2.list` 和 `/usr/share/keyrings/ros-archive-keyring.gpg`）。電腦上的 ROS 2 版本和 IPC（Humble）不同也可以互通。
+
 #### Windows 11：用 WSL2
 
-沒有 Ubuntu 電腦時，可以在 Windows 11 的 WSL2 裡安裝同一個安裝包。Windows 10 不支援下面的網路模式，不建議。
+沒有 Ubuntu 電腦時，可以在 Windows 11（22H2 以上）的 WSL2 裡安裝同一個安裝包。交付的 `dexmart-windows-<版本>` 資料夾裡有：
 
-1. PowerShell：`wsl --update`，再 `wsl --install -d Ubuntu-22.04`。
-2. 讓 WSL 和 Windows 共用區網位址，GUI 才找得到 IPC。建立 `C:\Users\<帳號>\.wslconfig`（檔名不要被加上 `.txt`）：
-   ```
-   [wsl2]
-   networkingMode=mirrored
-   ```
-3. 建立 `C:\Users\<帳號>\.wslgconfig`（關掉顯示卡加速）：
-   ```
-   [system-distro-env]
-   LIBGL_ALWAYS_SOFTWARE=1
-   ```
-4. PowerShell：`wsl --shutdown`，再重開 Ubuntu。`hostname -I` 應顯示和 Windows 相同的區網位址。
-5. 把安裝包放到 Windows 的資料夾，在 Ubuntu 裡複製到家目錄再執行：
-   ```bash
-   cp /mnt/c/Users/<帳號>/Downloads/dexmart-pc-<版本>.run ~/
-   bash ~/dexmart-pc-<版本>.run
-   ```
-6. 啟動 GUI 的方式和 Ubuntu 相同。工作列圖示是企鵝（WSL 的預設圖示）。
+| 檔案 | 用途 |
+|---|---|
+| `1_setup.bat` | 第一次安裝，執行一次 |
+| `2_start_gui.bat` | 啟動 GUI，連 IPC 上的 driver |
+| `3_start_gui_mock.bat` | 啟動 GUI，模擬機器狗 |
+| `dexmart-pc-<版本>.run` | 離線安裝包 |
+| `README_zh-TW.txt` | 這一節的內容 |
 
-視窗沒出現、只有工作列多一個企鵝時：點企鵝後按 `Win + ↑`；仍沒有就確認第 1、3、4 步都做過。
+1. （只有第一次，需要網路）用系統管理員身分開 PowerShell，執行 `wsl --install -d Ubuntu-22.04`，依指示重新開機，設定 Ubuntu 的帳號和密碼。
+2. 把整個資料夾複製到電腦上，點兩下 `1_setup.bat`。它會檢查環境、在 `%USERPROFILE%\.wslconfig` 寫入 `networkingMode=mirrored`（原檔先備份）、重啟 WSL、在 Ubuntu 裡執行離線安裝包。過程會先問 Ubuntu 密碼，再問是否繼續（輸入 y）。看到 `RESULT: PASS` 和 `DONE` 才算成功。
+3. 點兩下 `3_start_gui_mock.bat` 確認視窗會出現；連 IPC 用 `2_start_gui.bat`。
+
+`networkingMode=mirrored` 讓 Ubuntu 和 Windows 共用區網位址，GUI 才找得到 IPC。工作列圖示是企鵝（WSL 的預設圖示）。
+
+視窗沒出現、只有工作列多一個企鵝時：點企鵝後按 `Win + ↑`；仍沒有就在 PowerShell 執行 `wsl --update` 和 `wsl --shutdown` 後再試。
 
 ### 4.3 IPC 上要檢查的兩個檔案
 
@@ -153,13 +162,14 @@ cat /sys/class/net/<介面名稱>/device/../serial
 | `--full-tests` | 結束時跑完整離線測試（15–30 分鐘） |
 | `--skip-tests` | 結束時不跑測試 |
 | `--no-autostart` | （IPC）不設定開機自動啟動 |
+| `--online` | （電腦）在 Ubuntu 22.04 上也改用線上安裝 |
 
 ## 5. 日常操作
 
 ### 5.1 開機到看到狀態
 
 1. 機器狗與 IPC 上電。driver 會自動啟動，預設是只收不送（`RX_ONLY`）。
-2. 在電腦上開 GUI：
+2. 在電腦上開 GUI。Ubuntu：點桌面或應用程式選單的「Dexmart 操作介面」（英文介面顯示 `Dexmart GUI`；第一次可能要按右鍵選「允許啟動」），或在終端機執行下面這行。Windows：點兩下 `2_start_gui.bat`。
    ```bash
    ~/robot_dog/deploy/pc/dexmart_gui.sh
    ```
@@ -167,7 +177,7 @@ cat /sys/class/net/<介面名稱>/device/../serial
 3. 視窗要 10–30 秒才出現（載入 3D 模型）。
 4. 上方顯示「系統正常」代表 GUI 已經收到 driver 的狀態。
 
-先不接機器狗、只想熟悉介面：
+先不接機器狗、只想熟悉介面（Ubuntu 的圖示是「Dexmart 操作介面（模擬）」，Windows 是 `3_start_gui_mock.bat`）：
 
 ```bash
 ~/robot_dog/deploy/pc/dexmart_gui.sh --mock
@@ -336,7 +346,9 @@ sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟
 | 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過 |
 | IPC 安裝包 | 未驗證：只建好檔案，沒有在 IPC 上執行過 |
 | 精簡後的 GUI（關節／IMU／進階） | 離線：模擬機器狗 |
-| 電腦安裝包裝在 Windows 11 WSL2（Ubuntu 22.04.5） | 人工觀察，2026-10-11：`RESULT: PASS`；GUI 模擬模式可顯示（做了 `Win + ↑`、`wsl --update`、`.wslgconfig` 三項後；未分辨哪一項必要）；模擬 driver 的 topic 經區網被另一台電腦收到。GUI 連 IPC 未驗證 |
+| 線上安裝，Ubuntu 24.04（Jazzy） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`；和 Humble 的模擬 driver 互通（topic、急停、Enable／Disable）。未在實體電腦安裝 |
+| 線上安裝，Ubuntu 26.04（Lyrical） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`。GUI 套件用 apt（`python3-pyside6.*`、`python3-vtk9`）。未在實體電腦用安裝包安裝 |
+| 電腦安裝包裝在 Windows 11 WSL2（Ubuntu 22.04.5） | 人工觀察，2026-10-11，一台筆電：`RESULT: PASS`；GUI 模擬模式可顯示（做了 `Win + ↑` 和 `wsl --update` 之後；未分辨哪一項必要）；模擬 driver 的 topic 在兩個方向都經區網收到。GUI 連 IPC、service 呼叫未驗證 |
 | 電腦上的 GUI 經網路控制 IPC 上的 driver | 未驗證。離線只測過：同一台機器上，ROS 2 Lyrical 的程式對 Humble 的模擬 driver 做急停與出力的 service 往返，有回覆 |
 | 用 GUI 讓 IPC 上的馬達出力（`MOTION`） | 未驗證 |
 | Wi-Fi 下出力的延遲 | 未驗證 |
