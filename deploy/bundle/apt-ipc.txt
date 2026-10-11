@@ -1,0 +1,7 @@
+# apt packages for the IPC (driver). One name per line; dependencies are resolved by build_bundle.sh.
+ros-humble-ros-base
+python3-colcon-common-extensions
+python3-pip
+build-essential
+cmake
+can-utils

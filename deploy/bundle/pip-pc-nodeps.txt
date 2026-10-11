@@ -1,0 +1,2 @@
+# Installed with --no-deps: vtk's pip dependencies would pull numpy 2 over the apt numpy that ROS 2 Humble is built for.
+vtk==9.5.2

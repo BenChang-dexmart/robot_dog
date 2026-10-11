@@ -1,0 +1,6 @@
+# Same ranges as requirements.txt, without PySide6: the IPC runs no GUI.
+python-can[gs-usb]>=4.6,<5
+pytest>=7
+# pytest needs these on Python 3.10; pip download run from a newer Python does not pick them up by itself.
+exceptiongroup>=1
+tomli>=1
