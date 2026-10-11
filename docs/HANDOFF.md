@@ -1,6 +1,6 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-04 深夜（§6「現況」條：全部已 commit、未 push；guard 四輪、文件稽核）；前次 2026-10-04（§6「週一前清單處理」「複審與修正」條）；前次 2026-10-02 14:20（§2.10 最後一條：「重置」與 IMU 完成、審查「可以合併」、截圖重拍；§6）；前次 2026-10-01 20:25（§2.10 GUI 第二階段：五輪審查、driver FC 失敗補 FD、測試步驟；§5 第 9 項；§6）；更早 2026-10-01 傍晚（§2.9 GUI 第一階段與 `/doctor`、§4 腿的裝法與 q 定義）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
+**最後更新：2026-10-10 深夜（§5 第一條末：工研院只有一隻腿、只給 IPC 不給 IMU，`start_imu`）；前次 2026-10-10 晚（§5 第一條：週一 10-12 目標、GUI 精簡、離線安裝包、說明書、跨版本 service 測試；全部 mock／離線）；前次 2026-10-04 深夜（§6「現況」條：全部已 commit、未 push；guard 四輪、文件稽核）；前次 2026-10-04（§6「週一前清單處理」「複審與修正」條）；前次 2026-10-02 14:20（§2.10 最後一條：「重置」與 IMU 完成、審查「可以合併」、截圖重拍；§6）；前次 2026-10-01 20:25（§2.10 GUI 第二階段：五輪審查、driver FC 失敗補 FD、測試步驟；§5 第 9 項；§6）；更早 2026-10-01 傍晚（§2.9 GUI 第一階段與 `/doctor`、§4 腿的裝法與 q 定義）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
 
 ## 1. 目前目標
 
@@ -205,7 +205,24 @@
 
 ## 5. 下一步
 
+- **（2026-10-10，操作員）週一 2026-10-12 目標：** 兩台 IPC 裝好 ROS 2、GUI 可控制單個關節、GUI 精簡化、給工研院的操作說明書（含套件列表）、離線安裝包。操作員決定：GUI 在電腦跑、IPC 只跑 driver；安裝包只針對這兩台 IPC；GUI 主畫面留「單關節控制＋狀態」與 IMU，其餘收進進階選單。
+  - 已查（離線，2026-10-10）：`PySide6>=6.9` 沒有 glibc 2.35 的 arm64 wheel（`pip download` 實測），IPC 上最高只能裝 6.8.0.2；GUI 在 6.8 `UNVERIFIED`。USB2CAN 目前只有 RX-only 橋接（mock／離線），不能送命令。
+  - 未定：工研院跑 GUI 的電腦與作業系統 `UNKNOWN`；工研院用的 CAN 轉接頭 `UNKNOWN`（gs_usb 或 DingLAB USB2CAN）；每台 IPC 示範哪一顆關節 `TBD`；第二台 IPC 的 udev 規則（轉接頭序號）未建。
+  - **2026-10-10 晚已做（全部 mock／離線；2026-10-11 已 commit 到 `bench-2026-10-01`、未 push；IPC 當天連不上，沒有任何實機執行）：**
+    - 後續決定（操作員）：安裝包做三種（IPC、電腦 Linux、電腦 Windows），先做能做的；Windows 版等操作員回家用 Windows 電腦測，做法（原生 ROS 2／WSL2／conda）`TBD`。IPC 與電腦在同一個網路，不再以網路線直連為前提。
+    - **GUI 精簡**（`can_control/hmi/app.py` 的 `NavRail`、`tests/test_hmi_nav.py`）：左側只留「關節」「IMU」和一個「進階」開關，其餘五頁（總表、診斷、校準、MIT、日誌）收在開關後面；頁面與換頁放力邏輯沒有改。`haiku-worker` 實作、`reviewer` 一輪「可以合併」。
+    - **離線安裝包**（`deploy/bundle/build_bundle.sh`、`install.sh`、套件清單；`deploy/pc/dexmart_gui.sh`）：`build_bundle.sh ipc|pc` 在台架機下載 jammy 的完整相依（IPC 506 個 deb、電腦 553 個）、pip wheel、原始碼，打成一個自解壓 `.run`；目標機不需要網路。產物在 `scratch/bundles/`（不進 git）。
+    - **電腦包（amd64）：** 在無網路的 Ubuntu 22.04 bwrap 沙箱裝完，`RESULT: PASS`；覆蓋安裝會保留本機 `config/motors.json`；裝好的樹跑整套測試 669 passed（Python 3.10、PySide6 6.9.3、Humble）；`dexmart_gui.sh --mock` 啟動後 40 秒未當掉。**沒有在實體電腦上裝過。** 沙箱是假 root，`chown` 失敗要跑第二次才裝完，這是沙箱限制。
+    - **IPC 包（arm64）：** 只建出檔案（`gs_usb.c` 雜湊與 IPC 上用的相符）；台架機不能執行 arm64，**從未在 IPC 上執行**。`gs_usb` 編譯、`deploy/ipc/install.sh` 這兩段沒跑過。
+    - **發現：** PySide6 6.12.0 在 jammy／Python 3.10 的 `tests/test_hmi_app.py` 會 `free(): invalid pointer` 中止，6.9.3 通過 → 電腦包鎖 6.9.3（`requirements.txt` 仍是 `>=6.9,<7`，沒改）。`pip download` 從 3.14 抓 3.10 的 wheel 不會帶 `exceptiongroup`／`tomli`，清單裡明列。
+    - **安裝腳本審查**（`reviewer` 一輪＋一輪追審，之後依停損不再審）：第一輪 2 個 🔴（移除檢查在 pipefail 下可能失效；中斷重跑會無聲換掉本機 `motors.json`）、3 個 🟡、3 個 🟢，全部已改。追審確認 4 項已修，剩 1 個 🔴（兩次 `mv` 之間中斷再重跑）與 1 個 🟡（失敗訊息進了報告檔）；兩項已改，**改後沒有再審**，只在沙箱實測：`~/robot_dog` 不在而 `.prev-*` 在時安裝包以 exit 1 拒絕；搬回後覆蓋安裝 `RESULT: PASS`。審查列的「需上機確認」：arm64 的 apt 方案對真實 IPC 會升級或移除什麼、以一般使用者編 `gs_usb`、`deploy/ipc/install.sh` 經 `sudo` 的流程、真 root 下 `_apt` 對暫存目錄的行為、`systemctl show -p ActiveState` 在 auto-restart 時的實際輸出。
+    - **跨版本 service 往返（mock／離線，同一台機器）：** 沙箱裡的 Humble mock driver（`backend:=mock`，domain 201，SUBNET）對台架機 Lyrical 的 rclpy 探測：8 秒收到 `/motor_status` 410 筆、`/imu/data` 401 筆；`/motor/e_stop` stop／reset、`/motor/enable` on（被 driver 以限位理由拒絕，有回覆）／off 都在 6–22 ms 內回覆。driver 端持續印 `sequence size exceeds remaining buffer`（與 10-07 相同）。**不是**兩台機器經實體網路的測試，也沒有經過 GUI；`/motor/set_command` 與 `/motor_commands` 沒測。
+    - **說明書草稿：** `docs/manual/USER_MANUAL_zh-TW.md`（含 7 張 MOCK 截圖、套件列表、驗證狀態表）。
+    - **週一要在實機做的：** (1) 兩台 IPC 各跑一次 IPC 包（先確認沒有馬達撐重、停掉 `dexmart-robot`）；(2) 第二台插上 gs_usb、讀序號、加 udev 規則；(3) 筆電 GUI 對 IPC driver 的 service 往返（先 `FD_ONLY`）——筆電是 Lyrical、IPC 是 Humble，跨版本 `UNVERIFIED`；(4) `MOTION` 單關節由操作員執行。
+
 - **（2026-10-05 收工）下次台架：** 重開 GUI 與 driver（讀 slots 1／2／3 與新 GUI）→ 用新 GUI 試 calf＋thigh 同時出力（各 ≤5°、Esc 全放、candump 確認兩顆都有 FD）→ FD_ONLY 下用新「手掃校準」重校 3 號比對 slot 3；1 號若要 +75° 工作範圍就重掃 1 號。未 commit：GUI 改版（`can_control/hmi/`、`tests/`、規格與 REPO_MAP）、`config/motors.json` slots 1–3、HANDOFF／PROJECT_MEMORY、證據資料夾 `ros_leg123_fd_only_` `135348`／`141946`／`144345`／`145709`／`145751` 與 `ros_rr_calf_motion_152119`（15:21 起的 MOTION 執行，實際測的是 thigh 方向；都已停止寫入）。
+
+    - **（2026-10-10 深夜，操作員）交付範圍更正：** 工研院只有一隻腿（3 顆馬達、一條匯流排）；兩台 IPC 都給，**不給 IMU**。小驗收內容：(1) IPC ROS 2；(2) GUI 控制腿。腿的馬達 ID `UNKNOWN`，操作員另給 `mit_hmi` 讓對方改 ID。改動（mock／離線）：`system.launch.py` 新增 `start_imu`（預設 true）；`deploy/ipc/start_robot.sh` 在 `IMU_CAN_INTERFACE` 空白時傳 `start_imu:=false`（原本 exit 2）；`tests/test_ipc_start_script.py` 4 個測試；`reviewer` 一輪「可以合併」。檢查：fence＋新測試 50 passed；Lyrical `backend:=mock start_imu:=false` 節點清單只有 `/dexmart_motor_driver`。**未驗證：** Humble／IPC 上的 `start_imu:=false`；systemd 行為。**上機注意：** 既有 IPC 的 `/etc/dexmart/robot.env` 不會被安裝程式覆寫，沒接 IMU 要手動把 `IMU_CAN_INTERFACE=` 留空，否則 `dexmart-can` 等 30 秒後失敗、`dexmart-robot` 不啟動。`config/motors.json` 的方向／零點／限位是在本公司的腿上量的，工研院那隻腿是否相同 `UNKNOWN`。
 
 **2026-10-04 改為週一直接做 RR 腿（檢查表 `2026-10-05_monday_rr_rl_bench.md`；ID 6 在第 3 部分要斷電）；「單顆 6 號 GUI 拖曳」是否仍要先做，HANDOFF 沒有紀錄，週一開始前問操作員。** 以下為 2026-10-02 晚定的舊順序：
 1. 用 GUI 拖曳，實機控制單顆 6 號（`docs/checklists/2026-10-01_hmi_phase2_test.md` 第 3 節；`MOTION` 由操作員執行）。

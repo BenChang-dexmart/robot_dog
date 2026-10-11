@@ -54,6 +54,8 @@ Routing by question lives in `docs/CONTEXT_INDEX.md`; this list is only the file
 - `docs/CONTEXT_INDEX.md`, `docs/HANDOFF.md`, `docs/PROJECT_MEMORY.md` — context routing, current state, long-term memory.
 - `docs/motor_can_params.md` — per-motor drive parameters read over CAN (registry; the raw JSONL stays in `docs/evidence/`).
 - `docs/HANDOVER_GUIDE_zh-TW.md` — pre-delivery items for the receiving agency (繁中).
+- `docs/manual/USER_MANUAL_zh-TW.md` — install and operation manual for outside users (繁中, draft 2026-10-10; screenshots in `docs/manual/img/` are MOCK).
+- `deploy/bundle/` — offline installers: `build_bundle.sh ipc|pc` (bench machine, needs internet) packs debs, wheels and the source tree into one `.run`; `install.sh` is the part that runs on the target. `deploy/pc/dexmart_gui.sh` starts the GUI on a PC as a client of the IPC driver. Status and what was tested: `docs/HANDOFF.md` §5.
 - `docs/progress/` — dated progress reports. `docs/evidence/` — raw captures and screenshots (append-only). `docs/reviews/` — dated review reports (offline).
 - `docs/todolist.md`, `docs/checklists/` — operator to-do and bench preparation sheets; not evidence. Scripts there (`ros_gate_a.sh`, `ros_gate_b.sh`, `*_probe.py`, `hmi_clean.sh`, `ros_gui_clean.sh`, `can_bench_helpers.sh`) are bench helpers, not tests.
 - `docs/design/` — HMI design notes, decisions and screenshots; `DESIGN.md` (root) — design-system summary for agents. `docs/acceptance/` — acceptance checklist draft. `config/motors.development.example.json` — example only.
