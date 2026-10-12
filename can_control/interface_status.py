@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 import subprocess
 
 from .socketcan_transport import SocketCANTransport
@@ -125,6 +126,12 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
 
 
 IP_TIMEOUT_SEC = 2.0
+
+
+def interface_exists(channel: str) -> bool:
+    """True when the kernel has a network interface named ``channel`` (sysfs check; nothing is changed)."""
+
+    return os.path.exists(f"/sys/class/net/{channel}")
 
 
 def inspect_interface(channel: str) -> InterfaceStatus:

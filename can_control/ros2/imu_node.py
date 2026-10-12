@@ -17,7 +17,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 
-from ..interface_status import CLIError, InterfaceStatus, inspect_interface
+from ..interface_status import CLIError, InterfaceStatus, inspect_interface, interface_exists
 from ..imu_canopen import acceleration_mg_to_m_s2, angular_rate_dps_to_rad_s
 from ..socketcan_transport import SocketCANTransport, TransportError
 from .imu_runtime import HI14Telemetry, tpdo_cob_ids
@@ -95,14 +95,7 @@ class HI14ImuNode(Node):
         self._last_imu_publish_at: float | None = None   # monotonic receive time of the last published sample
 
         if self.backend == "socketcan":
-            self._read_interface_status()
-            self._transport = SocketCANTransport(self.interface)
-            self._transport.open()
-            self._running.set()
-            self._rx_thread = threading.Thread(
-                target=self._receive_loop, name="hi14-socketcan-rx", daemon=True
-            )
-            self._rx_thread.start()
+            self._try_connect()
         self._diagnostic_timer = self.create_timer(1.0 / diagnostic_rate, self._publish_diagnostics)
         self._poll_timer = None
         self._interface_timer = None
@@ -209,7 +202,30 @@ class HI14ImuNode(Node):
         message.vector.x, message.vector.y, message.vector.z = sample.euler_deg
         self.euler_pub.publish(message)
 
+    def _try_connect(self) -> None:
+        """Open the receive socket once the interface exists; until then nothing is opened (receive-only anyway)."""
+
+        if not interface_exists(self.interface):
+            message = f"waiting for CAN interface {self.interface}"
+            if self._interface_error != message:   # one warning, not one per 0.5 s tick
+                self._interface_error = message
+                self.get_logger().warning(message)
+            return
+        self._transport = SocketCANTransport(self.interface)
+        self._transport.open()
+        self._running.set()
+        self._rx_thread = threading.Thread(
+            target=self._receive_loop, name="hi14-socketcan-rx", daemon=True
+        )
+        self._rx_thread.start()
+        self._interface_error = ""
+        self.get_logger().info(f"IMU CAN interface {self.interface} present: connected")
+
     def _read_interface_status(self) -> None:
+        if self._transport is None and self.backend == "socketcan":
+            self._try_connect()
+            if self._transport is None:
+                return
         try:
             self._interface_status = inspect_interface(self.interface)
             self._interface_error = ""

@@ -28,7 +28,7 @@ from dexmart_msgs.srv import (
 )
 
 from ..fence_stamp import stamp_status
-from ..interface_status import CLIError, InterfaceStatus, inspect_interface
+from ..interface_status import CLIError, InterfaceStatus, inspect_interface, interface_exists
 from ..mit_codec import MITCodecError
 from ..motor_model import (
     ControlMode,
@@ -138,6 +138,7 @@ class MotorDriverNode(Node):
         self._command_rejections = 0
         self._mock_phase = 0
         self._shutdown_called = False
+        self._connected = False   # True once runtime.start() has opened the bus(es); see _try_connect
 
         self.runtime: MitMotorRuntime | MultiBusMotorRuntime
         if buses:
@@ -175,8 +176,9 @@ class MotorDriverNode(Node):
                 raise MotorRuntimeError(
                     f"socketcan backend refused: {stamp_detail}. Run "
                     "`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q` first.")
-            self._refresh_interface_status()
-            self.runtime.start()
+            self._try_connect()
+            if self._connected:
+                self._refresh_interface_status()
         elif backend == "mock":
             self.runtime.start()
         else:
@@ -303,7 +305,28 @@ class MotorDriverNode(Node):
             restarts=total("restarts"),
         )
 
+    def _try_connect(self) -> None:
+        """Start the runtime once every configured CAN interface exists; until then nothing is opened or sent."""
+
+        names = list(self.buses.values()) if self.buses else [self.interface]
+        missing = [name for name in names if not interface_exists(name)]
+        if missing:
+            message = f"waiting for CAN interface {', '.join(missing)}"
+            with self._io_lock:
+                self._interface_error = message
+            self._note_bus_health("waiting", message)   # one warning, not one per 0.5 s tick
+            return
+        self.runtime.start()   # an error here propagates: a partly opened multi-bus runtime is not retried
+        self._connected = True
+        with self._io_lock:
+            self._interface_error = ""
+        self.get_logger().info(f"Motor CAN interface {', '.join(names)} present: connected")
+
     def _refresh_interface_status(self) -> None:
+        if not self._connected:
+            self._try_connect()
+            if not self._connected:
+                return
         if self.buses:
             self._refresh_multibus_status()
             return
@@ -335,10 +358,23 @@ class MotorDriverNode(Node):
         self._mock_phase += 1
         self.runtime.mock_feedback_tick()
 
+    def _waiting_for_bus(self) -> bool:
+        """True while a SocketCAN driver waits for its interface: a Disable is not handed to the runtime,
+        otherwise it would owe an FD that is sent the moment the bus appears (connecting sends no frame)."""
+
+        return self.backend == "socketcan" and not self._connected
+
+    def _waiting_release_message(self, head: str) -> str:
+        return (f"{head}; CAN interface not up yet ({self.interface}): nothing sent, no FD is owed. "
+                "Nothing could have been enabled while waiting.")
+
     def _command_array(self, message: MotorCommandArray) -> None:
         for command_msg in message.commands:
             try:
                 command = self._from_message(command_msg)
+                if command.mode is ControlMode.DISABLED and self._waiting_for_bus():
+                    self._command_rejections += 1   # counted, not sent (see _waiting_release_message)
+                    continue
                 self.runtime.apply_command(command_msg.joint_name, command)
             except (MotorRuntimeError, ValueError, TypeError) as exc:
                 self._command_rejections += 1
@@ -347,6 +383,10 @@ class MotorDriverNode(Node):
     def _set_command(self, request: SetMotorCommand.Request, response: SetMotorCommand.Response):
         try:
             command = self._from_message(request.command)
+            if command.mode is ControlMode.DISABLED and self._waiting_for_bus():
+                response.success = True
+                response.message = self._waiting_release_message("Disable")
+                return response
             self.runtime.apply_command(request.command.joint_name, command)
             response.success = True
             response.message = "Command validated and staged for the cyclic scheduler."
@@ -391,6 +431,8 @@ class MotorDriverNode(Node):
             if request.enable:
                 self.runtime.enable_motor(request.joint_name)
                 response.message = "Enable requested; actual servo state is not reported by MIT feedback."
+            elif self._waiting_for_bus():
+                response.message = self._waiting_release_message("Disable")
             else:
                 self.runtime.disable_motor(request.joint_name)
                 response.message = self._release_message(self.runtime.release_status(request.joint_name), "Disable")

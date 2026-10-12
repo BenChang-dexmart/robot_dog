@@ -1,8 +1,11 @@
 #!/bin/bash
-# Name and bring up the gs_usb CAN adapters by bus role (dexmart-can.service, as root, before the driver starts).
+# Name and bring up the gs_usb CAN adapters by bus role (dexmart-can.service, as root). The drivers do not wait for it;
+# on failure every adapter is left down and systemd retries every 10 s (Restart=on-failure in dexmart-can.service).
 # Either adapter may be on either bus: the adapter that hears IMU frames is the IMU bus, the other one the motor bus.
 # Sends no frames: the probe is listen-only (no ACK, no error flags on the bus), one candump frame, one bitrate.
 # Never try another bitrate: a bitrate sweep hung these adapters' firmware on 2026-10-12.
+# An adapter already named after a wanted role and up is a running bus: left untouched, its role counts as resolved.
+# To re-detect: stop dexmart-robot, `ip link set <name> down` for both adapters, then restart dexmart-can.
 set -u
 SYSFS=${DEXMART_SYSFS_NET:-/sys/class/net}
 WAIT=${DEXMART_CAN_WAIT_S:-30}
@@ -14,15 +17,41 @@ if [ -z "$MOTOR" ] && [ -z "$IMU" ]; then
   echo "dexmart-can: no CAN role wanted (MOTOR_CAN_INTERFACE and IMU_CAN_INTERFACE blank), nothing done"
   exit 0
 fi
+# 280 = ARPHRD_CAN and driver gs_usb: excludes the on-board can0 (mttcan) and every non-CAN interface
+is_gs_usb() {   # is_gs_usb <sysfs dir>
+  local drv
+  [ "$(cat "$1/type" 2>/dev/null)" = 280 ] || return 1
+  drv=$(basename "$(readlink -f "$1/device/driver" 2>/dev/null)")
+  [ "$drv" = gs_usb ]
+}
+is_up() {   # IFF_UP (0x1) in the flags of <name>; a missing file means not up
+  local f
+  f=$(cat "$SYSFS/$1/flags" 2>/dev/null) || return 1
+  (( (f & 1) == 1 ))
+}
+KEEP=()   # adapters already named after a wanted role and up: never touched below
+for role in MOTOR IMU; do
+  name=${!role}
+  [ -n "$name" ] && [ -d "$SYSFS/$name" ] && is_gs_usb "$SYSFS/$name" && is_up "$name" || continue
+  KEEP+=("$name")
+  echo "dexmart-can: $name already up, left untouched"
+  printf -v "$role" '%s' ""   # the role is resolved by the running adapter
+done
+if [ -z "$MOTOR" ] && [ -z "$IMU" ]; then
+  echo "dexmart-can: all wanted roles already up, nothing done"
+  exit 0
+fi
 want=0; [ -n "$MOTOR" ] && want=$((want + 1)); [ -n "$IMU" ] && want=$((want + 1))
 
-# 280 = ARPHRD_CAN and driver gs_usb: excludes the on-board can0 (mttcan) and every non-CAN interface
 candidates() {
-  local d drv
+  local d name k kept
   for d in "$SYSFS"/*; do
-    [ "$(cat "$d/type" 2>/dev/null)" = 280 ] || continue
-    drv=$(basename "$(readlink -f "$d/device/driver" 2>/dev/null)")
-    [ "$drv" = gs_usb ] && basename "$d"
+    is_gs_usb "$d" || continue
+    name=$(basename "$d")
+    kept=0
+    for k in "${KEEP[@]}"; do [ "$k" = "$name" ] && kept=1; done
+    [ "$kept" -eq 1 ] && continue
+    echo "$name"
   done
   return 0
 }
@@ -72,6 +101,9 @@ rc=0
 IMU_DEV=""
 if [ -n "$IMU" ]; then
   if [ "${#HEARD[@]}" -eq 1 ]; then IMU_DEV=${HEARD[0]}
+  elif [ -n "$MOTOR" ] && [ "${#CAND[@]}" -eq 1 ]; then
+    # the only adapter in the system is the motor bus; the IMU bus stays unnamed until its adapter appears
+    echo "dexmart-can: IMU not heard on any adapter (check IMU power and cable); the only adapter is taken as the motor bus"
   else echo "dexmart-can: IMU not heard on any adapter (check IMU power and cable)"; rc=1; fi
 fi
 MOTOR_DEV=""

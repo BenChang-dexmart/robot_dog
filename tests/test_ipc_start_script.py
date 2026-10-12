@@ -74,3 +74,39 @@ def test_launch_file_gates_imu_node_on_start_imu() -> None:
     block = re.search(r'Node\(package="can_control", executable="dexmart_imu_driver".*?\]\),', text, re.S)
     assert block is not None
     assert 'condition=IfCondition(LaunchConfiguration("start_imu"))' in block.group(0)
+
+
+def _node_block(text: str, executable: str) -> str:
+    block = re.search(rf'Node\(package="can_control", executable="{executable}".*?\]\),', text, re.S)
+    assert block is not None, executable
+    return block.group(0)
+
+
+def test_launch_imu_exit_respawns_and_motor_exit_still_shuts_down() -> None:
+    text = LAUNCH.read_text()
+    imu = _node_block(text, "dexmart_imu_driver")
+    assert "on_exit=Shutdown" not in imu
+    assert "respawn=True" in imu and "respawn_delay=3.0" in imu
+    # the motor driver exit still ends the whole launch
+    assert "on_exit=Shutdown" in _node_block(text, "dexmart_motor_driver")
+
+
+UNIT = ROOT / "deploy" / "ipc" / "dexmart-robot.service"
+CAN_UNIT = ROOT / "deploy" / "ipc" / "dexmart-can.service"
+
+
+def _unit_keys(path: Path, key: str) -> list[str]:
+    return [line for line in path.read_text().splitlines() if line.startswith(key + "=")]
+
+
+def test_robot_unit_does_not_require_the_can_setup_but_wants_it() -> None:
+    # the drivers wait for their CAN interface themselves, so a failed or late can setup must not block the start
+    assert not any("dexmart-can" in line for line in _unit_keys(UNIT, "Requires"))
+    assert not any("dexmart-can" in line for line in _unit_keys(UNIT, "After"))
+    assert any("dexmart-can.service" in line for line in _unit_keys(UNIT, "Wants"))
+
+
+def test_can_unit_retries_a_failed_setup() -> None:
+    lines = CAN_UNIT.read_text().splitlines()
+    assert "Restart=on-failure" in lines
+    assert "RestartSec=10" in lines

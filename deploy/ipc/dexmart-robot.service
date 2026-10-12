@@ -1,8 +1,10 @@
 [Unit]
 Description=DEXMART robot dog ROS 2 drivers (motor, optional HI14 IMU)
-After=network-online.target dexmart-can.service user-runtime-dir@1000.service
+After=network-online.target user-runtime-dir@1000.service
 Wants=network-online.target
-Requires=dexmart-can.service user-runtime-dir@1000.service
+# the drivers wait for their CAN interface, so a failed or late CAN setup must not keep the nodes from starting
+Wants=dexmart-can.service
+Requires=user-runtime-dir@1000.service
 
 [Service]
 Type=simple

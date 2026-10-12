@@ -41,8 +41,9 @@ exit "$st"
 """
 
 
-def make_sysfs(root: Path, adapters: dict[str, str], hears: set[str]) -> Path:
-    """adapters: interface name -> driver name ('gs_usb' or 'mttcan'). hears: names whose adapter hears the IMU."""
+def make_sysfs(root: Path, adapters: dict[str, str], hears: set[str], up: set[str] = frozenset()) -> Path:
+    """adapters: interface name -> driver name ('gs_usb' or 'mttcan'). hears: names whose adapter hears the IMU.
+    up: names whose flags say IFF_UP (0x41); every other adapter reads as down."""
     sysfs = root / "sysfs"
     drivers = root / "drivers"
     for drv in ("gs_usb", "mttcan"):
@@ -60,6 +61,7 @@ def make_sysfs(root: Path, adapters: dict[str, str], hears: set[str]) -> Path:
         (d / "device" / "driver").symlink_to(drivers / drv)
         if name in hears:
             (d / "hears_imu").write_text("")
+        (d / "flags").write_text("0x41\n" if name in up else "0x1002\n")
     return sysfs
 
 
@@ -183,12 +185,24 @@ def test_blank_roles_do_nothing(tmp_path: Path) -> None:
     assert (sysfs / "can1").is_dir()
 
 
-def test_one_silent_adapter_both_wanted_renames_nothing(tmp_path: Path) -> None:
-    # IMU wanted but not heard: the lone silent adapter must not be taken as the motor bus
+def test_one_silent_adapter_both_wanted_becomes_motor(tmp_path: Path) -> None:
+    # IMU wanted but not heard and the only adapter in the system: it is taken as the motor bus (2026-10-12 rule)
     sysfs = make_sysfs(tmp_path, {"can1": "gs_usb"}, hears=set())
     res, calls = run(tmp_path, sysfs)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (sysfs / "can_motor").is_dir()
+    assert not (sysfs / "can_imu").exists()
+    assert ("dexmart-can: IMU not heard on any adapter (check IMU power and cable); "
+            "the only adapter is taken as the motor bus") in res.stdout
+    assert "ip link set can_motor type can bitrate 1000000 listen-only off" in calls
+    assert not any("can_imu" in c for c in calls)
+
+
+def test_no_adapter_fails_without_touching_any_link(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {}, hears=set())
+    res, calls = run(tmp_path, sysfs)
     assert res.returncode == 1, res.stdout + res.stderr
-    assert "IMU not heard on any adapter" in res.stdout
+    assert "no gs_usb CAN adapter found" in res.stdout
     assert not any(" name " in c for c in calls)
     assert not any("listen-only off" in c for c in calls)
 
@@ -225,3 +239,38 @@ def test_candump_missing_reports_can_utils(tmp_path: Path) -> None:
     assert "can-utils" in res.stdout
     assert not any(" name " in c for c in calls)
     assert not any("listen-only off" in c for c in calls)
+
+
+def _touches(calls: list[str], name: str) -> bool:
+    return any(name in c.split() for c in calls)
+
+
+def test_both_named_and_up_are_left_alone(tmp_path: Path) -> None:
+    # a restart of dexmart-can while the bus runs: nothing is downed, probed or renamed
+    sysfs = make_sysfs(tmp_path, {"can_motor": "gs_usb", "can_imu": "gs_usb"}, hears=set(),
+                       up={"can_motor", "can_imu"})
+    res, calls = run(tmp_path, sysfs)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not _touches(calls, "can_motor") and not _touches(calls, "can_imu")
+    assert calls == []
+    assert "dexmart-can: can_motor already up, left untouched" in res.stdout
+    assert "dexmart-can: can_imu already up, left untouched" in res.stdout
+
+
+def test_named_and_up_motor_keeps_the_imu_adapter_resolved(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can_motor": "gs_usb", "can2": "gs_usb"}, hears={"can2"}, up={"can_motor"})
+    res, calls = run(tmp_path, sysfs)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not _touches(calls, "can_motor")
+    assert (sysfs / "can_imu" / "hears_imu").exists()
+    assert "ip link set can_imu type can bitrate 500000 listen-only off" in calls
+
+
+def test_named_and_up_motor_with_silent_second_adapter_fails_and_downs_only_that_one(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can_motor": "gs_usb", "can2": "gs_usb"}, hears=set(), up={"can_motor"})
+    res, calls = run(tmp_path, sysfs)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert not _touches(calls, "can_motor")
+    assert "ip link set can2 down" in calls
+    assert calls[-1] == "ip link set can2 down"
+    assert (sysfs / "can_motor").is_dir()

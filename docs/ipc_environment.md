@@ -68,7 +68,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 | 馬達（MIT，ID 1–12） | USB gs_usb，另一顆 → **`can_motor`** | 1 Mbps | 每顆的參數見 `docs/motor_can_params.md` |
 
 - 名稱由 `dexmart-can-setup`（`deploy/ipc/can_setup.sh`）在啟動時依匯流排上的資料決定（2026-10-12 起）：每顆 gs_usb 轉接頭以 IMU 的 bitrate、listen-only 聽一次，聽得到資料的是 `can_imu`，另一顆是 `can_motor`。哪顆轉接頭接哪條線、插哪個 USB 孔都可以，不用登記序號。舊的 `80-dexmart-can.rules`（依序號固定，2026-10-08）已移除，`install.sh` 會刪掉 IPC 上的舊檔；兩顆已知轉接頭的序號是 `004500284348570320383931` 和 `001E00205046570B20333535`。
-- 有接 IMU 時 IMU 要先上電；分不出來時服務失敗、所有轉接頭留在 down，原因在 `journalctl -u dexmart-can`。只探測一個 bitrate：2026-10-12 在 Orin NX 上連續切換 bitrate 讓兩顆轉接頭韌體當機（`Couldn't set bittimings`），要拔插才恢復，原因 `UNKNOWN`。
+- 有接 IMU 時 IMU 要先上電。IMU 聽不到、而且全部只有一顆轉接頭時，那顆當馬達匯流排（腳本會印出說明）；其他分不出來的情況服務失敗、所有轉接頭留在 down，`dexmart-can` 每 10 秒重試一次，原因在 `journalctl -u dexmart-can`。（UNVERIFIED：IPC 上尚未實測，僅離線測試。）已經命名正確且 up 的介面，`dexmart-can` 重啟時不會動它；要強制重新偵測：先停 `dexmart-robot`，對兩個介面各下 `ip link set <name> down`，再重啟 `dexmart-can`。只探測一個 bitrate：2026-10-12 在 Orin NX 上連續切換 bitrate 讓兩顆轉接頭韌體當機（`Couldn't set bittimings`），要拔插才恢復，原因 `UNKNOWN`。
 - **IPC 實測（2026-10-08，硬體）：** `can_imu` 500 kbps、`can_motor` 1 Mbps，兩個都是 ERROR-ACTIVE；馬達 ID 10、11、12 回覆 FD。
 - 接線腳位：`UNKNOWN`，待操作員補充（M12 接頭的 CANH、CANL、V+、GND）。
 
@@ -92,7 +92,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 | `robot.env` | 安裝到 `/etc/dexmart/robot.env`：介面名稱、bitrate、`MOTOR_TX_POLICY`、`ROS_DOMAIN_ID`、discovery 範圍 |
 | `can_setup.sh` | `install.sh` 會把它複製成 root 擁有的 `/usr/local/sbin/dexmart-can-setup`，由 `dexmart-can.service`（root，oneshot）執行：等 gs_usb 轉接頭出現（最多 30 秒），依匯流排上的資料判斷哪顆是 IMU、哪顆是馬達（listen-only，只聽 IMU 的 bitrate），改名後設定 bitrate 並 up。不送任何幀，不動其他網路介面。改了腳本要重跑 `install.sh` |
 | `start_robot.sh` | `dexmart-robot.service`（使用者 `aaeon`）：source Humble 和 workspace 後跑 `ros2 launch dexmart_bringup system.launch.py` |
-| `dexmart-can.service`、`dexmart-robot.service` | systemd unit。driver 結束時 launch 會整個停掉（`on_exit=Shutdown`，exit 0），`Restart=always` 3 秒後重啟；設定錯誤（exit 2）不重啟 |
+| `dexmart-can.service`、`dexmart-robot.service` | systemd unit。`dexmart-robot` 只 `Wants` `dexmart-can`（不 `Requires`、不 `After`）；driver 等 CAN 介面出現，介面不存在時不退出。馬達 driver 結束時 launch 會整個停掉（`on_exit=Shutdown`，exit 0），`Restart=always` 3 秒後重啟；IMU driver 結束時只由 launch 重新拉起（respawn，3 秒後），不影響馬達 driver。`dexmart-can` 失敗時 `Restart=on-failure`，每 10 秒重試；設定錯誤（exit 2）不重啟。等待 CAN 介面的 driver 收到的 Disable 不會送出，介面出現後也不會補送 FD（連線不送任何幀）。（UNVERIFIED：僅離線測試。） |
 | `install.sh` | `sudo deploy/ipc/install.sh`：安裝 unit 和 env（不覆蓋已存在的 env）、`loginctl enable-linger`、enable 兩個服務。檔案裡寫的帳號 `aaeon`／uid 1000 會換成執行 `sudo` 的帳號（§8 第二台用） |
 
 - 啟用：`sudo deploy/ipc/install.sh`，編輯 `/etc/dexmart/robot.env`，再 `sudo systemctl start dexmart-can dexmart-robot`。

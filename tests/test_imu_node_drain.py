@@ -41,6 +41,7 @@ class OneCycleTransport:
 
 
 def test_socketcan_frames_are_drained_by_a_slow_timer_not_a_2ms_poll(monkeypatch):
+    monkeypatch.setattr(imu_module, "interface_exists", lambda channel: True)   # fake0 does not exist here
     monkeypatch.setattr(imu_module, "SocketCANTransport", OneCycleTransport)
     monkeypatch.setattr(imu_module, "inspect_interface", lambda channel: InterfaceStatus(
         channel=channel, operstate="UP", bitrate=500_000, listen_only=False, can_state="ERROR-ACTIVE"))
@@ -73,6 +74,7 @@ class IdleTransport(OneCycleTransport):
 def test_imu_publish_rate_parameter_decimates_the_tpdo4_stream(monkeypatch, rate_hz, expected):
     """DRT2-11: /imu/data at imu_publish_rate_hz from a ~100 Hz TPDO stream; stamps stay the receive times."""
 
+    monkeypatch.setattr(imu_module, "interface_exists", lambda channel: True)   # fake0 does not exist here
     monkeypatch.setattr(imu_module, "SocketCANTransport", IdleTransport)
     monkeypatch.setattr(imu_module, "inspect_interface", lambda channel: InterfaceStatus(
         channel=channel, operstate="UP", bitrate=500_000, listen_only=False, can_state="ERROR-ACTIVE"))

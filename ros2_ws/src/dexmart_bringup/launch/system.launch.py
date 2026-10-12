@@ -52,7 +52,7 @@ def generate_launch_description():
                                        "motor_tx_policy": motor_tx_policy,
                                        "joint_config_path": joint_config_path}]),
         Node(package="can_control", executable="dexmart_imu_driver", name="dexmart_hi14_imu_driver", output="screen",
-             on_exit=Shutdown(reason="IMU driver exited"),
+             respawn=True, respawn_delay=3.0,   # an IMU driver crash must not take the motor driver down
              condition=IfCondition(LaunchConfiguration("start_imu")),
              parameters=[params_file, {"backend": imu_backend, "imu_can_interface": imu_interface}]),
         Node(package="can_control", executable="dexmart_ros_gui", name="dexmart_ros_gui", output="screen",
