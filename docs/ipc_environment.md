@@ -64,10 +64,11 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 
 | 裝置 | 介面 | bitrate | 備註 |
 |---|---|---|---|
-| HI14 IMU（Node 8） | USB gs_usb，序號 `004500284348570320383931` → **`can_imu`** | 500 kbps | 供電 7–48 V（CAN 版），功耗小於 0.4／0.6 W（R3／R5）；TPDO1–4 是 `0x188`／`0x288`／`0x388`／`0x488`，約 100 Hz |
-| 馬達（MIT，ID 1–12） | USB gs_usb，序號 `001E00205046570B20333535` → **`can_motor`** | 1 Mbps | 每顆的參數見 `docs/motor_can_params.md` |
+| HI14 IMU（Node 8） | USB gs_usb，聽得到 IMU 資料的那顆 → **`can_imu`** | 500 kbps | 供電 7–48 V（CAN 版），功耗小於 0.4／0.6 W（R3／R5）；TPDO1–4 是 `0x188`／`0x288`／`0x388`／`0x488`，約 100 Hz |
+| 馬達（MIT，ID 1–12） | USB gs_usb，另一顆 → **`can_motor`** | 1 Mbps | 每顆的參數見 `docs/motor_can_params.md` |
 
-- 名稱由 `deploy/ipc/80-dexmart-can.rules`（`/etc/udev/rules.d/`）依轉接頭序號固定，不受 USB 列舉順序影響。換轉接頭要改序號；查序號用 `cat /sys/class/net/<if>/device/../serial`。
+- 名稱由 `dexmart-can-setup`（`deploy/ipc/can_setup.sh`）在啟動時依匯流排上的資料決定（2026-10-12 起）：每顆 gs_usb 轉接頭以 IMU 的 bitrate、listen-only 聽一次，聽得到資料的是 `can_imu`，另一顆是 `can_motor`。哪顆轉接頭接哪條線、插哪個 USB 孔都可以，不用登記序號。舊的 `80-dexmart-can.rules`（依序號固定，2026-10-08）已移除，`install.sh` 會刪掉 IPC 上的舊檔；兩顆已知轉接頭的序號是 `004500284348570320383931` 和 `001E00205046570B20333535`。
+- 有接 IMU 時 IMU 要先上電；分不出來時服務失敗、所有轉接頭留在 down，原因在 `journalctl -u dexmart-can`。只探測一個 bitrate：2026-10-12 在 Orin NX 上連續切換 bitrate 讓兩顆轉接頭韌體當機（`Couldn't set bittimings`），要拔插才恢復，原因 `UNKNOWN`。
 - **IPC 實測（2026-10-08，硬體）：** `can_imu` 500 kbps、`can_motor` 1 Mbps，兩個都是 ERROR-ACTIVE；馬達 ID 10、11、12 回覆 FD。
 - 接線腳位：`UNKNOWN`，待操作員補充（M12 接頭的 CANH、CANL、V+、GND）。
 
@@ -89,7 +90,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 | 檔案 | 作用 |
 |---|---|
 | `robot.env` | 安裝到 `/etc/dexmart/robot.env`：介面名稱、bitrate、`MOTOR_TX_POLICY`、`ROS_DOMAIN_ID`、discovery 範圍 |
-| `can_setup.sh` | `install.sh` 會把它複製成 root 擁有的 `/usr/local/sbin/dexmart-can-setup`，由 `dexmart-can.service`（root，oneshot）執行：等 USB 轉接頭出現（最多 30 秒），確認是 CAN 介面，設定 bitrate 並 up。不送任何幀，不動其他網路介面。改了腳本要重跑 `install.sh` |
+| `can_setup.sh` | `install.sh` 會把它複製成 root 擁有的 `/usr/local/sbin/dexmart-can-setup`，由 `dexmart-can.service`（root，oneshot）執行：等 gs_usb 轉接頭出現（最多 30 秒），依匯流排上的資料判斷哪顆是 IMU、哪顆是馬達（listen-only，只聽 IMU 的 bitrate），改名後設定 bitrate 並 up。不送任何幀，不動其他網路介面。改了腳本要重跑 `install.sh` |
 | `start_robot.sh` | `dexmart-robot.service`（使用者 `aaeon`）：source Humble 和 workspace 後跑 `ros2 launch dexmart_bringup system.launch.py` |
 | `dexmart-can.service`、`dexmart-robot.service` | systemd unit。driver 結束時 launch 會整個停掉（`on_exit=Shutdown`，exit 0），`Restart=always` 3 秒後重啟；設定錯誤（exit 2）不重啟 |
 | `install.sh` | `sudo deploy/ipc/install.sh`：安裝 unit 和 env（不覆蓋已存在的 env）、`loginctl enable-linger`、enable 兩個服務。檔案裡寫的帳號 `aaeon`／uid 1000 會換成執行 `sudo` 的帳號（§8 第二台用） |
@@ -112,7 +113,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
   - DHCP 拿到的 IP 可能會變，建議請 IT 做 DHCP 保留。
   - TL-WN823N（2.4 GHz）訊號只有 −94 dBm、延遲最大 318 ms，不適合用。
 - **sudo：** `/etc/sudoers.d/aaeon`（免密碼）是安裝時暫時用的，**交付前要刪除**。apt 的 SOCKS 代理已在 2026-10-08 移除（備份在 `~/95socks-proxy.removed-2026-10-08`），apt 改成直接經 Wi-Fi 連線。
-- **兩個 USB CAN 轉接頭的名稱：** 已用 udev 依序號固定（§4，2026-10-08）。換轉接頭要改 `80-dexmart-can.rules` 的序號。
+- **兩個 USB CAN 轉接頭的名稱：** 2026-10-12 起由 `dexmart-can-setup` 依匯流排資料決定（§4），不再依序號；換轉接頭不用改任何檔案。
 
 ## 8. 第二台 IPC：nvidia-desktop（2026-10-08）
 
@@ -137,7 +138,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 
 還沒做（要轉接頭或操作員）：
 
-- **CAN 轉接頭：** 還沒插上。序號 `UNKNOWN`，插上後加進 `80-dexmart-can.rules`（兩台的規則可以放同一個檔，名稱一樣是 `can_imu`、`can_motor`）。
+- **CAN 轉接頭：** 2026-10-12 插上原本 AAEON IPC 用的那兩顆（硬體：自動判斷角色後 `can_imu` 800 筆／2 秒、`/imu/data` 50 Hz、兩條都 ERROR-ACTIVE，`RX_ONLY`）。這台自己的轉接頭序號仍 `UNKNOWN`，但已不需要登記。
 - **DRT2-10～12 實測**（IMU 50 Hz、FD_ONLY 同步量測）：`UNVERIFIED`，要轉接頭。
 - **DRT2-13：** `install.sh` 由操作員在這台執行，再做冷開機重複測試：`UNVERIFIED`。
 - **NTP：** 沒有網路，沒有對時；2026-10-08 讀到的時間是正確的。RTC 斷電後是否保住：`UNKNOWN`。

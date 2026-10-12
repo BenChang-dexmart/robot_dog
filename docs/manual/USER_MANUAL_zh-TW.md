@@ -132,13 +132,13 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 視窗沒出現、只有工作列多一個企鵝時：點企鵝後按 `Win + ↑`；仍沒有就在 PowerShell 執行 `wsl --update` 和 `wsl --shutdown` 後再試。
 
-### 4.3 IPC 上要檢查的兩個檔案
+### 4.3 IPC 上的 CAN 轉接頭和設定檔
 
-**`/etc/udev/rules.d/80-dexmart-can.rules`**：用轉接頭的序號固定介面名稱 `can_motor` 和 `can_imu`。換了轉接頭就要改序號。查序號：
+**CAN 轉接頭不用分哪一顆。** 兩顆 gs_usb 轉接頭可以任意接馬達或 IMU，也可以插任何 USB 孔。IPC 開機時（`dexmart-can` 服務）會聽每顆轉接頭上的資料：聽得到 IMU 資料的那顆命名為 `can_imu`，另一顆命名為 `can_motor`。這個判斷只接收、不發送。
 
-```bash
-cat /sys/class/net/<介面名稱>/device/../serial
-```
+- 有接 IMU 時，IMU 要先上電，否則分不出兩顆轉接頭，服務會停下。原因用 `journalctl -u dexmart-can -n 20` 看。
+- 開機後才拔插轉接頭，要重新啟動：`sudo systemctl restart dexmart-can dexmart-robot`。重新啟動會讓馬達釋放力矩，先確認沒有關節在撐重量。
+- 查哪顆轉接頭拿到哪個名稱：`journalctl -u dexmart-can -n 20`（會列出序號）。
 
 **`/etc/dexmart/robot.env`**：driver 的設定。
 
@@ -317,7 +317,7 @@ driver 只接受符合下列條件的關節的運動命令：
 | IMU 頁沒有資料 | `IMU_CAN_INTERFACE` 留空時 IMU driver 不啟動，這是正常的。有接 IMU 就填介面名稱再重啟 |
 | 按出力後被拒絕 | 看下方命令回覆的文字。常見原因：模式不是 `MOTION`、關節設定不完整、軟體急停鎖住中 |
 | driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50` |
-| 沒有 `can_motor`／`can_imu` 介面 | (1) 轉接頭是否插上。(2) `lsmod \| grep gs_usb`。(3) udev 規則裡的序號是否符合這個轉接頭 |
+| 沒有 `can_motor`／`can_imu` 介面 | (1) 轉接頭是否插上。(2) `lsmod \| grep gs_usb`。(3) `journalctl -u dexmart-can -n 20` 看原因；有接 IMU 時 IMU 要先上電 |
 | CAN 狀態是 `ERROR-PASSIVE` 或 `BUS-OFF` | 檢查接線、終端電阻、鮑率。馬達 1 Mbps，IMU 500 kbps，不能接在同一條線上 |
 | GUI 視窗開不起來 | 終端機上的錯誤訊息。先試 `dexmart_gui.sh --mock` 確認是不是網路問題 |
 | 3D 畫面沒出現 | GUI 會改用沒有 3D 的畫面並顯示原因，其他功能仍可使用 |

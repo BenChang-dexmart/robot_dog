@@ -1,6 +1,6 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-12 凌晨（§5 第一條末：Windows 交付資料夾、線上安裝模式、Linux 桌面啟動圖示；皆 mock／離線或人工觀察）；前次 2026-10-10 深夜（§5 第一條末：工研院只有一隻腿、只給 IPC 不給 IMU，`start_imu`）；前次 2026-10-10 晚（§5 第一條：週一 10-12 目標、GUI 精簡、離線安裝包、說明書、跨版本 service 測試；全部 mock／離線）；前次 2026-10-04 深夜（§6「現況」條：全部已 commit、未 push；guard 四輪、文件稽核）；前次 2026-10-04（§6「週一前清單處理」「複審與修正」條）；前次 2026-10-02 14:20（§2.10 最後一條：「重置」與 IMU 完成、審查「可以合併」、截圖重拍；§6）；前次 2026-10-01 20:25（§2.10 GUI 第二階段：五輪審查、driver FC 失敗補 FD、測試步驟；§5 第 9 項；§6）；更早 2026-10-01 傍晚（§2.9 GUI 第一階段與 `/doctor`、§4 腿的裝法與 q 定義）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
+**最後更新：2026-10-12 上午（§5 第一條末：第二台 IPC 實機、CAN 轉接頭依匯流排資料命名；硬體 `RX_ONLY`）；前次 2026-10-12 凌晨（§5 第一條末：Windows 交付資料夾、線上安裝模式、Linux 桌面啟動圖示；皆 mock／離線或人工觀察）；前次 2026-10-10 深夜（§5 第一條末：工研院只有一隻腿、只給 IPC 不給 IMU，`start_imu`）；前次 2026-10-10 晚（§5 第一條：週一 10-12 目標、GUI 精簡、離線安裝包、說明書、跨版本 service 測試；全部 mock／離線）；前次 2026-10-04 深夜（§6「現況」條：全部已 commit、未 push；guard 四輪、文件稽核）；前次 2026-10-04（§6「週一前清單處理」「複審與修正」條）；前次 2026-10-02 14:20（§2.10 最後一條：「重置」與 IMU 完成、審查「可以合併」、截圖重拍；§6）；前次 2026-10-01 20:25（§2.10 GUI 第二階段：五輪審查、driver FC 失敗補 FD、測試步驟；§5 第 9 項；§6）；更早 2026-10-01 傍晚（§2.9 GUI 第一階段與 `/doctor`、§4 腿的裝法與 q 定義）**　|　**這份是易變狀態**：使用前先核對日期與 `git status`。硬體事實不在此維護，請看 `docs/PROJECT_PLAN.md`、`docs/progress/2026-09-24_hardware_ros2_progress.md`、`docs/motor_can_params.md`。路由見 `docs/CONTEXT_INDEX.md`。本檔只保留目前狀態；舊 session 的過程紀錄已精簡，被取代的結論在 `docs/PROJECT_MEMORY.md` §5。
 
 ## 1. 目前目標
 
@@ -218,7 +218,16 @@
     - **安裝腳本審查**（`reviewer` 一輪＋一輪追審，之後依停損不再審）：第一輪 2 個 🔴（移除檢查在 pipefail 下可能失效；中斷重跑會無聲換掉本機 `motors.json`）、3 個 🟡、3 個 🟢，全部已改。追審確認 4 項已修，剩 1 個 🔴（兩次 `mv` 之間中斷再重跑）與 1 個 🟡（失敗訊息進了報告檔）；兩項已改，**改後沒有再審**，只在沙箱實測：`~/robot_dog` 不在而 `.prev-*` 在時安裝包以 exit 1 拒絕；搬回後覆蓋安裝 `RESULT: PASS`。審查列的「需上機確認」：arm64 的 apt 方案對真實 IPC 會升級或移除什麼、以一般使用者編 `gs_usb`、`deploy/ipc/install.sh` 經 `sudo` 的流程、真 root 下 `_apt` 對暫存目錄的行為、`systemctl show -p ActiveState` 在 auto-restart 時的實際輸出。
     - **跨版本 service 往返（mock／離線，同一台機器）：** 沙箱裡的 Humble mock driver（`backend:=mock`，domain 201，SUBNET）對台架機 Lyrical 的 rclpy 探測：8 秒收到 `/motor_status` 410 筆、`/imu/data` 401 筆；`/motor/e_stop` stop／reset、`/motor/enable` on（被 driver 以限位理由拒絕，有回覆）／off 都在 6–22 ms 內回覆。driver 端持續印 `sequence size exceeds remaining buffer`（與 10-07 相同）。**不是**兩台機器經實體網路的測試，也沒有經過 GUI；`/motor/set_command` 與 `/motor_commands` 沒測。
     - **說明書草稿：** `docs/manual/USER_MANUAL_zh-TW.md`（含 7 張 MOCK 截圖、套件列表、驗證狀態表）。
-    - **週一要在實機做的：** (1) 兩台 IPC 各跑一次 IPC 包（先確認沒有馬達撐重、停掉 `dexmart-robot`）；(2) 第二台插上 gs_usb、讀序號、加 udev 規則；(3) 筆電 GUI 對 IPC driver 的 service 往返（先 `FD_ONLY`）——筆電是 Lyrical、IPC 是 Humble，跨版本 `UNVERIFIED`；(4) `MOTION` 單關節由操作員執行。
+    - **週一要在實機做的：** (1) 兩台 IPC 各跑一次 IPC 包（先確認沒有馬達撐重、停掉 `dexmart-robot`）；(2) ~~第二台插上 gs_usb、讀序號、加 udev 規則~~（2026-10-12 起不需要，見下一條）；(3) 筆電 GUI 對 IPC driver 的 service 往返（先 `FD_ONLY`）——筆電是 Lyrical、IPC 是 Humble，跨版本 `UNVERIFIED`；(4) `MOTION` 單關節由操作員執行。
+
+    - **2026-10-12 上午，第二台 IPC（`nvidia-desktop`，Orin NX）實機（硬體，全程 `RX_ONLY`，沒有送任何幀）：**
+      - IPC 包 `b8e15de-20261012` 安裝 `RESULT: PASS`（操作員執行）。`elle.service`（Axiomtek AMR 導航容器，開機自動啟動 RViz）依操作員要求 `disable --now`；還原：`sudo systemctl enable --now elle.service`。
+      - 插上兩顆 gs_usb（序號 `…383931`、`…333535`）後兩條匯流排都是 `ERROR-PASSIVE`、REC 255、0 筆有效幀。原因：兩顆轉接頭接在對方的匯流排上（listen-only 實測：名為 `can_motor` 的那顆在 500 kbps 收到 `0x188`，名為 `can_imu` 的那顆在 1 Mbps 收到 `706#00`）。
+      - 查原因時連續切換 4 種 bitrate，兩顆轉接頭韌體當機（`Couldn't set bittimings` err −110／−71／−32），拔插才恢復；原因 `UNKNOWN`。教訓：不要對 gs_usb 連續切換 bitrate。
+      - **修正：名稱改由匯流排資料決定**（`deploy/ipc/can_setup.sh`，移除 `80-dexmart-can.rules`）：每顆 gs_usb 以 IMU bitrate、listen-only 聽一次，聽得到的是 `can_imu`，另一顆是 `can_motor`；分不出來時全部留在 down 並失敗。`reviewer` 第一輪「需要修改」（🟡 不確定時仍拉起一顆、🟡 文件過時），重作後複審「可以合併」。離線測試 `tests/test_ipc_can_setup.py`（mock）。
+      - 新腳本在這台 IPC 實機：接反的兩顆被正確命名（`can_imu`＝`…333535`，2 秒 800 筆；`can_motor`＝`…383931`，0 筆、`ERROR-ACTIVE`）；連續 `systemctl restart dexmart-can` 10 次都 rc=0、名稱一致、`dmesg` 沒有新的 `bittimings` 錯誤；之後兩個節點都在、`/imu/data` 50 Hz、`/imu/euler` 有讀值；台架筆電（Lyrical）經網路線看得到全部 topic 並收到 `/imu/euler`。
+      - **未驗證：** 對調 CAN 線後再跑一次（只測了目前這一種接法）、冷開機、只插一顆、IMU 沒上電的失敗路徑（只有離線測試）、另一台 IPC（AAEON）、馬達回授（要 `FD_ONLY`，操作員先確認沒有撐重）、`MOTION`。
+      - 操作員 2026-10-12：工研院週二只要 IPC 上有 ROS 2 節點、跑 Isaac Sim 模擬。Isaac Sim 與 driver 之間沒有橋接（mock 後端不跑排程器），需求細節 `UNKNOWN`。
 
 - **（2026-10-05 收工）下次台架：** 重開 GUI 與 driver（讀 slots 1／2／3 與新 GUI）→ 用新 GUI 試 calf＋thigh 同時出力（各 ≤5°、Esc 全放、candump 確認兩顆都有 FD）→ FD_ONLY 下用新「手掃校準」重校 3 號比對 slot 3；1 號若要 +75° 工作範圍就重掃 1 號。未 commit：GUI 改版（`can_control/hmi/`、`tests/`、規格與 REPO_MAP）、`config/motors.json` slots 1–3、HANDOFF／PROJECT_MEMORY、證據資料夾 `ros_leg123_fd_only_` `135348`／`141946`／`144345`／`145709`／`145751` 與 `ros_rr_calf_motion_152119`（15:21 起的 MOTION 執行，實際測的是 thigh 方向；都已停止寫入）。
 
