@@ -22,6 +22,18 @@ if [ -n "${IMU_CAN_INTERFACE:-}" ]; then
 else
   echo "dexmart-robot: IMU_CAN_INTERFACE blank, IMU driver not started"
 fi
+# DDS does not rescan interfaces, and network-online.target is reached before the Ethernet link has carrier:
+# wait for an IPv4 address first, or the nodes stay invisible to other computers until the service is restarted.
+if [ "$ROS_AUTOMATIC_DISCOVERY_RANGE" != LOCALHOST ]; then
+  net_wait_s="${DEXMART_NET_WAIT_S:-30}"; net_t=0
+  case "$net_wait_s" in ''|*[!0-9]*) net_wait_s=30 ;; esac
+  while :; do
+    net_if=$(ip -br -4 addr | awk '$1 != "lo" && $2 == "UP" && NF >= 3 {print $1; exit}')
+    if [ -n "$net_if" ]; then echo "dexmart-robot: network address on $net_if after $net_t s"; break; fi
+    if [ "$net_t" -ge "$net_wait_s" ]; then echo "dexmart-robot: no network address after $net_t s, starting anyway (other computers will not see the nodes until: sudo systemctl restart dexmart-robot)"; break; fi
+    sleep 1; net_t=$((net_t + 1))
+  done
+fi
 cd "$DEXMART_ROOT" || exit 1
 exec ros2 launch dexmart_bringup system.launch.py "${MOTOR_ARGS[@]}" "${IMU_ARGS[@]}" \
   "motor_tx_policy:=$MOTOR_TX_POLICY" start_gui:=false

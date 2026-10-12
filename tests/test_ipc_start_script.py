@@ -16,6 +16,22 @@ SCRIPT = ROOT / "deploy" / "ipc" / "start_robot.sh"
 LAUNCH = ROOT / "ros2_ws" / "src" / "dexmart_bringup" / "launch" / "system.launch.py"
 
 FAKE_ROS2 = '#!/bin/bash\nfor a in "$@"; do echo "$a"; done\n'
+# offline stand-in for `ip -br -4 addr`: FAKE_IP_EARLY for the first FAKE_IP_EARLY_CALLS calls, FAKE_IP_LATE after that
+FAKE_IP = """#!/bin/bash
+echo call >> "$FAKE_IP_LOG"
+if [ "$(wc -l < "$FAKE_IP_LOG")" -le "$FAKE_IP_EARLY_CALLS" ]; then printf '%s\\n' "$FAKE_IP_EARLY"; else printf '%s\\n' "$FAKE_IP_LATE"; fi
+"""
+ADDR = "lo UNKNOWN 127.0.0.1/8\neth0 UP 192.168.1.10/24"
+NO_ADDR = "lo UNKNOWN 127.0.0.1/8\ndocker0 DOWN 172.17.0.1/16"
+LAUNCH_TAIL = [
+    "launch", "dexmart_bringup", "system.launch.py", "motor_backend:=socketcan",
+    "motor_can_interface:=can_motor", "start_imu:=false", "motor_tx_policy:=RX_ONLY", "start_gui:=false",
+]
+
+
+def _ip_calls(tmp_path: Path) -> int:
+    log = tmp_path / "ip_calls"
+    return len(log.read_text().splitlines()) if log.exists() else 0
 
 
 def run_script(tmp_path: Path, **env_extra: str) -> subprocess.CompletedProcess:
@@ -24,6 +40,9 @@ def run_script(tmp_path: Path, **env_extra: str) -> subprocess.CompletedProcess:
     fake = fake_bin / "ros2"
     fake.write_text(FAKE_ROS2)
     fake.chmod(0o755)
+    fake_ip = fake_bin / "ip"
+    fake_ip.write_text(FAKE_IP)
+    fake_ip.chmod(0o755)
     ros_setup = tmp_path / "ros_setup.bash"
     ros_setup.write_text("")
     root = tmp_path / "root"
@@ -36,6 +55,11 @@ def run_script(tmp_path: Path, **env_extra: str) -> subprocess.CompletedProcess:
         "DEXMART_ROOT": str(root),
         "ROS_SETUP": str(ros_setup),
         "MOTOR_TX_POLICY": "RX_ONLY",
+        # default: an address is present at once, so the network wait returns immediately
+        "FAKE_IP_LOG": str(tmp_path / "ip_calls"),
+        "FAKE_IP_EARLY": ADDR,
+        "FAKE_IP_LATE": ADDR,
+        "FAKE_IP_EARLY_CALLS": "0",
         **env_extra,
     }
     return subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
@@ -110,3 +134,53 @@ def test_can_unit_retries_a_failed_setup() -> None:
     lines = CAN_UNIT.read_text().splitlines()
     assert "Restart=on-failure" in lines
     assert "RestartSec=10" in lines
+
+
+def test_address_already_present_launches_at_once(tmp_path: Path) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor")
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: network address on eth0 after 0 s" in res.stdout
+    assert _ip_calls(tmp_path) == 1
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+def test_address_appearing_after_polls_launches_when_it_appears(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="10",
+        FAKE_IP_EARLY=NO_ADDR, FAKE_IP_EARLY_CALLS="2",
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: network address on eth0 after 2 s" in res.stdout
+    assert _ip_calls(tmp_path) == 3
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+def test_no_address_within_timeout_starts_anyway(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="2",
+        FAKE_IP_EARLY=NO_ADDR, FAKE_IP_LATE=NO_ADDR,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: no network address after 2 s, starting anyway" in res.stdout
+    assert "sudo systemctl restart dexmart-robot" in res.stdout
+    assert "network address on" not in res.stdout
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+def test_non_integer_wait_falls_back_and_still_launches(tmp_path: Path) -> None:
+    # a bad value must not make the loop spin forever; the address is present on the first poll, so no long wait
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="abc")
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: network address on eth0 after 0 s" in res.stdout
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+def test_localhost_discovery_never_calls_ip(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_DISCOVERY_RANGE="LOCALHOST",
+        DEXMART_NET_WAIT_S="2", FAKE_IP_EARLY=NO_ADDR, FAKE_IP_LATE=NO_ADDR,
+    )
+    assert res.returncode == 0, res.stderr
+    assert _ip_calls(tmp_path) == 0
+    assert "network address" not in res.stdout
+    assert "starting anyway" not in res.stdout
