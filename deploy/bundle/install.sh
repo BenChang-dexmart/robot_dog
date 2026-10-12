@@ -185,13 +185,6 @@ if [ -f "$DEST/config/motors.json" ] && ! cmp -s "$DEST/config/motors.json" "$NE
   CONFIG_NOTE="config/motors.json of this machine was KEPT; the bundle's version is config/motors.json.bundle-$VERSION. Compare them before any motion."
   echo "NOTE: $CONFIG_NOTE"
 fi
-RULES=/etc/udev/rules.d/80-dexmart-can.rules
-if [ "$TARGET" = ipc ] && [ -f "$RULES" ] && ! cmp -s "$RULES" "$NEWTREE/deploy/ipc/80-dexmart-can.rules"; then
-  # The adapter serials of THIS machine: deploy/ipc/install.sh copies the tree's file to /etc, so keep the machine's.
-  cp -a "$NEWTREE/deploy/ipc/80-dexmart-can.rules" "$NEWTREE/deploy/ipc/80-dexmart-can.rules.bundle-$VERSION"
-  cp "$RULES" "$NEWTREE/deploy/ipc/80-dexmart-can.rules"
-  echo "NOTE: the CAN adapter rules of this machine ($RULES) were KEPT; the bundle's version is deploy/ipc/80-dexmart-can.rules.bundle-$VERSION"
-fi
 PREV=""
 if [ -e "$DEST" ]; then
   PREV="$DEST.prev-$(date +%Y%m%d-%H%M%S)"
@@ -353,7 +346,7 @@ echo
 echo "RESULT: $CHECK    report: $REPORT"
 [ -z "$CONFIG_NOTE" ] || echo "NOTE: $CONFIG_NOTE"
 if [ "$TARGET" = ipc ]; then
-  echo "Next: check /etc/dexmart/robot.env and the adapter serials in /etc/udev/rules.d/80-dexmart-can.rules, then reboot."
+  echo "Next: check /etc/dexmart/robot.env (CAN names are set by dexmart-can-setup from bus traffic), then reboot."
   echo "The driver starts as RX_ONLY (receive only). Nothing was started by this installer."
   case "$TEST_RESULT" in PASS*) ;; *) echo "The TX fence tests did not pass here, so the driver will refuse a real CAN bus (stale fence stamp). Run in $DEST:  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q" ;; esac
 fi

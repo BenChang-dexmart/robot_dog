@@ -1,20 +1,109 @@
 #!/bin/bash
-# Bring the CAN interfaces named in /etc/dexmart/robot.env up at their bitrates (dexmart-can.service, as root).
-# Configures CAN interfaces only; touches no other network interface. Sends nothing on the bus.
+# Name and bring up the gs_usb CAN adapters by bus role (dexmart-can.service, as root, before the driver starts).
+# Either adapter may be on either bus: the adapter that hears IMU frames is the IMU bus, the other one the motor bus.
+# Sends no frames: the probe is listen-only (no ACK, no error flags on the bus), one candump frame, one bitrate.
+# Never try another bitrate: a bitrate sweep hung these adapters' firmware on 2026-10-12.
 set -u
-setup() {   # setup <interface> <bitrate>
-  local iface=$1 rate=$2
-  [ -n "$iface" ] || return 0
-  for _ in $(seq 30); do ip link show "$iface" >/dev/null 2>&1 && break; sleep 1; done   # USB adapters enumerate late
-  ip link show "$iface" >/dev/null 2>&1 || { echo "dexmart-can: $iface not present"; return 1; }
-  # 280 = ARPHRD_CAN: never take down a non-CAN interface named here by mistake (it may carry SSH/DDS)
-  [ "$(cat "/sys/class/net/$iface/type" 2>/dev/null)" = 280 ] || { echo "dexmart-can: $iface is not a CAN interface"; return 1; }
-  ip link set "$iface" down
-  ip link set "$iface" type can bitrate "$rate" || return 1
-  ip link set "$iface" up || return 1
-  echo "dexmart-can: $iface up at $rate"
+SYSFS=${DEXMART_SYSFS_NET:-/sys/class/net}
+WAIT=${DEXMART_CAN_WAIT_S:-30}
+MOTOR=${MOTOR_CAN_INTERFACE:-}
+IMU=${IMU_CAN_INTERFACE:-}
+MOTOR_RATE=${MOTOR_CAN_BITRATE:-1000000}
+IMU_RATE=${IMU_CAN_BITRATE:-500000}
+if [ -z "$MOTOR" ] && [ -z "$IMU" ]; then
+  echo "dexmart-can: no CAN role wanted (MOTOR_CAN_INTERFACE and IMU_CAN_INTERFACE blank), nothing done"
+  exit 0
+fi
+want=0; [ -n "$MOTOR" ] && want=$((want + 1)); [ -n "$IMU" ] && want=$((want + 1))
+
+# 280 = ARPHRD_CAN and driver gs_usb: excludes the on-board can0 (mttcan) and every non-CAN interface
+candidates() {
+  local d drv
+  for d in "$SYSFS"/*; do
+    [ "$(cat "$d/type" 2>/dev/null)" = 280 ] || continue
+    drv=$(basename "$(readlink -f "$d/device/driver" 2>/dev/null)")
+    [ "$drv" = gs_usb ] && basename "$d"
+  done
+  return 0
 }
+fail() {   # every candidate down, then stop
+  echo "dexmart-can: $*"
+  local c
+  for c in $(candidates); do ip link set "$c" down 2>/dev/null; done
+  exit 1
+}
+tmp_name() {   # lowest dxcanN that is not taken
+  local n=0
+  while [ -e "$SYSFS/dxcan$n" ]; do n=$((n + 1)); done
+  echo "dxcan$n"
+}
+
+# USB adapters enumerate late: poll each second until there are enough candidates, then continue with what exists
+mapfile -t CAND < <(candidates)
+waited=0
+while [ "${#CAND[@]}" -lt "$want" ] && [ "$waited" -lt "$WAIT" ]; do
+  sleep 1; waited=$((waited + 1)); mapfile -t CAND < <(candidates)
+done
+[ "${#CAND[@]}" -gt 0 ] || fail "no gs_usb CAN adapter found"
+# a second adapter may enumerate a moment later: one more look (no sleep when DEXMART_CAN_WAIT_S=0)
+if [ "$WAIT" -gt 0 ]; then sleep 1; mapfile -t CAND < <(candidates); fi
+
+# passive probe at the IMU bitrate only: returns 0 = heard IMU frames, 1 = silent, 2 = ip or candump error
+probe() {
+  local c=$1 out st
+  ip link set "$c" down && ip link set "$c" type can bitrate "$IMU_RATE" listen-only on && ip link set "$c" up || return 2
+  out=$(timeout 1.5 candump -n 1 "$c" 2>/dev/null); st=$?   # no -e: error frames do not count
+  ip link set "$c" down || return 2
+  case $st in
+    0) [ -n "$out" ] && return 0; return 1 ;;
+    124) return 1 ;;   # timeout expired: silent bus
+    *) return 2 ;;     # e.g. 127: candump missing
+  esac
+}
+HEARD=(); SILENT=()
+for c in "${CAND[@]}"; do
+  probe "$c"; r=$?
+  [ "$r" -ne 2 ] || fail "probe of $c failed (ip or candump; is can-utils installed?)"
+  if [ "$r" -eq 0 ]; then HEARD+=("$c"); else SILENT+=("$c"); fi
+done
+
+[ "${#HEARD[@]}" -le 1 ] || fail "more than one adapter hears the IMU bus (${HEARD[*]})"
 rc=0
-setup "${MOTOR_CAN_INTERFACE:-}" "${MOTOR_CAN_BITRATE:-1000000}" || rc=1
-setup "${IMU_CAN_INTERFACE:-}" "${IMU_CAN_BITRATE:-500000}" || rc=1
+IMU_DEV=""
+if [ -n "$IMU" ]; then
+  if [ "${#HEARD[@]}" -eq 1 ]; then IMU_DEV=${HEARD[0]}
+  else echo "dexmart-can: IMU not heard on any adapter (check IMU power and cable)"; rc=1; fi
+fi
+MOTOR_DEV=""
+if [ -n "$MOTOR" ]; then
+  if [ "${#SILENT[@]}" -eq 1 ]; then MOTOR_DEV=${SILENT[0]}
+  elif [ "${#SILENT[@]}" -eq 0 ]; then fail "no adapter left for the motor bus"
+  else fail "cannot tell which adapter is on the motor bus (IMU not heard); power the IMU or unplug the unused adapter"; fi
+fi
+
+[ "$rc" -eq 0 ] || fail "not every wanted role resolved; all adapters left down"
+apply() {   # apply <current name> <target name> <bitrate>
+  local dev=$1 name=$2 rate=$3 serial
+  ip link set "$dev" name "$name" || fail "rename $dev to $name failed"
+  ip link set "$name" type can bitrate "$rate" listen-only off || fail "$name: bitrate $rate failed"
+  ip link set "$name" up || fail "$name: up failed"
+  serial=$(cat "$SYSFS/$name/device/../serial" 2>/dev/null || echo unknown)
+  echo "dexmart-can: $name up at $rate (adapter serial $serial)"
+}
+if [ -n "$IMU_DEV$MOTOR_DEV" ]; then
+  # rename every candidate to a free temp name first, so a target name held by another adapter cannot collide
+  for i in "${!CAND[@]}"; do
+    old=${CAND[$i]}; t=$(tmp_name)
+    ip link set "$old" name "$t" || fail "rename $old to $t failed"
+    [ "$old" = "$IMU_DEV" ] && IMU_DEV=$t
+    [ "$old" = "$MOTOR_DEV" ] && MOTOR_DEV=$t
+    CAND[$i]=$t
+  done
+  for c in "${CAND[@]}"; do
+    [ "$c" = "$IMU_DEV" ] || [ "$c" = "$MOTOR_DEV" ] && continue
+    echo "dexmart-can: $c not assigned, stays down"
+  done
+  [ -z "$IMU_DEV" ] || apply "$IMU_DEV" "$IMU" "$IMU_RATE"
+  [ -z "$MOTOR_DEV" ] || apply "$MOTOR_DEV" "$MOTOR" "$MOTOR_RATE"
+fi
 exit $rc

@@ -9,7 +9,7 @@ UID_U="$(id -u "$U")"
 for_user() { sed -e "s/aaeon/$U/g" -e "s|/1000\b|/$UID_U|g" -e "s/@1000\./@$UID_U./g" "$1"; }
 install -d -m 0755 /etc/dexmart
 [ -f /etc/dexmart/robot.env ] || for_user "$HERE/robot.env" | install -m 0644 /dev/stdin /etc/dexmart/robot.env   # never overwrite edits
-install -m 0644 "$HERE/80-dexmart-can.rules" /etc/udev/rules.d/80-dexmart-can.rules   # names by adapter serial
+rm -f /etc/udev/rules.d/80-dexmart-can.rules   # names are set by dexmart-can-setup from bus traffic; older installs bound them by serial
 [ -f "/lib/modules/$(uname -r)/updates/gs_usb.ko" ] || echo "WARNING: gs_usb.ko missing; see docs/ipc_environment.md"
 install -m 0755 -o root -g root "$HERE/can_setup.sh" /usr/local/sbin/dexmart-can-setup   # re-run after a change
 install -m 0644 "$HERE/dexmart-can.service" /etc/systemd/system/

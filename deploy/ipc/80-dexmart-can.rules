@@ -1,4 +1,0 @@
-# Fixed names for the two USB CAN adapters (gs_usb) on the robot-dog IPC, by adapter serial (read 2026-10-08).
-# Installed to /etc/udev/rules.d/ by deploy/ipc/install.sh. Another adapter = another serial: update this file.
-SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="004500284348570320383931", NAME="can_imu"
-SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="001E00205046570B20333535", NAME="can_motor"
