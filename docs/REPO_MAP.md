@@ -22,6 +22,7 @@ Moved out of `CLAUDE.md` on 2026-10-01 to keep it short. Cite code by symbol nam
 | `can_control/socketcan_transport.py` | SocketCAN transport (python-can). |
 | `can_control/gs_usb_transport.py` | python-can transport for gs_usb adapters. |
 | `can_control/interface_status.py` | Read-only SocketCAN interface inspection. |
+| `can_control/usb2can_serial.py`, `can_control/usb2can_bridge.py` | SOULDE／DingLAB USB2CAN serial codec and the tty <-> vcan bridge (`--tx` enables vcan -> adapter; default RX-only). Deploy: `deploy/ipc/81-dexmart-usb2can.rules`, `deploy/ipc/dexmart-usb2can@.service`. Tests: `tests/test_usb2can_serial.py`, `tests/test_usb2can_bridge.py`, `tests/test_ipc_usb2can_deploy.py`. |
 | `can_control/mit_panel.py` | Direct Debug GUI (`dexmart_direct_gui`), MOCK and FD-only modes; bypasses ROS. |
 | `can_control/m2_can_backend.py` | SocketCAN worker with a deliberately FD-only transmit surface (Direct Debug). |
 | `can_control/motor_manager.py`, `motor_model.py`, `panel_safety.py` | 12-slot registry, state models and fail-closed command validation (`panel_safety.validate_motor_command`), shared by Direct Debug **and** the ROS driver (`MitMotorRuntime` → `MotorManager.request_enable` / `apply_command`). |

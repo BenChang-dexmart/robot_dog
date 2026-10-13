@@ -57,6 +57,9 @@ class MitMotorRuntime:
     _RATE_WINDOW_MIN_S = 0.5
     # An enabled motor with no staged command gets a keep-alive FC once its feedback is older than this.
     _KEEPALIVE_AFTER_S = 0.1
+    # Virtual bus: feedback must come this long after the first FD to confirm it. Replies to MIT frames still in
+    # flight when the FD went out must not count; the reply to the 10 Hz FD retry does.
+    _FD_CONFIRM_MIN_S = 0.05
     # Enable is refused when the feedback is further than this outside the raw range (same rule as the GUI's
     # OUTSIDE_OK_RAD, operator 2026-10-06: a hanging calf rests on its hard stop, past the inset limit).
     ENABLE_OUTSIDE_OK_RAD = math.radians(3.0)
@@ -140,6 +143,8 @@ class MitMotorRuntime:
         self._last_disabled: set[int] = set()
         self._fd_pending: set[int] = set()   # FD that failed to go out; retried by the scheduler
         self._fd_retry_at = 0.0
+        self._bus_virtual = False   # vcan/vxcan (set_bus_health): a send cannot prove delivery
+        self._fd_unconfirmed: dict[int, float] = {}   # virtual bus: FD sent at this time, no later feedback yet
         # Motors that got an FC and no FD since. Whoever clears requested_enable (stale feedback in a status
         # read, a stale command check, a bus fault), the scheduler still owes these an FD (2026-10-04, C2).
         self._armed: set[int] = set()
@@ -220,21 +225,32 @@ class MitMotorRuntime:
         expected_bitrate: int,
         can_state: str | None,
         listen_only: bool | None,
+        virtual: bool = False,
     ) -> bool:
-        """Fail closed unless the configured bus is UP, active and bitrate-matched."""
+        """Fail closed unless the configured bus is UP, active and bitrate-matched (virtual: admin-UP only)."""
 
-        link_ok = operstate.upper() == "UP" and bitrate == expected_bitrate and listen_only is False
         state = (can_state or "").upper()
-        healthy = link_ok and state == "ERROR-ACTIVE"
+        if virtual:
+            # vcan/vxcan: no bitrate, controller state or listen-only flag exists; labelled VIRTUAL, never ERROR-ACTIVE.
+            link_ok = operstate.upper() == "UP"
+            controller_ok = True
+        else:
+            link_ok = operstate.upper() == "UP" and bitrate == expected_bitrate and listen_only is False
+            controller_ok = state == "ERROR-ACTIVE"
+        healthy = link_ok and controller_ok
         with self._lock:
             # A dead receive thread is not revived by a good-looking interface: nothing
             # would supervise feedback any more. Restart the node to recover.
             healthy = healthy and not self._rx_failed
             self._bus_healthy = healthy
+            self._bus_virtual = virtual
             self._transmit_ready = healthy and self.tx_policy in {"FD_ONLY", "MOTION"}
-            self._fd_ready = (link_ok and state in self._FD_CAN_STATES and not self._rx_failed
+            self._fd_ready = (link_ok and (virtual or state in self._FD_CAN_STATES) and not self._rx_failed
                               and self.tx_policy in {"FD_ONLY", "MOTION"})
-            self._bus_state = "RX ERROR" if self._rx_failed else (can_state or "UNKNOWN").upper()
+            if virtual:
+                self._bus_state = "RX ERROR" if self._rx_failed else "VIRTUAL"
+            else:
+                self._bus_state = "RX ERROR" if self._rx_failed else (can_state or "UNKNOWN").upper()
             if not healthy:
                 self._clear_active_commands_locked()
         with self._lock:
@@ -283,6 +299,9 @@ class MitMotorRuntime:
             if not accepted:
                 self._unknown_rx += 1
                 return False
+            if (decoded.motor_id in self._fd_unconfirmed
+                    and now - self._fd_unconfirmed[decoded.motor_id] >= self._FD_CONFIRM_MIN_S):
+                self._confirm_fd_locked(decoded.motor_id)
             record = self.manager.get_motor_by_id(decoded.motor_id)
             if decoded.error_code != 0 and record is not None:
                 record.command = MotorCommand()
@@ -339,6 +358,8 @@ class MitMotorRuntime:
             record.command = MotorCommand()
             self._command_updated.pop(record.config.slot_index, None)
             self._last_disabled.discard(record.config.motor_id)
+            if record.config.motor_id is not None:
+                self._fd_unconfirmed.pop(record.config.motor_id, None)
 
     def disable_motor(self, joint_name: str) -> None:
         """Clear one target and best-effort send the documented FD disable frame."""
@@ -903,14 +924,34 @@ class MitMotorRuntime:
             return
         if motor_id in self._last_disabled:
             return
+        # Only a release of a motor this driver put into motor mode (armed) is tracked on a virtual bus.
+        virtual_release = self._bus_virtual and motor_id in self._armed
         try:
             self._send_special_locked(motor_id, SpecialCommand.EXIT_MOTOR_MODE)
+            if virtual_release:
+                # A vcan send always succeeds, even when the userspace bridge to the adapter is down or its write
+                # failed. So the FD is not final: it stays pending (10 Hz retry) until feedback confirms it.
+                # Only the first send time is kept, so retries never move the confirmation window.
+                self._fd_pending.add(motor_id)
+                self._fd_unconfirmed.setdefault(motor_id, self._clock())
+                return
             self._last_disabled.add(motor_id)
             self._fd_pending.discard(motor_id)
             self._armed.discard(motor_id)
         except Exception:
             self._transport_errors += 1
             self._fd_pending.add(motor_id)
+
+    def _confirm_fd_locked(self, motor_id: int) -> None:
+        """Virtual bus: feedback from the motor after its FD proves the FD reached it (see _send_exit_locked)."""
+
+        self._fd_unconfirmed.pop(motor_id, None)
+        self._fd_pending.discard(motor_id)
+        record = self.manager.get_motor_by_id(motor_id)
+        if record is not None and record.state.requested_enable:
+            return   # enabled again: no release is owed, so no _last_disabled entry that would block a later FD
+        self._last_disabled.add(motor_id)
+        self._armed.discard(motor_id)
 
     def _send_owed_fd_locked(self) -> None:
         """FD for every armed ID that no slot has enabled any more (see ``_armed``).

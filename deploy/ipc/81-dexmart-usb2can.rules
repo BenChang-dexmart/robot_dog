@@ -1,5 +1,8 @@
-# DingLAB (SOULDE Studio) USB2CAN, a USB CDC-ACM serial device (not SocketCAN), by adapter serial (read on the bench 2026-10-08).
-# Gives /dev/dexmart_usb2can for dexmart-usb2can.service. Not installed by install.sh yet (RX-only bridge, UNVERIFIED on hardware):
-#   sudo install -m 0644 deploy/ipc/81-dexmart-usb2can.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
-# Another adapter = another serial: update this file.
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1483", ATTRS{serial}=="397D35583035", SYMLINK+="dexmart_usb2can", GROUP="dialout", MODE="0660", TAG+="systemd"
+# DingLAB (SOULDE Studio) USB2CAN, a USB CDC-ACM serial device (not SocketCAN), by adapter serial (serials read on the bench 2026-10-12).
+# Each adapter gets a symlink (/dev/dexmart_usb2can0 = board 0, /dev/dexmart_usb2can1 = board 1) and starts
+# dexmart-usb2can@<board>.service (TX enabled; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env).
+# Board order is arbitrary. Another adapter, or a replaced one = edit this file, then:
+#   sudo install -m 0644 deploy/ipc/81-dexmart-usb2can.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty
+# ModemManager must not probe these ports (ID_MM_DEVICE_IGNORE).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1483", ATTRS{serial}=="397E35543035", SYMLINK+="dexmart_usb2can0", GROUP="dialout", MODE="0660", TAG+="systemd", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{SYSTEMD_WANTS}+="dexmart-usb2can@0.service"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1483", ATTRS{serial}=="397E354C3035", SYMLINK+="dexmart_usb2can1", GROUP="dialout", MODE="0660", TAG+="systemd", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{SYSTEMD_WANTS}+="dexmart-usb2can@1.service"

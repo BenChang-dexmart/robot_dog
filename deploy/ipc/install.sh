@@ -10,11 +10,18 @@ for_user() { sed -e "s/aaeon/$U/g" -e "s|/1000\b|/$UID_U|g" -e "s/@1000\./@$UID_
 install -d -m 0755 /etc/dexmart
 [ -f /etc/dexmart/robot.env ] || for_user "$HERE/robot.env" | install -m 0644 /dev/stdin /etc/dexmart/robot.env   # never overwrite edits
 rm -f /etc/udev/rules.d/80-dexmart-can.rules   # names are set by dexmart-can-setup from bus traffic; older installs bound them by serial
+systemctl disable --now dexmart-usb2can.service 2>/dev/null || true   # older single-bridge unit: it would share the tty with the new bridge
+rm -f /etc/systemd/system/dexmart-usb2can.service   # older single-bridge unit, replaced by the dexmart-usb2can@ template (stopped just above)
 [ -f "/lib/modules/$(uname -r)/updates/gs_usb.ko" ] || echo "WARNING: gs_usb.ko missing; see docs/ipc_environment.md"
 install -m 0755 -o root -g root "$HERE/can_setup.sh" /usr/local/sbin/dexmart-can-setup   # re-run after a change
 install -m 0644 "$HERE/dexmart-can.service" /etc/systemd/system/
 for_user "$HERE/dexmart-robot.service" | install -m 0644 /dev/stdin /etc/systemd/system/dexmart-robot.service
+for_user "$HERE/dexmart-usb2can@.service" | install -m 0644 /dev/stdin /etc/systemd/system/dexmart-usb2can@.service   # template: udev starts the instances, never enabled
+install -m 0644 "$HERE/81-dexmart-usb2can.rules" /etc/udev/rules.d/81-dexmart-usb2can.rules
+usermod -aG dialout "$U"   # serial access for the USB2CAN ports (takes effect at the next login)
 loginctl enable-linger "$U"
 systemctl daemon-reload
+udevadm control --reload
+udevadm trigger --subsystem-match=tty   # starts dexmart-usb2can@N for an adapter already plugged in: TX enabled from this moment
 systemctl enable dexmart-can.service dexmart-robot.service
 echo "Installed. Check /etc/dexmart/robot.env, then: sudo systemctl start dexmart-can dexmart-robot"

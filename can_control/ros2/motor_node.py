@@ -231,8 +231,11 @@ class MotorDriverNode(Node):
         return True
 
     def _report_bus_health(self, key: str, status: InterfaceStatus, *, healthy: bool, ready: bool) -> None:
-        link = (f"{status.channel} state={status.can_state}, link={status.operstate}, "
-                f"bitrate={status.bitrate}, listen_only={status.listen_only}")
+        if status.virtual:
+            link = f"{status.channel} virtual CAN (no controller state), link={status.operstate}"
+        else:
+            link = (f"{status.channel} state={status.can_state}, link={status.operstate}, "
+                    f"bitrate={status.bitrate}, listen_only={status.listen_only}")
         if not healthy:
             self._note_bus_health(key, f"Motor CAN bus {key} unhealthy: {link}; motor TX interlocked")
         else:
@@ -264,6 +267,7 @@ class MotorDriverNode(Node):
                 expected_bitrate=self.bitrate,
                 can_state=status.can_state,
                 listen_only=status.listen_only,
+                virtual=status.virtual,
             )
             self._report_bus_health(bus, status, healthy=runtime.buses[bus].bus_healthy, ready=ready)
         with self._io_lock:
@@ -351,6 +355,7 @@ class MotorDriverNode(Node):
             expected_bitrate=self.bitrate,
             can_state=status.can_state,
             listen_only=status.listen_only,
+            virtual=status.virtual,
         )
         self._report_bus_health(self.interface, status, healthy=self.runtime.bus_healthy, ready=ready)
 
@@ -725,7 +730,7 @@ class MotorDriverNode(Node):
             # A receive thread died: its motors were disabled and TX is interlocked until restart.
             status.level = DiagnosticStatus.ERROR
             status.message = f"CAN receive failed ({metrics.bus_state}); motors disabled, restart the node"
-        elif self._interface_error or metrics.bus_state not in {"ERROR-ACTIVE"}:
+        elif self._interface_error or metrics.bus_state not in {"ERROR-ACTIVE", "VIRTUAL"}:
             status.level = DiagnosticStatus.WARN
             status.message = self._interface_error or (
                 f"CAN state {metrics.bus_state}; MIT/FC interlocked (FD release still sent in ERROR-WARNING/PASSIVE; "

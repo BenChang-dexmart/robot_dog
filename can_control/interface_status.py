@@ -32,6 +32,8 @@ class InterfaceStatus:
     error_passive_count: int | None = None
     bus_off_count: int | None = None
     restarts: int | None = None
+    # Virtual CAN (vcan/vxcan): no bitrate, controller state or listen-only flag; operstate is "UP" only when admin-up.
+    virtual: bool = False
 
 
 def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
@@ -46,8 +48,10 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
 
     link = links[0]
     link_info = link.get("linkinfo") or {}
-    if link.get("ifname") != channel or link.get("link_type") != "can" or link_info.get("info_kind") != "can":
+    if link.get("ifname") != channel or link.get("link_type") != "can" or link_info.get("info_kind") not in {"can", "vcan", "vxcan"}:
         raise CLIError(f"{channel} is not a Linux SocketCAN interface")
+    if link_info.get("info_kind") in {"vcan", "vxcan"}:
+        return _parse_virtual_status(channel, link)
 
     info_data = link_info.get("info_data") or {}
     bittiming = info_data.get("bittiming") or {}
@@ -123,6 +127,19 @@ def parse_interface_status(channel: str, output: str) -> InterfaceStatus:
         bus_off_count=counter(xstats.get("bus_off")),
         restarts=counter(xstats.get("restarts")),
     )
+
+
+def _parse_virtual_status(channel: str, link: dict) -> InterfaceStatus:
+    """A vcan/vxcan has no bitrate or controller state; it counts as UP only when administratively up (flag UP)."""
+
+    operstate = link.get("operstate")
+    if not isinstance(operstate, str):
+        raise CLIError(f"Could not determine operational state for {channel}")
+    flags = link.get("flags")
+    if isinstance(flags, list) and "UP" in flags:
+        operstate = "UP"
+    return InterfaceStatus(channel=channel, operstate=operstate, bitrate=None, listen_only=None, can_state=None,
+                           virtual=True)
 
 
 IP_TIMEOUT_SEC = 2.0

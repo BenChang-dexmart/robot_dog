@@ -37,6 +37,9 @@ for role in MOTOR IMU; do
   echo "dexmart-can: $name already up, left untouched"
   printf -v "$role" '%s' ""   # the role is resolved by the running adapter
 done
+# motors on the USB2CAN vcans (MOTOR_CAN_INTERFACES, set in robot.env): no gs_usb motor bus is expected.
+# Done after the KEEP pass, so a running gs_usb motor bus is still left alone.
+[ -n "${MOTOR_CAN_INTERFACES:-}" ] && MOTOR=""
 if [ -z "$MOTOR" ] && [ -z "$IMU" ]; then
   echo "dexmart-can: all wanted roles already up, nothing done"
   exit 0

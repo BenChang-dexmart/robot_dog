@@ -184,3 +184,22 @@ def test_localhost_discovery_never_calls_ip(tmp_path: Path) -> None:
     assert _ip_calls(tmp_path) == 0
     assert "network address" not in res.stdout
     assert "starting anyway" not in res.stdout
+
+
+VCAN_BUSES = "RR=vcan01,RL=vcan02,FR=vcan11,FL=vcan12"
+
+
+def test_motor_can_interfaces_passes_plural_argument(tmp_path: Path) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACES=VCAN_BUSES, IMU_CAN_INTERFACE="can_imu")
+    assert res.returncode == 0, res.stderr
+    args = res.stdout.split()
+    assert "motor_backend:=socketcan" in args
+    assert f"motor_can_interfaces:={VCAN_BUSES}" in args
+    assert not any(a.startswith("motor_can_interface:=") for a in args)
+    assert "imu_can_interface:=can_imu" in args
+
+
+def test_motor_can_interfaces_and_singular_both_set_exit_2(tmp_path: Path) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACES=VCAN_BUSES, MOTOR_CAN_INTERFACE="can_motor")
+    assert res.returncode == 2
+    assert "not both" in res.stdout

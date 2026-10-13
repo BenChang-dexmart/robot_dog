@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from can_control.interface_status import parse_interface_status
+import pytest
+
+from can_control.interface_status import CLIError, parse_interface_status
 
 FIXTURE = Path(__file__).parent / "fixtures" / "can0_gs_usb_error_passive_2026-09-30.json"
 
@@ -81,3 +83,41 @@ def test_can_details_without_bittiming_const_stay_unknown():
     links = json.loads(IPC_FIXTURE.read_text(encoding="utf-8"))
     del links[0]["linkinfo"]["info_data"]["bittiming_const"]
     assert parse_interface_status("can_motor", json.dumps(links)).listen_only is None
+
+
+# --- virtual CAN (vcan/vxcan, bridged from the USB2CAN adapter 2026-10-12): administratively UP is the health signal
+VCAN_LINK = [{"ifname": "vcan0", "link_type": "can", "operstate": "UNKNOWN", "flags": ["NOARP", "UP", "LOWER_UP"],
+              "linkinfo": {"info_kind": "vcan"}}]
+
+
+def test_vcan_up_is_virtual_and_reported_up_without_bitrate_or_controller_state():
+    status = parse_interface_status("vcan0", json.dumps(VCAN_LINK))
+    assert status.virtual is True
+    assert status.operstate == "UP"
+    assert (status.bitrate, status.can_state, status.listen_only) == (None, None, None)
+
+
+def test_vcan_without_up_flag_is_not_up():
+    links = json.loads(json.dumps(VCAN_LINK))
+    links[0]["flags"] = ["NOARP"]
+    status = parse_interface_status("vcan0", json.dumps(links))
+    assert status.virtual is True
+    assert status.operstate != "UP"
+
+
+def test_vxcan_is_virtual_too():
+    links = json.loads(json.dumps(VCAN_LINK))
+    links[0]["linkinfo"]["info_kind"] = "vxcan"
+    assert parse_interface_status("vcan0", json.dumps(links)).virtual is True
+
+
+def test_real_can_is_not_virtual():
+    assert parse_interface_status("can0", json.dumps(_load())).virtual is False
+
+
+def test_other_link_kinds_still_rejected():
+    links = json.loads(json.dumps(VCAN_LINK))
+    links[0]["linkinfo"]["info_kind"] = "bridge"
+    with pytest.raises(CLIError):
+        parse_interface_status("vcan0", json.dumps(links))
+

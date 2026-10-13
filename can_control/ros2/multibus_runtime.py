@@ -229,13 +229,14 @@ class MultiBusMotorRuntime:
         expected_bitrate: int,
         can_state: str | None,
         listen_only: bool | None,
+        virtual: bool = False,
     ) -> bool:
         name = self._resolve_bus(bus)
         runtime = self.buses[name]
         was_healthy = runtime.bus_healthy
         ready = runtime.set_bus_health(
             operstate=operstate, bitrate=bitrate, expected_bitrate=expected_bitrate,
-            can_state=can_state, listen_only=listen_only,
+            can_state=can_state, listen_only=listen_only, virtual=virtual,
         )
         if (
             self.bus_fault_policy == "all_stop"

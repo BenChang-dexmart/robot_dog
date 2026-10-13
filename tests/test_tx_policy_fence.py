@@ -233,3 +233,140 @@ def test_enable_needs_the_feedback_within_3_deg_of_the_limits(offset, accepted, 
         with pytest.raises(MotorRuntimeError, match="outside the safety range"):
             world.rt.enable_motor("FR_calf")
         assert world.bus.sent == [] and not record.state.requested_enable
+
+
+# --- virtual CAN (vcan): administratively UP is healthy; no bitrate, controller state or listen-only flag ----------
+VIRTUAL_UP = dict(operstate="UP", bitrate=None, expected_bitrate=1_000_000, can_state=None, listen_only=None,
+                  virtual=True)
+
+
+@pytest.mark.parametrize("policy, ready", [("FD_ONLY", True), ("MOTION", True), ("RX_ONLY", False)])
+def test_virtual_bus_that_is_up_is_transmit_ready_under_fd_and_motion_only(policy, ready):
+    world = _world(policy=policy)
+    assert world.rt.set_bus_health(**VIRTUAL_UP) is ready
+    assert world.rt.bus_healthy is True
+    assert world.rt.metrics().bus_state == "VIRTUAL"
+
+
+def test_virtual_bus_passes_only_fd_under_fd_only():
+    world = _world(policy="FD_ONLY")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.bus.sent.clear()
+    world.rt._send_locked(6, FD)
+    for payload in NON_FD_PAYLOADS:
+        with pytest.raises(MotorRuntimeError):
+            world.rt._send_locked(6, payload)
+    assert world.bus.sent == [(6, FD)]
+
+
+def test_same_arguments_without_virtual_flag_stay_unhealthy():
+    world = _world(policy="MOTION")
+    assert world.rt.set_bus_health(**{**VIRTUAL_UP, "virtual": False}) is False
+    assert world.rt.bus_healthy is False
+
+
+def test_virtual_bus_that_is_down_is_not_healthy():
+    world = _world(policy="MOTION")
+    assert world.rt.set_bus_health(**{**VIRTUAL_UP, "operstate": "DOWN"}) is False
+    assert world.rt.bus_healthy is False
+    assert world.rt.metrics().transmit_ready is False
+
+
+# --- virtual bus: a vcan send always succeeds, so an FD that releases an armed motor is confirmed only by feedback
+# that comes at least _FD_CONFIRM_MIN_S after the first FD (replies to MIT frames still in flight do not count) -----
+def _fd_count(world) -> int:
+    return sum(1 for payload in world.payloads() if payload == FD)
+
+
+def test_virtual_fd_stays_pending_and_is_retried_until_feedback():
+    world = _world(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()                                       # armed: the driver put the motor into motor mode
+    world.rt.disable_motor("FR_calf")
+    assert _fd_count(world) == 1 and world.rt.metrics().fd_pending_ids == (6,)
+    for _ in range(5):                                   # 0.11 s steps, no feedback: one FD per 10 Hz retry
+        world.step(0.11)
+    assert _fd_count(world) == 6 and world.rt.metrics().fd_pending_ids == (6,)
+    world.feedback()                                     # 0.55 s after the first FD: confirms it
+    assert world.rt.metrics().fd_pending_ids == () and world.rt._armed == set()
+    world.bus.sent.clear()
+    for _ in range(3):
+        world.step(0.11)
+    assert _fd_count(world) == 0
+
+
+def test_virtual_feedback_from_before_the_fd_does_not_confirm_it():
+    world = _world(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()                                       # feedback at t = 100.0
+    world.t += 0.1
+    world.rt.disable_motor("FR_calf")                    # FD at t = 100.1
+    world.step(0.11)
+    assert world.rt.metrics().fd_pending_ids == (6,)
+
+
+def test_virtual_feedback_within_50_ms_of_the_first_fd_does_not_confirm():
+    """A reply to an MIT frame that was in flight when the FD went out arrives a few ms later: not a confirmation."""
+
+    world = _world(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")                    # first FD at t = 100.0
+    world.t += 0.01
+    world.feedback()
+    assert world.rt.metrics().fd_pending_ids == (6,)
+    world.step(0.11)                                     # t = 100.12: the first retry goes out
+    assert _fd_count(world) == 2                         # the first FD and one retry (enable() cleared nothing here)
+    world.feedback()                                     # 0.12 s after the first FD: confirms, retries stop
+    assert world.rt.metrics().fd_pending_ids == ()
+    world.bus.sent.clear()
+    for _ in range(3):
+        world.step(0.11)
+    assert _fd_count(world) == 0
+
+
+def test_virtual_re_enable_stops_fd_retries():
+    world = _world(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")
+    assert world.rt.metrics().fd_pending_ids == (6,)
+    world.rt.enable_motor("FR_calf")
+    world.bus.sent.clear()
+    for _ in range(3):
+        world.feedback()
+        world.step(0.11)
+    assert _fd_count(world) == 0 and world.rt.metrics().fd_pending_ids == ()
+
+
+def test_virtual_discovery_sweep_leaves_nothing_pending():
+    """Ids that were never armed keep the single-send behaviour: a sweep over 1..15 owes no retries."""
+
+    world = _world(policy="FD_ONLY")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.bus.sent.clear()
+    world.rt._running.set()
+    world.rt._discovery_loop(0.0)
+    assert _fd_count(world) == 15
+    assert world.rt.metrics().fd_pending_ids == () and world.rt._fd_unconfirmed == {}
+
+
+def test_virtual_fd_owed_in_the_same_tick_is_not_sent_twice():
+    world = _world(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")                    # FD sent, still armed and pending
+    world.bus.sent.clear()
+    with world.rt._lock:
+        world.rt._send_owed_fd_locked()
+    assert _fd_count(world) == 0 and 6 in world.rt._armed
+
+
+def test_virtual_rx_only_sends_nothing_on_disable():
+    world = _world(policy="RX_ONLY")
+    assert world.rt.set_bus_health(**VIRTUAL_UP) is False
+    world.bus.sent.clear()
+    world.rt.disable_motor("FR_calf")
+    for _ in range(3):
+        world.step(0.1)
+    assert world.bus.sent == [] and world.rt.metrics().fd_pending_ids == ()

@@ -71,6 +71,7 @@ def run(
     motor: str = "can_motor",
     imu: str = "can_imu",
     candump_missing: bool = False,
+    motor_vcans: str = "",
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir(exist_ok=True)
@@ -90,6 +91,8 @@ def run(
     }
     if candump_missing:
         env["FAKE_CANDUMP_MISSING"] = "1"
+    if motor_vcans:
+        env["MOTOR_CAN_INTERFACES"] = motor_vcans
     res = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
     calls = log.read_text().splitlines() if log.exists() else []
     return res, calls
@@ -274,3 +277,61 @@ def test_named_and_up_motor_with_silent_second_adapter_fails_and_downs_only_that
     assert "ip link set can2 down" in calls
     assert calls[-1] == "ip link set can2 down"
     assert (sysfs / "can_motor").is_dir()
+
+
+VCANS = "RR=vcan01,RL=vcan02,FR=vcan11,FL=vcan12"
+
+
+def test_lone_silent_adapter_is_not_named_when_motor_blank(tmp_path: Path) -> None:
+    # a silent 1 Mbit/s motor bus looks silent at 500k: never name or bring up a lone silent adapter as the IMU bus
+    sysfs = make_sysfs(tmp_path, {"can1": "gs_usb"}, hears=set())
+    res, calls = run(tmp_path, sysfs, motor="")
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert (sysfs / "can1").is_dir()
+    assert not (sysfs / "can_imu").exists()
+    assert not any(" name " in c for c in calls)
+    assert not any("listen-only off" in c for c in calls)
+
+
+def test_lone_silent_adapter_with_motors_on_vcans_is_not_named(tmp_path: Path) -> None:
+    # motors on the vcans: MOTOR_CAN_INTERFACE is cleared, the lone silent adapter is not the motor bus and not the IMU bus
+    sysfs = make_sysfs(tmp_path, {"can1": "gs_usb"}, hears=set())
+    res, calls = run(tmp_path, sysfs, motor="can_motor", motor_vcans=VCANS)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "IMU not heard on any adapter" in res.stdout
+    assert "the only adapter is taken as the motor bus" not in res.stdout
+    assert (sysfs / "can1").is_dir()
+    assert not (sysfs / "can_motor").exists() and not (sysfs / "can_imu").exists()
+    assert not any(" name " in c for c in calls)
+    assert not any("listen-only off" in c for c in calls)
+
+
+def test_heard_adapter_is_imu_with_motors_on_vcans_without_motor_adapter(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can2": "gs_usb"}, hears={"can2"})
+    res, calls = run(tmp_path, sysfs, motor="", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (sysfs / "can_imu" / "hears_imu").exists()
+    assert not (sysfs / "can_motor").exists()
+    assert "ip link set can_imu type can bitrate 500000 listen-only off" in calls
+    assert "motor bus" not in res.stdout
+
+
+def test_two_silent_adapters_with_motors_on_vcans_still_fail(tmp_path: Path) -> None:
+    # two adapters and no IMU traffic: still cannot tell which one is the IMU bus
+    sysfs = make_sysfs(tmp_path, {"can1": "gs_usb", "can2": "gs_usb"}, hears=set())
+    res, calls = run(tmp_path, sysfs, motor="", motor_vcans=VCANS)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "IMU not heard on any adapter" in res.stdout
+    assert not any("listen-only off" in c for c in calls)
+    assert calls[-1].endswith(" down")
+
+
+def test_running_motor_bus_is_kept_and_second_adapter_is_imu_with_vcans(tmp_path: Path) -> None:
+    # a gs_usb motor bus already up is left alone even though MOTOR_CAN_INTERFACES is set; the other adapter hears the IMU
+    sysfs = make_sysfs(tmp_path, {"can_motor": "gs_usb", "can2": "gs_usb"}, hears={"can2"}, up={"can_motor"})
+    res, calls = run(tmp_path, sysfs, motor="can_motor", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not _touches(calls, "can_motor")
+    assert "ip link set can2 name can_imu" not in calls  # rename uses the temp name first
+    assert (sysfs / "can_imu" / "hears_imu").exists()
+    assert "ip link set can_imu type can bitrate 500000 listen-only off" in calls

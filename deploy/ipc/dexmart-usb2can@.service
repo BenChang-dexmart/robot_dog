@@ -1,0 +1,26 @@
+[Unit]
+Description=DEXMART USB2CAN board %i: serial -> vcan%i1 / vcan%i2 bridge, TX ENABLED (vcan -> adapter; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env). Hardware status UNVERIFIED on the IPC.
+# Started by udev (SYSTEMD_WANTS in 81-dexmart-usb2can.rules), not enabled by install.sh.
+# Instance %i = board number: vcan01/vcan02 = board 0 channels 1/2, vcan11/vcan12 = board 1 channels 1/2.
+BindsTo=dev-dexmart_usb2can%i.device
+After=dev-dexmart_usb2can%i.device
+# ordering only: units stop in reverse start order, so at reboot/poweroff the bridge stops AFTER the ROS driver,
+# and the driver's shutdown FD (unless RX_ONLY) still reaches the adapter.
+Before=dexmart-robot.service
+
+[Service]
+Type=simple
+User=aaeon
+WorkingDirectory=/home/aaeon/robot_dog
+# "+" runs only ip(8) as root; the bridge itself runs as aaeon. "-" ignores "File exists".
+ExecStartPre=-+/sbin/modprobe vcan
+ExecStartPre=-+/usr/sbin/ip link add vcan%i1 type vcan
+ExecStartPre=-+/usr/sbin/ip link add vcan%i2 type vcan
+ExecStartPre=+/usr/sbin/ip link set vcan%i1 up
+ExecStartPre=+/usr/sbin/ip link set vcan%i2 up
+ExecStart=/usr/bin/python3 -m can_control.usb2can_bridge --tty /dev/dexmart_usb2can%i --ch1 vcan%i1 --ch2 vcan%i2 --tx
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=dev-dexmart_usb2can%i.device
