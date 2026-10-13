@@ -174,7 +174,7 @@
     "slot_index": 10,
     "joint_name": "FL_hip",
     "motor_id": 10,
-    "direction": -1,
+    "direction": 1,
     "zero_offset": -0.7624,
     "min_position": -2.3695,
     "max_position": 0.6604,
