@@ -28,7 +28,7 @@ python3 .claude/skills/can-trace-analysis/analyze_trace.py <trace> \
 - Without `--preflight`, MIT feedback uses the protocol document's NOMINAL
   ranges, which are UNVERIFIED for the drive. With a `PREFLIGHT_PASS` file,
   P/V/T use that drive's ranges (`load_preflight` rejects a non-matching drive).
-- `--imu-node` defaults to 8 (`config/system.yaml`). TPDOs from other nodes are
+- `--imu-node` defaults to 8 (`ros2_ws/src/dexmart_bringup/config/system.yaml`). TPDOs from other nodes are
   reported as generic CANopen PDOs, not decoded as IMU data.
 
 ## Classification

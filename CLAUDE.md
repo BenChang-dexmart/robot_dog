@@ -96,7 +96,7 @@ ros2 launch dexmart_bringup system.launch.py backend:=mock start_gui:=true
 
 Launch arguments: `backend` (mock), `motor_backend` / `imu_backend` (default to `backend`; lets one node use `socketcan` while the other stays `mock`, e.g. with a single CAN adapter), `start_gui` (false), `start_imu` (true; false = no IMU node), `motor_can_interface` (""), `motor_can_interfaces` ("", e.g. `front=can0,rear=can1`), `bus_fault_policy` (isolate), `motor_tx_policy` (RX_ONLY), `imu_can_interface` (""), `joint_config_path`, `params_file`. `ros2_ws/src/dexmart_bringup/config/system.yaml` also sets `motor_can_bitrate: 1000000`, `imu_can_bitrate: 500000`, `imu_node_id: 8`, `control_rate_hz: 50.0`, `enable_keepalive_hz: 5.0` (0 disables the enabled-idle FC keep-alive). Parameters are read once at startup and are read-only afterwards. No node runs `ip link` or changes a CAN interface.
 
-Offline tests (`tests/`, fake transports, no CAN; rebuilt from 2026-09-29 after the original suite was removed in the 2026-09-25 cleanup):
+Offline tests (`tests/`, fake transports, no CAN):
 
 ```bash
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q   # the variable keeps the ROS pytest plugins from failing on a missing `yaml`

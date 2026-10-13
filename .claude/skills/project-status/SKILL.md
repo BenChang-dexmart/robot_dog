@@ -127,9 +127,6 @@ List at most five risks, P1 first. Each names its source. Do not append extra
 risks outside the five; a named blocker that falls outside them still gets its
 own line under 阻塞.
 
-Before returning, count the lines. Over 30: cut detail inside lines (keep one
-clause per 已完成 item), not items.
-
 ## 7. Output
 
 Traditional Chinese; identifiers in English. **At most 30 lines**; if over,
