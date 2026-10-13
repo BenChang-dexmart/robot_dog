@@ -1,0 +1,41 @@
+Dexmart install report
+target: ipc   version: 4c0a127-20261013   date: 2026-10-13 14:46:56   host: BOXER-8652AI-B1   user: aaeon
+mode: offline   ros: humble
+os: Ubuntu 22.04.5 LTS   kernel: 5.15.148-tegra   python: Python 3.10.12
+
+## Python modules
+ok    rclpy
+ok    can
+ok    pytest
+ok    dexmart_msgs.msg
+
+## ROS 2 packages
+ok    can_control
+ok    dexmart_bringup
+ok    dexmart_msgs
+
+## Installed versions (apt, requested names)
+build-essential 12.9ubuntu3
+can-utils 2020.11.0-1
+cmake 3.22.1-1ubuntu1.22.04.2
+python3-colcon-common-extensions 0.3.0-100
+python3-pip 22.0.2+dfsg-1ubuntu0.7
+ros-humble-ros-base 0.10.0-1jammy.20260916.125240
+
+## Installed versions (pip --user)
+Package           Version
+----------------- -------
+exceptiongroup    1.3.1
+gs-usb            0.3.1
+packaging         26.3
+pluggy            1.6.0
+pytest            8.4.2
+python-can        4.6.1
+pyusb             1.3.1
+tomli             2.4.1
+typing_extensions 4.16.0
+
+## Offline tests (mock, not a hardware check)
+PASS (full: tests): 645 passed, 11 skipped in 30.71s
+
+RESULT: PASS
