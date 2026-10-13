@@ -65,6 +65,7 @@
 | 保持被拒（driver 回 `success=false`）或 service 不可用 | 那顆停止保持＋送 Disable，標「被拒」，之後只預覽；即時模式不關 |
 
 **為什麼停止時一定送 Disable：** Gate C2 放開保持後 19 秒沒有 FD（HANDOFF §3，根因 `UNKNOWN`），不能只靠 driver 0.35 s 逾時。FD 會放力矩，前提是腿懸空。
+2026-10-13: superseded for live mode by `command_timeout_action=hold` (commit 71bc627); see docs/PROJECT_PLAN.md.
 
 ## 4. 即時流程（驗收：拖 FR，slot 6 跟著轉）
 

@@ -109,7 +109,7 @@ cd .. && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests -q --ignore=te
 - **Wi-Fi 品質（2026-10-08 實測）：**
   - **A6210：** 5 GHz、−69 dBm、連線速率 468／390 Mbps。ping 8.8.8.8 平均 5.8 ms、最大 11 ms；台架機經 Wi-Fi ping IPC 平均 6.8 ms、最大 49 ms，都沒有掉封包。
   - **DDS 經公司 Wi-Fi 可以互通：** IPC 跑 mock launch 時，台架機看到 8 個 topic，`/imu/data` 間隔都在 19–21 ms。SSH 也可以直接連 `aaeon@192.168.11.56`，host key 和網路線那條相同。
-  - **還沒驗證：** 長時間穩定度，以及經 Wi-Fi 用 GUI 出力（hold 逾時 0.25 s、driver 0.35 s）。要出力前先長時間量延遲；不確定時用網路線。
+  - **還沒驗證：** 長時間穩定度，以及經 Wi-Fi 用 GUI 出力（hold 逾時 0.25 s、driver 命令逾時 0.35 s；預設 `command_timeout_action=hold`，逾時後保持位置，見 `docs/PROJECT_PLAN.md`）。要出力前先長時間量延遲；不確定時用網路線。
   - DHCP 拿到的 IP 可能會變，建議請 IT 做 DHCP 保留。
   - TL-WN823N（2.4 GHz）訊號只有 −94 dBm、延遲最大 318 ms，不適合用。
 - **sudo：** `/etc/sudoers.d/aaeon`（免密碼）是安裝時暫時用的，**交付前要刪除**。apt 的 SOCKS 代理已在 2026-10-08 移除（備份在 `~/95socks-proxy.removed-2026-10-08`），apt 改成直接經 Wi-Fi 連線。

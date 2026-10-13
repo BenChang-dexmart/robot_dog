@@ -1,11 +1,12 @@
 """Operator "hold" for the ROS GUI: re-send a staged command until told to stop.
 
-The motor driver stages one validated command per ``/motor/set_command`` call
-and the scheduler disables the motor when that command is older than
-``command_timeout_sec`` (0.35 s by default). A single GUI click therefore
-holds a position for at most 0.35 s. ``CommandHold`` re-sends the operator's
-command at a fixed rate so the driver timeout only trips on a real loss of
-the GUI, the network or the tunnel.
+The motor driver stages one validated command per ``/motor/set_command`` call.
+When that command is older than ``command_timeout_sec`` (0.35 s by default),
+the driver's ``command_timeout_action`` decides: ``hold`` (default) keeps the
+last position under torque, ``release`` disables the motor (FD). See
+``docs/PROJECT_PLAN.md`` ("Command hold"). ``CommandHold`` re-sends the
+operator's command at a fixed rate so the driver timeout only trips on a real
+loss of the GUI, the network or the tunnel.
 
 Fail-safe rules (deliberate):
 - a rejected command releases the hold (no retry loop against a safety limit

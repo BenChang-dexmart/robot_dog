@@ -27,6 +27,7 @@
 ## 第 2、3 項的決定（操作員 2026-10-02，討論之後）
 
 查到的事實（`can_control/ros2/motor_runtime.py` 排程迴圈）：driver 自己有兩道逾時，跟 GUI 無關——命令 0.35 s 沒更新、或馬達回授 0.35 s 沒更新，就失能並送 FD。所以 GUI 和 driver 之間的連線一斷，0.35 s 後一定放力；GUI 端怎麼設計都擋不住。
+2026-10-13: superseded for live mode by `command_timeout_action=hold` (commit 71bc627); see docs/PROJECT_PLAN.md.
 
 - **第 2 項：Esc＝停住保持，附三個前提：**
   1. 姿勢模式**上實機之前**，先在 6 號重現並解決 Gate C2「最後一個 MIT 之後 19 秒沒有 FD」：放開後什麼都不按，看 candump 是否約 0.35 s 內出現 FD。在那之前，姿勢模式只跑 mock。

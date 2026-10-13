@@ -92,7 +92,7 @@
 ## 4. ROS 介面與行為（新 GUI 要遵守，來源：`docs/PROJECT_PLAN.md`、`can_control/ros2/`）
 
 - Topics：`/joint_states`（只有新鮮回授的已指派關節）、`/motor_status`、`/imu/data`、`/imu/euler`、`/diagnostics`。Services：`/motor/enable`、`/motor/set_command`、`/motor/e_stop`、`/motor/discover`、`/motor/safe_feedback_poll`、`/motor/set_mapping`。命令模式 `DISABLED`／`POSITION`／`VELOCITY`／`RAW_MIT`。
-- 命令超過 0.35 秒沒更新，driver 會把馬達失能：GUI 要自己以 20 Hz 重送（`can_control/ros2/command_hold.py`）。「Apply」只是一次性命令。
+- 命令超過 0.35 秒沒更新：預設（`command_timeout_action=hold`，2026-10-13 起）driver 保持最後位置、不放力；`release` 才失能。見 `docs/PROJECT_PLAN.md`。GUI 要自己以 20 Hz 重送（`can_control/ros2/command_hold.py`）。「Apply」只是一次性命令。
 - 每個命令都由 driver 驗證（限位、Kp／Kd／速度／力矩上限、回授新鮮度）；被拒時 service 回覆文字就是原因，GUI 必須原文顯示。`max_torque` 只檢查 τ_ff，Kp×位置誤差不受它限制。
 - Enable 之前需要馬達 online（有新鮮回授）：閒置驅動器不主動回授，要先做安全輪詢。急停鎖住時 Enable 一定被擋。
 - 2026-10-01 實測踩到的坑（新 GUI 要避免）：`Assign / Save Mapping` 預設值是「取消指派」，誤按會改寫 `config/motors.json`（P-23）；Apply 與 Hold 的差異讓人以為「按了沒動作」（P-24）；Enable 灰掉卻不說原因；Raw MIT 目標欄預設 0.000 離目前位置很遠。

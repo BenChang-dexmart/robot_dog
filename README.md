@@ -8,7 +8,7 @@ This repository provides the current ROS 2 acceptance path for a 12-joint quadru
 
 - 12 joint slots (1–10 named `{leg}_{joint}`, 11–12 still generic) and one SocketCAN owner per motor bus — a single bus (`motor_can_interface`) or several (`motor_can_interfaces`, e.g. `front=can0,rear=can1`) with a per-bus fault policy.
 - Reused Raw MIT codec, motor model, safety validation and SocketCAN transport; per-drive MIT quantization ranges; a raw-frame safety validator whose position limits also bound velocity commands; an optional joint frame `q = direction*(p − zero_offset)`.
-- A GUI-side 20 Hz command hold against the driver's 0.35 s command timeout.
+- A GUI-side 20 Hz command hold. On a command timeout the driver holds the last position by default (`command_timeout_action=hold`); see `docs/PROJECT_PLAN.md`.
 - Offline tests (`tests/`, fake transports, no CAN) and offline tools: joint-frame derivation into a proposal file, a stand-sequence ramp planner, `node6_cli` (decode / listen / read-only SDO preflight).
 - ROS motor command arbitration, cyclic scheduling (default 50 Hz), `/joint_states`, status, diagnostics and explicit services.
 - HI14 Node 8 TPDO1–4 receive/decode and `sensor_msgs/Imu` publication.

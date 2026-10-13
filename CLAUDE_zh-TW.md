@@ -96,7 +96,7 @@ cd ..
 ros2 launch dexmart_bringup system.launch.py backend:=mock start_gui:=true
 ```
 
-Launch 參數：`backend`（mock）、`motor_backend`／`imu_backend`（預設等於 `backend`；可讓一個節點用 `socketcan`、另一個維持 `mock`，例如只有一個 CAN 轉接器時）、`start_gui`（false）、`start_imu`（true；false = 不啟動 IMU 節點）、`motor_can_interface`（""）、`motor_can_interfaces`（""，例如 `front=can0,rear=can1`）、`bus_fault_policy`（isolate）、`motor_tx_policy`（RX_ONLY）、`imu_can_interface`（""）、`joint_config_path`、`params_file`。`ros2_ws/src/dexmart_bringup/config/system.yaml` 另設 `motor_can_bitrate: 1000000`、`imu_can_bitrate: 500000`、`imu_node_id: 8`、`control_rate_hz: 50.0`、`enable_keepalive_hz: 5.0`（0 關閉閒置 FC keep-alive）。參數只在啟動時讀一次，之後唯讀。沒有任何節點會執行 `ip link` 或變更 CAN 介面。
+Launch 參數：`backend`（mock）、`motor_backend`／`imu_backend`（預設等於 `backend`；可讓一個節點用 `socketcan`、另一個維持 `mock`，例如只有一個 CAN 轉接器時）、`start_gui`（false）、`start_imu`（true；false = 不啟動 IMU 節點）、`motor_can_interface`（""）、`motor_can_interfaces`（""，例如 `front=can0,rear=can1`）、`bus_fault_policy`（isolate）、`motor_tx_policy`（RX_ONLY）、`imu_can_interface`（""）、`joint_config_path`、`params_file`。`ros2_ws/src/dexmart_bringup/config/system.yaml` 另設 `motor_can_bitrate: 1000000`、`imu_can_bitrate: 500000`、`imu_node_id: 8`、`control_rate_hz: 50.0`、`enable_keepalive_hz: 5.0`（0 關閉閒置 FC keep-alive）、`command_timeout_action: hold`（`release` ＝ `command_timeout_sec` 後送 FD）。參數只在啟動時讀一次，之後唯讀。沒有任何節點會執行 `ip link` 或變更 CAN 介面。
 
 離線測試（`tests/`，假 transport、不碰 CAN）：
 
