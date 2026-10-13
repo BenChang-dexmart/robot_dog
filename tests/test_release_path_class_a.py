@@ -17,6 +17,7 @@ from can_control.ros2.motor_runtime import MotorRuntimeError
 
 from test_enable_keepalive import FC, FD, World
 from test_hold_release_timeout import _bus, _hold_for
+from test_tx_policy_fence import VIRTUAL_UP
 
 HOLD = MotorCommand(mode=ControlMode.RAW_MIT, position=0.1, velocity=0.0, kp=2.9, kd=1.0, torque_ff=0.0)
 
@@ -154,6 +155,84 @@ def test_release_status_pending_is_per_id():
     assert world.rt.release_status() == "pending"
     world.rt._fd_pending.add(6)
     assert world.rt.release_status("FR_calf") == "pending"
+
+
+def test_release_status_virtual_bus_sent_fd_awaiting_feedback_is_unconfirmed():
+    """vcan: the FD went out but no feedback has confirmed it yet: 'unconfirmed', not 'pending' (not 'not sent')."""
+    world = World(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")
+    assert world.payloads() == [FD] and world.rt.metrics().fd_pending_ids == (6,)   # retry still owed
+    assert world.rt.release_status() == "unconfirmed"
+    assert world.rt.release_status("FR_calf") == "unconfirmed"
+
+
+def test_release_status_virtual_bus_becomes_sent_once_feedback_confirms_the_fd():
+    world = World(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")
+    world.step(0.11)                                     # 0.11 s later: no feedback yet, a retry goes out
+    assert world.rt.release_status() == "unconfirmed"
+    world.feedback()                                     # >= 50 ms after the first FD: confirms it
+    assert world.rt.metrics().fd_pending_ids == ()
+    assert world.rt.release_status() == "sent" and world.rt.release_status("FR_calf") == "sent"
+
+
+def test_release_status_virtual_bus_send_that_raised_stays_pending_after_an_earlier_sent_fd():
+    """Safety floor: a sent-but-unconfirmed FD must not hide a later send that raised (review 2026-10-13)."""
+    world = World(policy="MOTION")
+    world.rt.set_bus_health(**VIRTUAL_UP)
+    world.enable()
+    world.rt.disable_motor("FR_calf")                    # first FD goes out: unconfirmed
+    assert world.rt.release_status() == "unconfirmed"
+
+    def broken_send(arbitration_id, payload):
+        raise OSError("vcan write failed")
+    world.bus.send = broken_send                         # every later send raises
+    for _ in range(3):
+        world.step(0.11)                                 # 10 Hz retries, all raise
+    world.rt.disable_motor("FR_calf")                    # explicit Disable again
+    assert world.rt.metrics().fd_pending_ids == (6,)
+    assert world.rt.release_status() == "pending"
+    assert world.rt.release_status("FR_calf") == "pending"
+
+
+def test_release_status_returned_strings_are_ranked_and_have_a_reply_text():
+    """Every string release_status can return is known to the multi-bus rank and to motor_node's reply texts.
+
+    Read from the source (ast): motor_node imports rclpy, which the offline suite does not have.
+    """
+    import ast
+    from pathlib import Path
+
+    from can_control.ros2.multibus_runtime import MultiBusMotorRuntime
+
+    root = Path(__file__).resolve().parents[1] / "can_control" / "ros2"
+
+    def function(path: Path, name: str) -> ast.FunctionDef:
+        return next(n for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.FunctionDef) and n.name == name)
+
+    returned = {
+        c.value
+        for node in ast.walk(function(root / "motor_runtime.py", "release_status"))
+        if isinstance(node, ast.Return)
+        for c in ast.walk(node.value)
+        if isinstance(c, ast.Constant) and isinstance(c.value, str)
+    }
+    texts = {
+        k.value
+        for node in ast.walk(function(root / "motor_node.py", "_release_message"))
+        if isinstance(node, ast.Dict)
+        for k in node.keys
+        if isinstance(k, ast.Constant)
+    }
+    assert returned == {"mock", "blocked_by_policy", "bus_not_ready", "pending", "unconfirmed", "sent"}
+    assert returned <= set(MultiBusMotorRuntime._RELEASE_RANK)
+    assert returned <= texts
+    rank = MultiBusMotorRuntime._RELEASE_RANK
+    assert rank.index("sent") < rank.index("unconfirmed") < rank.index("pending")
 
 
 def test_refused_enable_leaves_the_safe_poll_running():

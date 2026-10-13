@@ -21,6 +21,7 @@ from can_control.motor_model import (
 )
 from can_control.ros2.motor_runtime import MotorRuntimeError
 from can_control.ros2.multibus_runtime import MultiBusMotorRuntime, parse_bus_spec
+from test_tx_policy_fence import VIRTUAL_UP
 
 FD = bytes.fromhex("FF FF FF FF FF FF FF FD")
 ENTER = bytes.fromhex("FF FF FF FF FF FF FF FC")
@@ -318,3 +319,13 @@ def test_single_bus_composite_behaves_like_one_runtime():
     assert {n for n, *_ in rt.joint_feedback()} == {"FR_calf", "RR_calf"}
     assert rt.set_bus_health(operstate="UP", bitrate=1_000_000, expected_bitrate=1_000_000,
                              can_state="ERROR-ACTIVE", listen_only=False) in (True, False)
+
+
+def test_release_status_unconfirmed_bus_outranks_a_sent_bus():
+    """vcan bus with a sent-but-unconfirmed FD is reported as 'unconfirmed'; the other bus stays 'sent'."""
+    world = World()
+    world.rt.buses["front"].set_bus_health(**VIRTUAL_UP)
+    world.rt.disable_motor("FR_calf")
+    assert world.rt.release_status("FR_calf") == "unconfirmed"
+    assert world.rt.release_status("RR_calf") == "sent"
+    assert world.rt.release_status() == "unconfirmed"

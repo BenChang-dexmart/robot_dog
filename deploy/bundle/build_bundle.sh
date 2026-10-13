@@ -19,6 +19,10 @@ PAY="$WORK/payload"
 APT_PKGS="$(grep -v '^#' "$HERE/apt-$TARGET.txt" | tr '\n' ' ')"
 VERSION="$(git -C "$REPO" describe --always --dirty --abbrev=7)-$(date +%Y%m%d)"
 export LC_ALL=C
+# Source tree shipped in the customer bundle (step 3): code, tests, config, deploy and the operator manual only.
+# Internal docs, evidence, design notes and .claude/ stay out. A path missing from git is simply not matched.
+SHIPPED_PATHS=(can_control ros2_ws config deploy tests resource setup.py setup.cfg package.xml requirements.txt
+  docs/manual docs/checklists/hmi_clean.sh docs/checklists/drt2_12_sync_check.py)
 
 rm -rf "$PAY"
 mkdir -p "$PAY"/{debs,wheels,src} "$OUT" "$WORK"/apt/{etc/apt/sources.list.d,etc/apt/preferences.d,etc/apt/apt.conf.d,var/lib/apt/lists/partial,var/cache/apt/archives/partial,var/lib/dpkg,keys}
@@ -63,8 +67,8 @@ cp "$HERE/pip-$TARGET.txt" "$PAY/pip.txt"
 cp "$HERE/apt-$TARGET.txt" "$PAY/apt.txt"
 
 echo "== 3/5 source tree ($VERSION)"
-# Tracked and new files of the working tree, without the Claude harness. The can_control symlink is kept as a link.
-(cd "$REPO" && git ls-files -co --exclude-standard -z | grep -zv '^\.claude/' | tar --null -T - -cf - ) | tar -xf - -C "$PAY/src"
+# Tracked and new files of the working tree that match SHIPPED_PATHS. The can_control symlink is kept as a link.
+(cd "$REPO" && git ls-files -co --exclude-standard -z -- "${SHIPPED_PATHS[@]}" | tar --null -T - -cf - ) | tar -xf - -C "$PAY/src"
 
 if [ "$TARGET" = ipc ]; then
   echo "== 3b gs_usb kernel module source (Linux v5.15.148; the L4T kernel lacks CONFIG_CAN_GS_USB)"

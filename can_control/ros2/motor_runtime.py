@@ -145,6 +145,7 @@ class MitMotorRuntime:
         self._fd_retry_at = 0.0
         self._bus_virtual = False   # vcan/vxcan (set_bus_health): a send cannot prove delivery
         self._fd_unconfirmed: dict[int, float] = {}   # virtual bus: FD sent at this time, no later feedback yet
+        self._fd_send_failed: set[int] = set()   # IDs whose latest FD send raised (an older sent FD does not hide it)
         # Motors that got an FC and no FD since. Whoever clears requested_enable (stale feedback in a status
         # read, a stale command check, a bus fault), the scheduler still owes these an FD (2026-10-04, C2).
         self._armed: set[int] = set()
@@ -381,9 +382,16 @@ class MitMotorRuntime:
                 return "blocked_by_policy"
             if not self._fd_ready:
                 return "bus_not_ready"
+            # A vcan FD in _fd_unconfirmed was sent and awaits feedback ("unconfirmed"); a send that raised is owed.
+            failed = {m for m in self._fd_pending if m in self._fd_send_failed or m not in self._fd_unconfirmed}
             if joint_name is None:
-                return "pending" if self._fd_pending else "sent"
-            return "pending" if self._record_by_joint(joint_name).config.motor_id in self._fd_pending else "sent"
+                if failed:
+                    return "pending"
+                return "unconfirmed" if self._fd_pending else "sent"
+            motor_id = self._record_by_joint(joint_name).config.motor_id
+            if motor_id in failed:
+                return "pending"
+            return "unconfirmed" if motor_id in self._fd_pending else "sent"
 
     def _explicit_exit_locked(self, motor_id: int | None) -> None:
         """FD for an explicit operator release.
@@ -933,20 +941,24 @@ class MitMotorRuntime:
                 # failed. So the FD is not final: it stays pending (10 Hz retry) until feedback confirms it.
                 # Only the first send time is kept, so retries never move the confirmation window.
                 self._fd_pending.add(motor_id)
+                self._fd_send_failed.discard(motor_id)
                 self._fd_unconfirmed.setdefault(motor_id, self._clock())
                 return
             self._last_disabled.add(motor_id)
             self._fd_pending.discard(motor_id)
+            self._fd_send_failed.discard(motor_id)
             self._armed.discard(motor_id)
         except Exception:
             self._transport_errors += 1
             self._fd_pending.add(motor_id)
+            self._fd_send_failed.add(motor_id)   # _fd_unconfirmed is kept: a raised send does not move the window
 
     def _confirm_fd_locked(self, motor_id: int) -> None:
         """Virtual bus: feedback from the motor after its FD proves the FD reached it (see _send_exit_locked)."""
 
         self._fd_unconfirmed.pop(motor_id, None)
         self._fd_pending.discard(motor_id)
+        self._fd_send_failed.discard(motor_id)
         record = self.manager.get_motor_by_id(motor_id)
         if record is not None and record.state.requested_enable:
             return   # enabled again: no release is owed, so no _last_disabled entry that would block a later FD
@@ -982,6 +994,7 @@ class MitMotorRuntime:
         self._fd_retry_at = now
         enabled = {r.config.motor_id for r in self.manager.records.values() if r.state.requested_enable}
         self._fd_pending -= enabled
+        self._fd_send_failed -= enabled
         for motor_id in sorted(self._fd_pending):
             self._send_exit_locked(motor_id)
 

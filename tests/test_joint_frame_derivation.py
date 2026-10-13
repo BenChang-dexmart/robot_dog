@@ -20,6 +20,7 @@ from can_control.joint_frame_derivation import (
 from can_control.motor_model import MotorConfig
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs/evidence/2026-09-29_id123_bench_logs/provisional_zero_codes_2026-09-29.json"
+NEEDS_EVIDENCE = pytest.mark.skipif(not EVIDENCE.exists(), reason="file not shipped in the customer bundle")
 CODES = {1: 32714, 2: 34397, 3: 45798, 7: 32577, 8: 31185, 9: 62921}
 
 
@@ -33,6 +34,7 @@ def test_code_conversions_round_trip():
     assert mirror_code(45798) == 19737
 
 
+@NEEDS_EVIDENCE
 def test_evidence_file_is_the_input():
     assert load_zero_codes(EVIDENCE) == CODES
 
@@ -112,6 +114,7 @@ def test_document_never_targets_motors_json_and_states_its_category(tmp_path):
     assert len(doc["joints"]) == 12
 
 
+@NEEDS_EVIDENCE  # main() defaults to the evidence file
 def test_cli_writes_only_the_requested_file(tmp_path):
     out = tmp_path / "proposal.json"
     assert main(["--out", str(out)]) == 0
@@ -139,6 +142,7 @@ def test_bad_known_directions_are_rejected_not_ignored(bad):
         derive(CODES, known_directions=bad)
 
 
+@NEEDS_EVIDENCE  # main() loads the default zero-codes file before it validates the directions
 def test_main_rejects_a_directions_file_with_a_bad_value(tmp_path):
     directions = tmp_path / "d.json"
     directions.write_text('{"2": 5}')

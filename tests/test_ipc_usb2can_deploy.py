@@ -46,3 +46,18 @@ def test_install_starts_existing_boards_after_udev_trigger() -> None:
     assert "[ -e \"/dev/dexmart_usb2can$N\" ]" in tail
     assert "systemctl start --no-block \"dexmart-usb2can@$N.service\"" in tail
     assert "for N in 0 1" in tail
+
+
+BUNDLE = ROOT / "deploy" / "bundle" / "build_bundle.sh"
+
+
+def test_bundle_allowlist_ships_code_and_manual_but_no_internal_docs() -> None:
+    # step 3 of build_bundle.sh: the customer bundle ships SHIPPED_PATHS only, read as text (no git, no build)
+    body = BUNDLE.read_text().split("SHIPPED_PATHS=(", 1)[1].split(")", 1)[0]
+    paths = body.split()
+    for shipped in ("can_control", "deploy", "docs/manual", "tests"):
+        assert shipped in paths
+    for shipped in ("ros2_ws", "config", "resource", "setup.py", "setup.cfg", "package.xml"):
+        assert shipped in paths   # the ROS 2 package the robot driver is built from
+    for excluded in ("docs/evidence/x.json", "docs/HANDOFF.md", "CLAUDE.md", ".claude/settings.json"):
+        assert not any(excluded == p or excluded.startswith(p + "/") for p in paths), excluded

@@ -232,8 +232,12 @@ def test_motor_diagnostics_level_follows_the_bus_state_on_a_real_backend(harness
     monkeypatch.setattr(harness.motor, "backend", "socketcan")   # the mock branch would answer OK first
     harness.diagnostics.clear()
     harness.motor._publish_diagnostics()
-    assert _wait_for(lambda: any(s.name == "dexmart/motor_can" for s in harness.diagnostics))
-    status = next(s for s in harness.diagnostics if s.name == "dexmart/motor_can")
+
+    def fresh():   # a timer message from an earlier case can still arrive after clear(): keep only this bus state
+        return [s for s in harness.diagnostics if s.name == "dexmart/motor_can"
+                and {kv.key: kv.value for kv in s.values}.get("can_state") == bus_state]
+    assert _wait_for(lambda: bool(fresh()))
+    status = fresh()[0]
     assert status.level == level, status.message
     if bus_state == "RX ERROR":
         assert "receive failed" in status.message

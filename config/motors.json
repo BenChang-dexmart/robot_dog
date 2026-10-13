@@ -220,7 +220,7 @@
     "max_torque": 3.0,
     "max_kp": 20.0,
     "max_kd": 2.0,
-    "enabled_in_config": true,
+    "enabled_in_config": false,
     "mapping_confirmed": true,
     "mit_p_max": 3.2,
     "mit_v_max": 65.0,

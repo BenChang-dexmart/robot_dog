@@ -346,8 +346,20 @@ echo
 echo "RESULT: $CHECK    report: $REPORT"
 [ -z "$CONFIG_NOTE" ] || echo "NOTE: $CONFIG_NOTE"
 if [ "$TARGET" = ipc ]; then
-  echo "Next: check /etc/dexmart/robot.env (CAN names are set by dexmart-can-setup from bus traffic), then reboot."
-  echo "The driver starts as RX_ONLY (receive only). Nothing was started by this installer."
+  if [ "$AUTOSTART" -eq 1 ]; then
+    echo "Next: check /etc/dexmart/robot.env (gs_usb adapter names are set by dexmart-can-setup from bus traffic), then reboot."
+  else
+    echo "Next: check /etc/dexmart/robot.env (gs_usb adapter names are set by dexmart-can-setup from bus traffic)."
+  fi
+  # A reinstall keeps an existing robot.env, so the policy is read from the file, not assumed.
+  POLICY="$(sed -n 's/^MOTOR_TX_POLICY=//p' /etc/dexmart/robot.env 2>/dev/null || true)"
+  echo "MOTOR_TX_POLICY in /etc/dexmart/robot.env: ${POLICY:-not found (no robot.env or no MOTOR_TX_POLICY line)}"
+  if [ "$AUTOSTART" -eq 1 ]; then
+    echo "dexmart-robot was not started by this installer (it is enabled and starts at the next boot)."
+    echo "USB2CAN boards already plugged in were bridged to vcan with TX enabled (deploy/ipc/install.sh)."
+  else
+    echo "boot services were not installed (--no-autostart): dexmart-robot will not start at boot."
+  fi
   case "$TEST_RESULT" in PASS*) ;; *) echo "The TX fence tests did not pass here, so the driver will refuse a real CAN bus (stale fence stamp). Run in $DEST:  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q" ;; esac
 fi
 trap - ERR

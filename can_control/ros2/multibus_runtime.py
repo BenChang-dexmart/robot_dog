@@ -267,7 +267,7 @@ class MultiBusMotorRuntime:
     def disable_motor(self, joint_name: str) -> None:
         self.buses[self._bus_of_joint(joint_name)].disable_motor(joint_name)
 
-    _RELEASE_RANK = ("sent", "mock", "pending", "bus_not_ready", "blocked_by_policy")
+    _RELEASE_RANK = ("sent", "unconfirmed", "mock", "pending", "bus_not_ready", "blocked_by_policy")
 
     def release_status(self, joint_name: str | None = None) -> str:
         """Worst release outcome over the joint's bus (or every bus when no joint is given, E-stop reaches all of them)."""

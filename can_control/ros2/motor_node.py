@@ -424,6 +424,8 @@ class MotorDriverNode(Node):
         text = {
             "mock": "mock backend, no physical CAN frame was sent.",
             "sent": "FD (Exit Motor Mode) sent.",
+            "unconfirmed": "FD (Exit Motor Mode) sent on the virtual bus; not yet confirmed by feedback "
+                           "(re-sent at 10 Hz).",
             "pending": "FD 未送出 (send failed, retried at 10 Hz until it goes out); watch /diagnostics fd_pending_ids.",
             "bus_not_ready": "FD 未送出: CAN bus is not transmit-ready; FD goes out once the bus is UP and no longer bus-off "
                              "(/diagnostics armed_ids lists IDs still owing FD). Use the physical E-stop if hardware must stop.",

@@ -1,7 +1,7 @@
 # 右前腿 5 號、6 號馬達：裝回後的設定流程
 
 對象：把 5 號（右前大腿 `FR_thigh`）和 6 號（右前小腿 `FR_calf`）馬達裝回機器狗的人。
-前提：已照《安裝與操作說明書》（`USER_MANUAL_zh-TW.md`）裝好 IPC 和電腦，GUI 開得起來。
+前提：已照《安裝與操作說明書》（`USER_MANUAL_zh-TW.md`）裝好 IPC 和電腦，GUI 開得起來，而且 IPC 已依 `USER_MANUAL_zh-TW.md` 4.3 節設定好 USB2CAN 的 `MOTOR_CAN_INTERFACES`。
 
 做完這份流程後，這兩個關節可以從 GUI 控制。全程大約 30 分鐘。
 
@@ -23,32 +23,53 @@
 
 ## 2. 接線與馬達 ID
 
-1. 右前腿三顆馬達（4、5、6 號）接成一串，接到**前腿轉接板（序號 `394F354B3035`）的 CAN1**。
+1. 右前腿三顆馬達（4、5、6 號）接成一串，接到**前腿 USB2CAN 轉接板（序號 `394F354B3035`）的通道 1**。通道 1 在 IPC 上對應介面 `vcan01`，`FR` 的對應見 `USER_MANUAL_zh-TW.md` 4.3 節。
 2. 線的種類：轉接板到第一顆馬達用**黑線**，馬達和馬達之間用**紅線**。接錯時，後面的馬達都不會回應。
 3. 馬達的 CAN ID 必須是：大腿 **5**、小腿 **6**。同一串上不可以有兩顆相同的 ID。
 4. ID 不對時，用另外提供的 Dexmart HMI（`mit_hmi`）改馬達的 ID。一次只接一顆來改。
+
+   **Dexmart HMI 的限制（目前提供的是 2026-10-08 版）：**
+   - 它不支援機器狗上的 SOULDE 轉接板。要另外準備一顆 gs_usb 型的 USB-CAN 轉接頭（1 Mbps），把要處理的那一顆馬達單獨接到轉接頭上。接線前先在 IPC 上停止 driver（`sudo systemctl stop dexmart-robot`），並確認沒有關節在撐重量；做完把線接回轉接板，再啟動 driver。
+   - 執行環境：Windows 10／11（x64）用 exe。Linux 版只能在較新的 x86-64 系統執行，Ubuntu 22.04 和 IPC 上不能執行。
+   - 用它改馬達 ID 沒有在實機驗證過，而且只對特定韌體版本開放寫入。改不了時用下面的替代做法。
+
+   若 ID 無法改：把 `motor_id` 填成這顆馬達**實際的** ID。全部匯流排的 `motor_id` 必須互不相同（同一個 ID 出現在兩處，driver 建立時就會拒絕啟動）。第 3.2 步的 `motor_id` 要和這個值一致。
 
 ## 3. 先填 slot 5 的兩項基本資料
 
 slot 5 沒有 `motor_id` 和 MIT 範圍，driver 讀不懂這顆馬達的回授，要先手動填。
 
-**3.1 讀出 5 號馬達的 MIT 範圍。** 用 Dexmart HMI（`mit_hmi`）連上 5 號馬達，在參數頁讀這三個參數，記下數值：
+**3.1 讀出 5 號馬達的 MIT 範圍。** 用 Dexmart HMI（`mit_hmi`）連上 5 號馬達，在參數頁讀這三個參數，記下數值（連線方式與執行環境見第 2 節第 4 點的限制）：
 
-| 驅動器參數 | 設定檔欄位 |
-|---|---|
-| `07-23`（P_Max） | `mit_p_max` |
-| `07-24`（V_Max） | `mit_v_max` |
-| `07-25`（T_Max） | `mit_t_max` |
+| 驅動器參數 | 設定檔欄位 | 參數頁顯示的值（原始值） | 填進 `motors.json` 的值 |
+|---|---|---|---|
+| `07-23`（P_Max） | `mit_p_max` | 0 | `12.5` |
+| `07-24`（V_Max） | `mit_v_max` | 0 | `65.0` |
+| `07-25`（T_Max） | `mit_t_max` | 0 | `18.0` |
+
+參數頁的數字是**原始值**，不是 MIT 範圍。換算規則：
+
+- 原始值是 `0`：填上表最後一欄的預設值（`07-23` 是 `12.5`，`07-24` 是 `65.0`，`07-25` 是 `18.0`）。
+- 原始值不是 `0`：原始值 × 0.1。例如 `07-23` 讀到 `32` 填 `3.2`；`07-24` 讀到 `600` 填 `60.0`。
+
+**不可以填 `0`，也不可以直接填原始值。** 填 `0` 或負數，driver 會啟動失敗（見第 8 節）；直接填原始值（例如 `32`）時，數值會大了 10 倍。
 
 只讀，不要改。**不可以從別顆馬達抄**：同樣是大腿，各顆的設定值不一定相同。
 
-**3.2 在電腦上改設定檔。** 用文字編輯器開 `~/robot_dog/config/motors.json`，找到 `"joint_name": "FR_thigh"` 那一段，只改這四行（數字換成你讀到的）：
+**3.2 在電腦上改設定檔。** 先把 IPC 上**目前**的設定檔拉到電腦，不要直接用電腦上的舊檔（舊檔可能沒有 `bus` 欄位）。電腦上原來的檔案先另存：
+
+```bash
+cp ~/robot_dog/config/motors.json ~/robot_dog/config/motors.json.pc-bak
+scp aaeon@<IPC>:robot_dog/config/motors.json ~/robot_dog/config/motors.json
+```
+
+用文字編輯器開 `~/robot_dog/config/motors.json`，找到 `"joint_name": "FR_thigh"` 那一段，確認有 `"bus": "FR"`，然後只改這四行（數字換成你讀到並換算後的值）：
 
 ```json
     "motor_id": 5,
-    "mit_p_max": <07-23 的值>,
-    "mit_v_max": <07-24 的值>,
-    "mit_t_max": <07-25 的值>,
+    "mit_p_max": <07-23 換算後的值>,
+    "mit_v_max": <07-24 換算後的值>,
+    "mit_t_max": <07-25 換算後的值>,
 ```
 
 其他行不要動。`enabled_in_config` 維持 `false`，第 5 步會自動改。
@@ -70,21 +91,32 @@ ssh -t aaeon@<IPC> 'sudo sed -i "s/^MOTOR_TX_POLICY=.*/MOTOR_TX_POLICY=FD_ONLY/"
 
 沒有回授時，依序檢查：馬達有沒有上電、線的顏色（第 2 步）、馬達 ID、`motors.json` 有沒有複製到 IPC。看 driver 訊息：`ssh aaeon@<IPC> 'journalctl -u dexmart-robot -n 30'`。
 
+如果診斷頁整條 `FR` 腿都是 OFFLINE，而 `RL` 或 `RR` 那條腿有流量，表示前腿的線接到了另一塊轉接板的通道（見第 8 節）。
+
 ## 5. 手掃校準（兩顆都做，一次一顆）
 
 這一步量出方向、零點、限位，並把該關節設成啟用。GUI 在這一頁不送任何命令。
+
+「站姿」是機器狗站立時，這個關節停住的位置。之後的零點（`zero_offset`）就記在這個位置。
 
 1. 左側「進階」→「校準」→「手掃校準（一次一顆）」。
 2. 「關節」選 `FR_thigh`。
 3. 「第一次往」選 ＋ 或 −。＋ 的意思是：在 3D 模型上把這個關節角度調大時，模型轉過去的那一邊。不確定就先在 3D 模型上看。
 4. 按「開始記錄」。用手把關節往剛才選的那一邊推到底、停一下，再推到另一邊到底、停一下。動作要慢。
-5. 把關節擺到站姿的角度，**停 3 秒以上**，按「完成」。
+5. 把關節擺到站姿的角度，**停 3 秒以上**（停住時起伏不超過 0.5°），按「完成」。
 6. 畫面列出「舊值 → 新值」。確認限位範圍合理（沒有超過機構實際能轉的角度），按住「按住 1 秒：核准並寫入」。
 7. 對 `FR_calf` 重複 2～6。slot 6 原本的限位是測試台上的值，重掃一次才是這隻狗上的值。
 
-畫面顯示「不可用」和原因時，照原因重掃。常見原因：轉動幅度不到 20°、站姿停不滿 3 秒、中途回授中斷。
+畫面顯示「不可用」和原因時，照原因重掃。常見原因：
 
-寫入的是**電腦上**的 `motors.json`，舊檔會自動備份成 `motors.json.bak-<時間>`。
+- 總行程不到 20°（不像完整手掃）。
+- 站姿沒有停滿 3 秒。
+- 中途回授中斷超過 2 秒。
+- 站姿不在限位內。
+
+寫入的是**電腦上**的 `motors.json`，舊檔會自動備份成 `motors.json.bak-<時間>`。寫入後要再複製到 IPC（第 6.1 步）。
+
+在這一頁完成校準之前，`FR_calf` 的 `direction` 和 `zero_offset` 是空的：GUI 顯示「未標定」，不計入整腿出力。單獨出力時，它的角度是馬達原始角度，沒有套用方向與零點。
 
 ## 6. 複製到 IPC，切到 `MOTION`，逐顆測試
 
@@ -131,8 +163,18 @@ ssh -t aaeon@<IPC> 'sudo sed -i "s/^MOTOR_TX_POLICY=.*/MOTOR_TX_POLICY=RX_ONLY/"
 |---|---|
 | 「校準」頁選不到關節或沒有數字 | 回第 4 步，先讓安全輪詢看得到回授 |
 | 寫入時顯示「motor_id … 手掃的是 ID …：不寫入」 | 馬達 ID 和設定檔不一致。檢查第 2、3 步 |
-| driver 啟動失敗 | `ssh aaeon@<IPC> 'journalctl -u dexmart-robot -n 30'`。多半是 `motors.json` 格式錯誤（少逗號、少引號）；用備份檔還原後重改 |
+| journal 出現 `MIT ranges must be positive` | 3.1 節的 `mit_p_max`、`mit_v_max`、`mit_t_max` 有一個是 `0`、負數，或是直接填了原始值。依 3.1 節換算後重填，再複製到 IPC 並重啟 |
+| journal 出現 `has motor_id … but no bus; set 'bus' to one of […]` | 這個 slot 有 `motor_id` 但沒有 `bus`。多匯流排設定下 driver 會拒絕啟動。用 3.2 節的方法從 IPC 拉回設定檔，確認 `FR` 的每個 slot 都有 `"bus": "FR"`，不要用電腦上的舊檔覆蓋 |
 | 出力時 GUI 顯示命令被拒絕 | 「命令回覆」會寫原因：未啟用、缺限位、目標超過限位、不是 `MOTION` 模式 |
 | 想回到修改前 | 把 `motors.json.bak-<時間>` 複製回 `motors.json`，再複製到 IPC 並重啟 driver |
+
+driver 啟動失敗時，先看 journal（第 4 節的 `journalctl` 指令）。常見原因：
+
+- `motors.json` 格式錯誤（少逗號、少引號）。用備份檔還原後重改。
+- `bus` 欄位缺少（見上表）。
+- `direction` 和 `zero_offset` 只填了一個，journal 出現 `direction and zero_offset must both be set or both be null`。
+- `mit_p_max`、`mit_v_max`、`mit_t_max` 只填了一、兩個，journal 出現 `must all be set or all be null`。
+- `min_position` 不小於 `max_position`，journal 出現 `min_position must be less than max_position`。
+- `/etc/dexmart/robot.env` 同時設了 `MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES`，driver 以結束碼 2 退出，訊息是 `set MOTOR_CAN_INTERFACES or MOTOR_CAN_INTERFACE, not both`。兩者只能設一個（見 `USER_MANUAL_zh-TW.md` 4.3 節）。
 
 其餘問題見《安裝與操作說明書》第 9 節。
