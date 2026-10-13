@@ -41,7 +41,7 @@ from .live import STIFFNESS, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
 from .oplog import OpLog
 from .pose import PoseController, why_not_member
-from .sweep import MAX_GAP_S, SweepResult, analyse, apply_slot, proposed_slot, raw_p
+from .sweep import MAX_GAP_S, SweepResult, analyse, apply_slot, load_stand_zero, proposed_slot, raw_p
 from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
 from .sim_source import BaseSource, NullSource, SimSource
 from .theme import FS, SP, T
@@ -51,6 +51,7 @@ from .widgets import (Banner, Chip, HoldButton, JointSlider, Readout, Segmented,
 
 NON_MOVING = ("RX_ONLY", "FD_ONLY")   # any other reported policy string is shown as a warning chip
 IMU_STALE_S = 0.5
+ZERO_NOTE = "零點來自 stand_zero.json，未量站姿"   # hand sweep: the recorded stand zero replaced the plateau
 QUICK_VIEWS = {"oblique": "斜前方", "side": "正側面", "front": "正前方", "top": "上方俯視"}
 # IMU x forward / y left / z up (REP-103, PROVISIONAL) in the URDF world: front is -Y, right is -X (FR_hip at x<0, y<0)
 ROBOT_AXES = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])   # columns: x, y, z
@@ -1206,7 +1207,7 @@ class CalibPage(QWidget):
         head.addWidget(self.sw_state)
         bl.addLayout(head)
         bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋＝URDF 正方向，也就是 3D 視圖裡角度變大時模型轉的那邊；不確定就先在 3D 視圖確認）。　2. 按「開始記錄」，手掃：先往那邊到底停"
-                           "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
+                           "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」（stand_zero.json 有這個關節的站姿零點時不必停，直接按「完成」）。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
                            "寫入後要重啟 driver 才會生效。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
         self.sw_now = label("", "caption", wrap=True)
         bl.addWidget(self.sw_now)
@@ -1274,6 +1275,7 @@ class MainWindow(QMainWindow):
         self.sweep_paused = ""                 # why the last status was not recorded
         self.sweep_result: SweepResult | None = None
         self.sweep_slots: tuple[dict, dict] | None = None   # (old, proposed) slot of the finished sweep
+        self.sweep_zero_source = "plateau"     # "stand_zero.json" when the recorded stand zero replaced the plateau
         self.sweep_msg = ""
         self.sweep_done = ""
         self.sweep_config_path = mock_source.MOTORS_JSON
@@ -2722,11 +2724,22 @@ class MainWindow(QMainWindow):
             p_max = {c.joint_name: c.mit_p_max for c in load_motor_configs(self.sweep_config_path)}.get(name)
         except (OSError, ValueError):
             p_max = None
-        r = analyse(self.sweep_samples, first_sign=self.sweep_first, p_max=p_max)
+        stand_err, stand_zero = None, None
+        try:
+            stand_zero = load_stand_zero(self.sweep_config_path).get(name)
+        except ValueError as exc:
+            stand_err = str(exc)   # do not guess the zero: the result is refused
+        self.sweep_zero_source = "stand_zero.json" if stand_zero is not None else "plateau"
+        r = analyse(self.sweep_samples, first_sign=self.sweep_first, p_max=p_max, zero_offset=stand_zero)
+        if stand_err is not None:
+            r.errors.append(stand_err)
         last = self.sweep_samples[-1][0] if self.sweep_samples else None
         if last is None or self.controller.clock() - last > MAX_GAP_S:   # the end (stand) was not seen either
             r.errors.append(f"按「完成」時回授已中斷超過 {MAX_GAP_S:g} 秒：站姿可能沒記到，重掃")
         self.sweep_result, self.sweep_slots, self.sweep_msg = r, None, ""
+        from_file = self.sweep_zero_source == "stand_zero.json" and r.ok
+        if from_file:
+            self.sweep_msg = ZERO_NOTE
         if r.ok:
             try:
                 data = json.loads(self.sweep_config_path.read_text(encoding="utf-8"))
@@ -2737,7 +2750,8 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError) as exc:
                 self.sweep_msg = f"讀不到 config：{type(exc).__name__}: {exc}"
         summary = (f"{name} 手掃結果：direction {r.direction}、zero_offset {r.zero_offset}、限位 {r.min_position}／"
-                   f"{r.max_position}（{len(self.sweep_samples)} 筆）") if r.ok else f"{name} 手掃不可用：{'；'.join(r.errors)}"
+                   f"{r.max_position}（{len(self.sweep_samples)} 筆）{'（' + ZERO_NOTE + '）' if from_file else ''}") \
+            if r.ok else f"{name} 手掃不可用：{'；'.join(r.errors)}"
         self._sweep_event("sweep_result", r.ok, summary)
         self.refresh()
 
@@ -2764,6 +2778,7 @@ class MainWindow(QMainWindow):
                                      "first_sign": self.sweep_first,
                                      "config": str(path), "backup": str(backup), "old": old, "new": new,
                                      "warnings": r.warnings, "plateau": r.plateau, "travel": r.travel,
+                                     "zero_source": self.sweep_zero_source,
                                      "samples": self.sweep_samples}, ensure_ascii=False) + "\n")
             where = f"紀錄 {record}"
         except OSError as exc:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from can_control.hmi.sweep import DEFAULTS, analyse, apply_slot, proposed_slot, raw_p
+from can_control.hmi.sweep import DEFAULTS, analyse, apply_slot, load_stand_zero, proposed_slot, raw_p
 from can_control.motor_model import load_motor_configs
 
 FIXTURE = Path(__file__).with_name("fixtures") / "sweep_20261005.csv"
@@ -198,3 +198,41 @@ def test_apply_refuses_another_motor_or_a_changed_slot(tmp_path):
         apply_slot(cfg, "RR_thigh", r, motor_id=2, expect_old={**shown, "max_velocity": 9.0})
     assert cfg.read_text(encoding="utf-8") == text
     apply_slot(cfg, "RR_thigh", r, motor_id=2, expect_old=shown)
+
+
+def test_recorded_stand_zero_replaces_the_final_plateau():
+    # no final plateau: the recorded stand-pose zero is used, the plateau error is skipped
+    samples = sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 0.1))
+    assert not analyse(samples, first_sign=1, p_max=12.5).ok
+    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=0.1)
+    assert r.ok and r.errors == [] and r.direction == 1
+    assert r.zero_offset == 0.1 and r.plateau is None
+
+
+def test_recorded_stand_zero_outside_the_swept_range_widens_the_limits():
+    samples = sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 0.1))
+    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=1.5)
+    assert r.ok and r.zero_offset == 1.5 and r.max_position == 1.5 and r.min_position == pytest.approx(-0.99)
+    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=-1.2)
+    assert r.ok and r.min_position == -1.2 and r.max_position == pytest.approx(0.99)
+
+
+def test_recorded_stand_zero_in_the_clamped_off_zone_near_p_max_is_refused():
+    # travel up to +3.2 is clamped to 2.9 (0.3 rad inside p_max): a zero at 3.1 is not reachable as a limit
+    samples = sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 3.2), (8, 3.2))
+    r = analyse(samples, first_sign=1, p_max=3.2, zero_offset=3.1)
+    assert not r.ok and any("站姿不在限位內" in e for e in r.errors), r.errors
+
+
+def test_load_stand_zero(tmp_path):
+    cfg = tmp_path / "motors.json"
+    assert load_stand_zero(cfg) == {}                                   # no file: no recorded zero
+    (tmp_path / "stand_zero.json").write_text(
+        json.dumps({"source": "test", "joints": {"RR_hip": -0.0963, "RR_calf": 1.2}}), encoding="utf-8")
+    assert load_stand_zero(cfg) == {"RR_hip": -0.0963, "RR_calf": 1.2}
+    for bad in ("{not json", json.dumps({"source": "x"}), json.dumps({"joints": []}),
+                json.dumps({"joints": {"RR_hip": math.nan}}), json.dumps({"joints": {"RR_hip": math.inf}}),
+                json.dumps({"joints": {"RR_hip": True}}), json.dumps({"joints": {"RR_hip": "0.1"}})):
+        (tmp_path / "stand_zero.json").write_text(bad, encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_stand_zero(cfg)

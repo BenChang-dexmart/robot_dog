@@ -6,7 +6,8 @@ The operator moves one joint by hand under FD_ONLY / RX_ONLY: first toward the s
 - ``direction``: sign of the first move beyond 10 deg from the start, times ``first_sign``
   ("+" = the URDF positive direction, operator 2026-10-08: the way the 3D view turns the joint when q grows, so
   the 3D view, 3D drag and pose files can trust the sign; URDF limit values are still not ground truth);
-- ``zero_offset``: mean of the final plateau (>= 3 s, spread <= 0.5 deg);
+- ``zero_offset``: mean of the final plateau (>= 3 s, spread <= 0.5 deg), or the recorded stand-pose zero of
+  ``stand_zero.json`` (operator 2026-10-13, ``load_stand_zero``) when the joint has one; the limits then widen to contain it;
 - ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.01 rad inward, and with ``p_max`` kept 0.3 rad inside ±p_max (clamped, with a warning).
 
 ``apply_slot`` writes one slot of config/motors.json only after the operator approved it in the GUI: the new file
@@ -70,8 +71,29 @@ def _deg(rad: float) -> str:
     return f"{math.degrees(rad):+.1f}°"
 
 
-def analyse(samples: Sequence[tuple[float, float]], *, first_sign: int = 1, p_max: float | None = None) -> SweepResult:
-    """``samples``: (time s, raw p rad) in time order. Every refusal is a text in ``errors`` (shown verbatim)."""
+def load_stand_zero(config_path: Path) -> dict[str, float]:
+    """The ``joints`` of ``stand_zero.json`` next to the motors config: joint_name -> raw stand-pose zero (rad).
+    ``{}`` when the file does not exist; ValueError when it exists but is malformed."""
+    path = Path(config_path).with_name("stand_zero.json")
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"stand_zero.json 讀不到或不是合法 JSON：{exc}") from exc
+    joints = data.get("joints") if isinstance(data, dict) else None
+    if not isinstance(joints, dict):
+        raise ValueError("stand_zero.json 沒有 joints 物件")
+    for name, value in joints.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"stand_zero.json 的 {name} 不是有限的實數")
+    return {name: float(value) for name, value in joints.items()}
+
+
+def analyse(samples: Sequence[tuple[float, float]], *, first_sign: int = 1, p_max: float | None = None,
+            zero_offset: float | None = None) -> SweepResult:
+    """``samples``: (time s, raw p rad) in time order. Every refusal is a text in ``errors`` (shown verbatim).
+    ``zero_offset``: a recorded stand-pose zero; given, it replaces the final plateau (no plateau is searched)."""
     r = SweepResult()
     if first_sign not in (-1, 1):
         r.errors.append("第一次移動的方向要是 + 或 −")
@@ -99,22 +121,27 @@ def analyse(samples: Sequence[tuple[float, float]], *, first_sign: int = 1, p_ma
         r.direction = (1 if first > p0 else -1) * first_sign
     if hi - lo < MIN_TRAVEL_RAD:
         r.errors.append(f"總行程 {math.degrees(hi - lo):.1f}° 小於 20°：不像完整手掃")
-    # final plateau: the longest tail whose spread stays within PLATEAU_SPREAD_RAD
-    t_end = pts[-1][0]
-    mn = mx = pts[-1][1]
-    start = len(pts) - 1
-    for i in range(len(pts) - 2, -1, -1):
-        p = pts[i][1]
-        if max(mx, p) - min(mn, p) > PLATEAU_SPREAD_RAD:
-            break
-        mn, mx, start = min(mn, p), max(mx, p), i
-    if t_end - pts[start][0] < PLATEAU_S:
-        r.errors.append(f"結尾沒有 ≥{PLATEAU_S:g} 秒、起伏 ≤0.5° 的站姿平台：擺好站姿停住再按「完成」")
+    if zero_offset is not None:
+        r.zero_offset = round(zero_offset, 4)
     else:
-        tail = [p for _, p in pts[start:]]
-        r.zero_offset = round(sum(tail) / len(tail), 4)
-        r.plateau = (pts[start][0], t_end)
+        # final plateau: the longest tail whose spread stays within PLATEAU_SPREAD_RAD
+        t_end = pts[-1][0]
+        mn = mx = pts[-1][1]
+        start = len(pts) - 1
+        for i in range(len(pts) - 2, -1, -1):
+            p = pts[i][1]
+            if max(mx, p) - min(mn, p) > PLATEAU_SPREAD_RAD:
+                break
+            mn, mx, start = min(mn, p), max(mx, p), i
+        if t_end - pts[start][0] < PLATEAU_S:
+            r.errors.append(f"結尾沒有 ≥{PLATEAU_S:g} 秒、起伏 ≤0.5° 的站姿平台：擺好站姿停住再按「完成」")
+        else:
+            tail = [p for _, p in pts[start:]]
+            r.zero_offset = round(sum(tail) / len(tail), 4)
+            r.plateau = (pts[start][0], t_end)
     r.min_position, r.max_position = round(lo + MARGIN_RAD, 4), round(hi - MARGIN_RAD, 4)
+    if r.zero_offset is not None and zero_offset is not None:   # the robot was at this pose: reachable, so inside the limits
+        r.min_position, r.max_position = min(r.min_position, r.zero_offset), max(r.max_position, r.zero_offset)
     if p_max is not None:
         if r.min_position < -p_max or r.max_position > p_max:
             r.errors.append(f"限位超出 ±mit_p_max（{p_max:g} rad）")

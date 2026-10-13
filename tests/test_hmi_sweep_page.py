@@ -191,3 +191,40 @@ def test_a_feedback_gap_at_the_start_or_the_end_refuses_the_sweep(win):
     play(w, good_sweep(), t0=time.monotonic() - 20.0)                  # last sample 6 s ago: stand not seen
     w.sweep_finish()
     assert not w.sweep_result.ok and any("按「完成」時回授已中斷" in e for e in w.sweep_result.errors)
+
+
+def sweep_without_stand(dt=0.2):
+    return good_sweep(dt)[:-20]                                         # same moves, no 4 s stand at the end
+
+
+def test_recorded_stand_zero_finishes_a_sweep_without_the_stand_pose(win):
+    w, src, cfg = win
+    p = w.calib_page
+    (cfg.parent / "stand_zero.json").write_text(json.dumps({"source": "test", "joints": {"RR_hip": 0.1}}),
+                                                encoding="utf-8")
+    w._on_status(status(0.0, t=time.monotonic()))
+    w.sweep_start()
+    play(w, sweep_without_stand())
+    w.sweep_finish()
+    assert w.sweep_result.ok and w.sweep_result.zero_offset == pytest.approx(0.1)
+    assert w.sweep_slots[1]["zero_offset"] == pytest.approx(0.1)
+    assert "stand_zero.json" in p.sw_reason.text()
+    p.sw_apply.confirmed.emit()
+    hip = next(x for x in json.loads(cfg.read_text(encoding="utf-8")) if x["joint_name"] == "RR_hip")
+    assert hip["zero_offset"] == pytest.approx(0.1)
+    record = json.loads(next((cfg.parent / "logs").glob("sweep_RR_hip_*.json")).read_text(encoding="utf-8"))
+    assert record["zero_source"] == "stand_zero.json"
+    assert src.calls == []
+
+
+def test_malformed_stand_zero_refuses_the_sweep(win):
+    w, src, cfg = win
+    before = cfg.read_text(encoding="utf-8")
+    (cfg.parent / "stand_zero.json").write_text("{not json", encoding="utf-8")
+    w._on_status(status(0.0, t=time.monotonic()))
+    w.sweep_start()
+    play(w, good_sweep())
+    w.sweep_finish()
+    assert not w.sweep_result.ok and any("stand_zero.json" in e for e in w.sweep_result.errors)
+    assert w.sweep_slots is None and not w.calib_page.sw_apply.isVisible()
+    assert cfg.read_text(encoding="utf-8") == before and src.calls == []
