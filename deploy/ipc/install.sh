@@ -22,6 +22,8 @@ usermod -aG dialout "$U"   # serial access for the USB2CAN ports (takes effect a
 loginctl enable-linger "$U"
 systemctl daemon-reload
 udevadm control --reload
-udevadm trigger --subsystem-match=tty   # starts dexmart-usb2can@N for an adapter already plugged in: TX enabled from this moment
+udevadm trigger --subsystem-match=tty   # udev starts dexmart-usb2can@N only on a later plug-in or boot; the explicit start below covers an adapter already plugged in: TX enabled from this moment
+udevadm settle --timeout=5 || true
+for N in 0 1; do [ -e "/dev/dexmart_usb2can$N" ] && systemctl start --no-block "dexmart-usb2can@$N.service" || true; done
 systemctl enable dexmart-can.service dexmart-robot.service
 echo "Installed. Check /etc/dexmart/robot.env, then: sudo systemctl start dexmart-can dexmart-robot"
