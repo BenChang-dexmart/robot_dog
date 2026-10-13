@@ -7,7 +7,7 @@ The operator moves one joint by hand under FD_ONLY / RX_ONLY: first toward the s
   ("+" = the URDF positive direction, operator 2026-10-08: the way the 3D view turns the joint when q grows, so
   the 3D view, 3D drag and pose files can trust the sign; URDF limit values are still not ground truth);
 - ``zero_offset``: mean of the final plateau (>= 3 s, spread <= 0.5 deg);
-- ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.01 rad inward.
+- ``min_position`` / ``max_position`` (raw p, as config/motors.json): the swept ends moved 0.01 rad inward, and with ``p_max`` kept 0.3 rad inside ±p_max (clamped, with a warning).
 
 ``apply_slot`` writes one slot of config/motors.json only after the operator approved it in the GUI: the new file
 is validated with ``load_motor_configs`` first, the old one is kept as ``motors.json.bak-<time>``, and the write is
@@ -115,13 +115,19 @@ def analyse(samples: Sequence[tuple[float, float]], *, first_sign: int = 1, p_ma
         r.zero_offset = round(sum(tail) / len(tail), 4)
         r.plateau = (pts[start][0], t_end)
     r.min_position, r.max_position = round(lo + MARGIN_RAD, 4), round(hi - MARGIN_RAD, 4)
-    if r.zero_offset is not None and not r.min_position <= r.zero_offset <= r.max_position:
-        r.errors.append(f"站姿不在限位內（站姿 {_deg(r.zero_offset)}，限位 {_deg(r.min_position)}～{_deg(r.max_position)}）")
     if p_max is not None:
         if r.min_position < -p_max or r.max_position > p_max:
             r.errors.append(f"限位超出 ±mit_p_max（{p_max:g} rad）")
-        elif lo < -p_max + NEAR_P_MAX_RAD or hi > p_max - NEAR_P_MAX_RAD:
-            r.warnings.append(f"行程接近 ±mit_p_max（{p_max:g} rad，0.3 rad 內）：驅動器可能繞圈，確認後再套用")
+        else:   # feedback is not usable at +-p_max (saturates or wraps, UNKNOWN): limits stay NEAR_P_MAX_RAD inside (operator 2026-10-13)
+            inner_lo, inner_hi = round(-p_max + NEAR_P_MAX_RAD, 4), round(p_max - NEAR_P_MAX_RAD, 4)
+            if r.min_position < inner_lo:
+                r.min_position = inner_lo
+                r.warnings.append(f"行程接近 ±mit_p_max（{p_max:g} rad）：下限已內縮到 {inner_lo:g} rad（離量程邊界 0.3 rad），那一端少一段行程")
+            if r.max_position > inner_hi:
+                r.max_position = inner_hi
+                r.warnings.append(f"行程接近 ±mit_p_max（{p_max:g} rad）：上限已內縮到 {inner_hi:g} rad（離量程邊界 0.3 rad），那一端少一段行程")
+    if r.zero_offset is not None and not r.min_position <= r.zero_offset <= r.max_position:
+        r.errors.append(f"站姿不在限位內（站姿 {_deg(r.zero_offset)}，限位 {_deg(r.min_position)}～{_deg(r.max_position)}）")
     return r
 
 

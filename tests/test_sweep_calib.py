@@ -91,6 +91,31 @@ def test_near_p_max_is_a_warning_not_a_refusal():
     assert r.ok and any("mit_p_max" in w for w in r.warnings)
 
 
+def test_upper_travel_at_p_max_is_clamped_inward_with_a_warning():
+    r = analyse(sweep((0, 0.0), (2, 3.2), (4, -1.0), (6, 0.1), (10, 0.1)), first_sign=1, p_max=3.2)
+    assert r.ok and r.travel[1] == pytest.approx(3.2, abs=1e-9)
+    assert r.max_position == pytest.approx(2.9, abs=1e-9)
+    assert any("上限已內縮" in w for w in r.warnings)
+
+
+def test_lower_travel_at_p_max_is_clamped_inward_with_a_warning():
+    r = analyse(sweep((0, 0.0), (2, -3.2), (4, 1.0), (6, 0.1), (10, 0.1)), first_sign=1, p_max=3.2)
+    assert r.ok and r.direction == -1
+    assert r.min_position == pytest.approx(-2.9, abs=1e-9)
+    assert any("下限已內縮" in w for w in r.warnings)
+
+
+def test_travel_far_from_p_max_is_not_clamped():
+    r = analyse(GOOD, first_sign=1, p_max=3.2)
+    assert r.ok and r.warnings == []
+    assert (r.min_position, r.max_position) == pytest.approx((-0.99, 0.99), abs=1e-4)
+
+
+def test_stand_pose_in_the_clamped_off_zone_is_refused():
+    r = analyse(sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 3.2), (8, 3.0), (12, 3.0)), first_sign=1, p_max=3.2)
+    assert not r.ok and any("站姿不在限位內" in e for e in r.errors), r.errors
+
+
 def test_non_finite_sample_is_refused():
     r = analyse(GOOD[:5] + [(GOOD[5][0], math.nan)] + GOOD[6:], first_sign=1)
     assert not r.ok and any("非有限" in e for e in r.errors)
