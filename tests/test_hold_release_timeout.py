@@ -17,7 +17,13 @@ replay that sequence with a fake transport and a simulated clock (mock/offline, 
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
+from can_control.mit_codec import MITCommand, pack_control
 from can_control.motor_model import ControlMode, MotorCommand
+from can_control.ros2.motor_runtime import MotorRuntimeError
 
 from test_enable_keepalive import FD, World  # tests/ is on sys.path under pytest
 
@@ -42,7 +48,7 @@ def _release_and_wait(world: World, seconds: float = 1.0) -> list[bytes]:
 
 
 def test_released_hold_ends_with_fd_within_the_command_timeout():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     payloads = _release_and_wait(world)
@@ -51,7 +57,7 @@ def test_released_hold_ends_with_fd_within_the_command_timeout():
 
 
 def test_released_hold_ends_with_fd_on_the_second_enable_cycle():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     world.rt.disable_motor("FR_calf")                  # operator Disable: FD, like 12:08:46
@@ -84,7 +90,7 @@ def _fail_fd(world: World, times: int) -> dict:
 
 
 def test_a_failed_fd_is_retried_until_it_goes_out():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     state = _fail_fd(world, times=3)
@@ -95,7 +101,7 @@ def test_a_failed_fd_is_retried_until_it_goes_out():
 
 
 def test_a_pending_fd_is_dropped_when_the_motor_is_enabled_again():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     _fail_fd(world, times=10_000)                       # the bus keeps refusing FD
@@ -109,7 +115,7 @@ def test_a_pending_fd_is_dropped_when_the_motor_is_enabled_again():
 
 
 def test_fd_retry_is_capped_at_ten_hertz():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     state = _fail_fd(world, times=10_000)
@@ -119,7 +125,7 @@ def test_fd_retry_is_capped_at_ten_hertz():
 
 
 def test_a_pending_fd_is_visible_in_the_metrics_until_it_goes_out():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 1.0)
     state = _fail_fd(world, times=5)
@@ -213,7 +219,7 @@ def _release_with_status_reads(world: World, tick_delay_ms: int, pub_ms: int, pu
 def test_status_read_racing_the_command_timeout_still_ends_with_fd():
     for tick_delay_ms in range(0, 20):
         for pub_ms, pub_phase_ms in ((10, 9), (20, 3), (50, 39), (100, 39)):
-            world = World()
+            world = World(command_timeout_action="release")
             world.enable()
             _release_with_status_reads(world, tick_delay_ms, pub_ms, pub_phase_ms)
             assert FD in world.payloads(), (tick_delay_ms, pub_ms, pub_phase_ms)
@@ -223,7 +229,7 @@ def test_status_read_racing_the_command_timeout_still_ends_with_fd():
 def test_requested_enable_cleared_elsewhere_is_followed_by_fd_on_the_next_tick():
     """Any path that clears requested_enable without an FD (here the manager's stale marking) owes one."""
 
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     world.t += 0.5                                          # drive silent, scheduler not yet run
@@ -247,7 +253,7 @@ def test_scheduler_never_sends_fd_to_a_motor_that_was_not_enabled():
 
 
 def test_a_motor_enabled_again_is_not_sent_an_owed_fd():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     world.rt.manager.mark_stale_motors(now=world.t + 1.0)   # cleared elsewhere, no FD yet
@@ -264,7 +270,7 @@ def test_a_motor_enabled_again_is_not_sent_an_owed_fd():
 def test_owed_fd_survives_a_remap_of_the_slot():
     """The FD is owed to the CAN ID, not to the slot: unassigning the slot before the FD went out must not lose it."""
 
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     world.t += 0.5
@@ -282,7 +288,7 @@ def _bus(world: World, can_state: str) -> None:
 
 
 def test_fd_owed_after_a_bus_fault_goes_out_when_the_bus_is_healthy_again():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     _bus(world, "BUS-OFF")
@@ -296,7 +302,7 @@ def test_fd_owed_after_a_bus_fault_goes_out_when_the_bus_is_healthy_again():
 
 
 def test_owed_fd_that_fails_is_retried_and_clears_the_obligation():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     world.rt.manager.mark_stale_motors(now=world.t + 1.0)
@@ -309,7 +315,7 @@ def test_owed_fd_that_fails_is_retried_and_clears_the_obligation():
 
 
 def test_emergency_stop_clears_the_obligation():
-    world = World()
+    world = World(command_timeout_action="release")
     world.enable()
     _hold_for(world, 0.5)
     world.rt.emergency_stop()
@@ -324,3 +330,167 @@ def test_fd_only_policy_never_arms_a_motor():
     with __import__("pytest").raises(MotorRuntimeError, match="blocked by FD_ONLY"):
         world.rt.enable_motor("FR_calf")
     assert world.rt._armed == set() and world.payloads() == []
+
+
+# ------------------------------------------------- command_timeout_action "hold" (default)
+POSITION = MotorCommand(mode=ControlMode.POSITION, position=0.1, velocity=0.5, kp=10.0, kd=1.0, torque_ff=0.3)
+
+
+def _stall(world: World, seconds: float) -> None:
+    """No new command; feedback keeps arriving (the drive answers its last frame)."""
+
+    for _ in range(int(seconds / 0.02)):
+        world.step(0.02)
+        world.feedback()
+
+
+def _held_world(command: MotorCommand = POSITION, **kwargs) -> World:
+    world = World(**kwargs)
+    world.enable()
+    world.rt.apply_command("FR_calf", command)
+    world.step(0.02)
+    world.feedback()
+    world.bus.sent.clear()
+    return world
+
+
+def test_command_stall_holds_position_with_torque_and_sends_no_fd():
+    world = _held_world()
+    held = world.rt._last_sent_position[6]
+    _stall(world, 1.0)
+    payloads = world.payloads()
+    assert world.requested() is True
+    assert FD not in payloads
+    assert len(payloads) >= 45                      # one frame per 20 ms tick keeps going out
+    limits = world.rt.manager.records[6].config.mit_limits
+    # the hold frame: last sent position, zero velocity and feed-forward torque, same kp/kd
+    assert payloads[-1] == pack_control(MITCommand(p=held, v=0.0, kp=10.0, kd=1.0, tff=0.0),
+                                        motor_id=6, limits=limits)
+    assert payloads[-1] != pack_control(MITCommand(p=held, v=0.5, kp=10.0, kd=1.0, tff=0.3),
+                                        motor_id=6, limits=limits)
+
+
+def test_resumed_command_after_a_hold_is_accepted_and_sent():
+    world = _held_world()
+    held = world.rt._last_sent_position[6]
+    _stall(world, 1.0)
+    with pytest.raises(MotorRuntimeError):          # the step limit is taken from the held position
+        world.rt.apply_command("FR_calf", replace(POSITION, position=held + 0.5))
+    resumed = replace(POSITION, position=held + 0.01)
+    world.rt.apply_command("FR_calf", resumed)
+    world.bus.sent.clear()
+    world.step(0.02)
+    world.feedback()
+    assert world.requested() is True
+    assert FD not in world.payloads()
+    limits = world.rt.manager.records[6].config.mit_limits
+    assert world.payloads()[-1] == pack_control(MITCommand(p=held + 0.01, v=0.5, kp=10.0, kd=1.0, tff=0.3),
+                                                motor_id=6, limits=limits)
+
+
+def test_hold_ends_with_fd_when_feedback_goes_stale():
+    world = _held_world()
+    _stall(world, 0.5)
+    world.bus.sent.clear()
+    for _ in range(int(0.6 / 0.02)):                # no feedback at all
+        world.step(0.02)
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_estop_during_hold_disables_and_sends_fd():
+    world = _held_world()
+    _stall(world, 0.5)
+    world.bus.sent.clear()
+    world.rt.emergency_stop()
+    world.step(0.02)
+    world.feedback()
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_explicit_disable_during_hold_disables_and_sends_fd():
+    world = _held_world()
+    _stall(world, 0.5)
+    world.bus.sent.clear()
+    world.rt.apply_command("FR_calf", MotorCommand())
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_velocity_mode_is_released_on_command_stall_even_with_hold():
+    world = _held_world(MotorCommand(mode=ControlMode.VELOCITY, position=0.1, velocity=0.5, kp=0.0, kd=1.0))
+    _stall(world, 0.6)
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_raw_mit_with_zero_stiffness_is_released_on_command_stall_even_with_hold():
+    world = _held_world(MotorCommand(mode=ControlMode.RAW_MIT, position=0.1, velocity=0.0, kp=0.0, kd=1.0))
+    _stall(world, 0.6)
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_command_holds_reports_the_held_joint_until_a_command_resumes():
+    world = _held_world()
+    assert world.rt.command_holds() == {}
+    _stall(world, 0.5)
+    holds = world.rt.command_holds()
+    assert set(holds) == {"FR_calf"}
+    assert holds["FR_calf"] > 0.0
+    world.rt.apply_command("FR_calf", POSITION)
+    assert world.rt.command_holds() == {}
+
+
+def test_invalid_command_timeout_action_is_refused():
+    with pytest.raises(MotorRuntimeError):
+        World(command_timeout_action="stop")
+
+
+VELOCITY_CMD = MotorCommand(mode=ControlMode.VELOCITY, position=0.1, velocity=0.5, kp=0.0, kd=1.0)
+
+
+def test_stale_position_command_after_a_velocity_frame_is_released_not_held():
+    world = World()
+    world.enable()
+    world.rt.apply_command("FR_calf", VELOCITY_CMD)
+    world.step(0.02)
+    world.feedback()                                # the VELOCITY frame goes out
+    assert 6 not in world.rt._position_sent          # its position field is not a held position
+    world.rt.apply_command("FR_calf", POSITION)      # staged, but the scheduler is late
+    world.bus.sent.clear()
+    world.t += 0.5
+    world.feedback()
+    world.rt.step_scheduler_once(now=world.t)
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+@pytest.mark.parametrize("policy", ["FD_ONLY", "RX_ONLY"])
+def test_fence_refuses_a_hold_frame_under_fd_only_and_rx_only(policy):
+    world = World(policy=policy)
+    world.feedback()
+    world.rt.manager.request_enable(6)               # Enable and apply_command are refused by the policy, so stage directly
+    world.rt._last_sent_position[6] = 0.1
+    world.rt._position_sent.add(6)
+    world.rt.manager.apply_command(6, POSITION)
+    world.rt._command_updated[6] = world.t
+    world.t += 0.5
+    world.feedback()
+    world.rt.step_scheduler_once(now=world.t)
+    assert all(payload == FD for payload in world.payloads())   # no MIT hold frame went out
+    assert world.requested() is False
+
+
+def test_stagings_after_a_velocity_frame_cannot_walk_the_target_away():
+    """Review 2026-10-13: the step limit keeps the last sent p as its reference after a VELOCITY frame."""
+    world = World()
+    world.enable()
+    world.rt.apply_command("FR_calf", VELOCITY_CMD)
+    world.step(0.02)
+    world.feedback()                                # the VELOCITY frame goes out
+    assert world.rt._last_sent_position[6] == pytest.approx(0.1)
+    world.rt.apply_command("FR_calf", replace(POSITION, position=0.157))   # 9 deg from the feedback (0.0)
+    with pytest.raises(MotorRuntimeError, match="position step"):          # 12.3 deg from the last sent p, 9 from the staged one
+        world.rt.apply_command("FR_calf", replace(POSITION, position=0.314))

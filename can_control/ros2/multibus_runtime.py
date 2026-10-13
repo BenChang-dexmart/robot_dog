@@ -68,6 +68,7 @@ class MultiBusMotorRuntime:
         control_rate_hz: float = 50.0,
         feedback_timeout_s: float = 0.35,
         command_timeout_s: float = 0.35,
+        command_timeout_action: str = "hold",
         tx_policy: str | None = None,
         bus_fault_policy: str = "isolate",
         keepalive_hz: float = 5.0,
@@ -126,6 +127,7 @@ class MultiBusMotorRuntime:
                 control_rate_hz=control_rate_hz,
                 feedback_timeout_s=feedback_timeout_s,
                 command_timeout_s=command_timeout_s,
+                command_timeout_action=command_timeout_action,
                 tx_policy=tx_policy,
                 keepalive_hz=keepalive_hz,
                 max_position_step_rad=max_position_step_rad,
@@ -140,6 +142,7 @@ class MultiBusMotorRuntime:
         self.control_rate_hz = first.control_rate_hz
         self.feedback_timeout_s = first.feedback_timeout_s
         self.command_timeout_s = first.command_timeout_s
+        self.command_timeout_action = first.command_timeout_action
         self.keepalive_hz = first.keepalive_hz
         self.max_position_step_rad = first.max_position_step_rad
         self.manager = _ManagerView(self)
@@ -372,6 +375,12 @@ class MultiBusMotorRuntime:
         for runtime in self.buses.values():
             values.extend(runtime.joint_feedback())
         return tuple(values)
+
+    def command_holds(self) -> dict[str, float]:
+        holds: dict[str, float] = {}
+        for runtime in self.buses.values():
+            holds.update(runtime.command_holds())
+        return holds
 
     def bus_metrics(self) -> dict[str, RuntimeMetrics]:
         return {name: runtime.metrics() for name, runtime in self.buses.items()}

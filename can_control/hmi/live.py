@@ -13,7 +13,20 @@ Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
   verbatim. The one exception is an early refusal before Enable when the measured position is already outside the
   limits /motor_status reports by more than OUTSIDE_OK_RAD (the driver would refuse the first command and the
   joint would drop again); within it the first command is the nearest limit instead of the measured position;
-- every stop of a hold sends an explicit Disable (Gate C2 saw no FD for 19 s after a hold release).
+- every stop of a hold sends an explicit Disable (Gate C2 saw no FD for 19 s after a hold release);
+- a stale /motor_status (link loss) sends NO Disable and no targets: the driver holds the last position
+  (operator 2026-10-13, ``link_lost``); Esc, 「放這顆」, E-stop and the GUI heartbeat release as before;
+- a refused /motor/set_command does NOT release torque while the fresh /motor_status says requested_enable: the
+  GUI falls back to the last accepted position and re-sends it; a second refusal within 1 s pauses the re-send
+  (the driver holds by itself) until the next operator target. Stale status, requested_enable False, or the
+  service being unavailable still release every held joint (operator 2026-10-13, ``target_rejected``/``hold_paused``);
+- a held joint whose requested_enable stays False for more than 1 s is released on the GUI side (driver released it);
+- every Disable stays pending until a fresh /motor_status shows requested_enable False: it is re-sent every 0.5 s
+  (also during link loss, also when the service was not ready), and a new Enable of that joint cancels it. The
+  driver has no command timeout that would drop a lost Disable any more (command_timeout_action=hold);
+- Esc (release_all) also Disables every joint the last /motor_status shows as requested_enable, held by this GUI or not;
+- a joint's ramp does not advance while its last /motor/set_command has no reply (``CommandHold.awaiting_reply``),
+  so a Wi-Fi reply stall cannot run the staged target ahead of what the driver accepted.
 Thread safety: one RLock; the ROS source calls tick() from its executor thread, replies may arrive anywhere.
 """
 
@@ -38,6 +51,10 @@ TICK_S = 0.05                            # 20 Hz
 GUI_STALE_S = 1.0                        # Qt refresh silent this long while holding = GUI frozen: release
 ENABLE_REPLY_TIMEOUT_S = 2.0             # no /motor/enable reply this long: give up and Disable
 TRANSPORT_FAILED = "傳輸失敗："           # reply-text prefix when the call itself failed (no driver answer)
+REJECT_REPEAT_S = 1.0                    # a second refusal of the same joint this soon after the first: pause the re-send
+DRIVER_RELEASE_S = 1.0                   # requested_enable False this long (and the hold older than this): driver released it
+RELEASE_RESEND_S = 0.5                   # a Disable not yet confirmed by requested_enable False is re-sent this often
+RELEASE_UNCONFIRMED_S = 1.0              # pending this long without confirmation: one release_unconfirmed event
 OUTSIDE_OK_RAD = math.radians(3.0)       # Enable allowed this far outside the limits; first command = nearest limit
                                          # (operator 2026-10-06: the hanging calf rests on its hard stop, past the inset limit)
 
@@ -95,6 +112,11 @@ class JointHold:
     ramping: bool = False                 # 限速中
     at_range_edge: bool = False           # goal clamped by the driver's raw limits
     last_fields: dict | None = None       # what is being re-sent (echo)
+    p_ok: float = 0.0                     # position of the last /motor/set_command the driver accepted (start: created)
+    created: float = 0.0                  # clock when the hold was created (Enable accepted)
+    paused: bool = False                  # refused twice within REJECT_REPEAT_S: no re-send until the next target
+    last_refused: float | None = None     # clock of the last refused target
+    off_since: float | None = None        # clock since when requested_enable has been False (None = True / unknown)
 
 
 class LiveController:
@@ -104,7 +126,14 @@ class LiveController:
         self._lock = threading.RLock()
         self.sent_times: deque[float] = deque(maxlen=200)   # /motor/set_command issue times (resend rate)
         def counted(fields: dict, cb) -> bool:
-            issued = send_command(fields, cb)
+            owner = self._hold_of_slot(fields.get("joint_name"))   # the JointHold this request belongs to
+
+            def answered(ok: bool, message: str) -> None:
+                if ok:
+                    self._accepted(owner, fields["position"])     # the position of the request the driver accepted
+                cb(ok, message)
+
+            issued = send_command(fields, answered)
             if issued:
                 self.sent_times.append(clock())
             return issued
@@ -123,6 +152,10 @@ class LiveController:
         self.enabled: set[str] = set()
         self.rejected: dict[str, str] = {}
         self._gen = 0                         # bumps on release/E-stop: late Enable replies are undone
+        self.link_lost = False                # /motor_status stale while holding/live: targets stop, no Disable
+        self._release_pending: dict[str, list[float]] = {}   # joint -> [first Disable time, last Disable sent]
+        self._release_flagged: set[str] = set()              # pending joints already reported as unconfirmed
+        self._enabled_at: dict[str, float] = {}              # joint -> clock of its last accepted Enable
         self._tls = threading.local()         # last_send_error is per thread: Qt and the ROS executor both send
         self.exclusive: Callable[[], str | None] = lambda: None   # pose mode (pose.py) blocks live mode: reason
         self._leg: tuple[int, list[str]] | None = None   # 「整腿出力」 chain: (_gen it belongs to, joints still to Enable)
@@ -314,6 +347,8 @@ class LiveController:
         """Mark the one pending Enable (call under the lock, together with the checks). Returns its _gen."""
         self.pending = joint
         self._pending_t = self.clock()
+        self._release_pending.pop(joint, None)            # a new Enable: the old Disable must not fight it
+        self._release_flagged.discard(joint)
         return self._gen
 
     def _send_enable_request(self, joint: str, gen: int) -> str | None:
@@ -374,7 +409,9 @@ class LiveController:
                     self._event("target", joint=joint, origin="GUI", success=True,
                                 message=f"起點在限位外 {math.degrees(abs(p0 - mv.position)):.1f}°：第一個命令改為限位",
                                 p_target=round(p0, 5))
-            h = JointHold(goal=p0, p_cmd=p0, mode=RAW_MIT if self.page == "advanced" else POSITION)
+            h = JointHold(goal=p0, p_cmd=p0, mode=RAW_MIT if self.page == "advanced" else POSITION, p_ok=p0,
+                          created=self.clock())
+            self._enabled_at[joint] = h.created
             self._holds[joint] = h
             # inside the lock: a release_all racing this reply cannot leave an orphan 20 Hz hold
             self.hold.start(slot_joint(joint), self._fields(joint, 0.0))
@@ -430,6 +467,10 @@ class LiveController:
             h.at_range_edge = clamped != p
             p = clamped
         h.goal = p
+        if h.paused:                                  # a new operator target ends the pause: resume from p_ok
+            h.paused = False
+            h.p_cmd = h.p_ok
+            self.hold.start(slot_joint(joint), self._fields(joint, 0.0))
 
     def resend_hz(self, window_s: float = 1.0) -> float:
         """Actual /motor/set_command issue rate per holding joint: min(20 Hz, 1/RTT), CommandHold waits for each reply."""
@@ -445,6 +486,7 @@ class LiveController:
             if busy and self.gui_heartbeat is not None and now - self.gui_heartbeat > self.gui_stale_s:
                 self.release_all(f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應")
                 return
+            self._tick_releases(now)
             if self.pending is not None and now - self._pending_t > ENABLE_REPLY_TIMEOUT_S:
                 joint, self.pending = self.pending, None
                 self._gen += 1                            # a late success reply is undone (Disable)
@@ -452,26 +494,88 @@ class LiveController:
                     self._release_held(f"{slot_joint(joint)} 的 Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
                 self._disable(joint, f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
             if not self.status_fresh():
-                if self.live or self._holds:
-                    self.release_all("/motor_status 超過 0.5 秒沒有更新")
-                return
-            for joint in list(self._holds):              # any failing joint releases every held joint
+                if (self.live or self._holds) and not self.link_lost:
+                    self.link_lost = True
+                    self._event("link_lost", origin="GUI", success=True,
+                                message="/motor_status 超過 0.5 秒沒有更新：不送放掉，driver 保持原位")
+                return                                # no targets, no Disable: the driver holds (2026-10-13)
+            if self.link_lost:
+                self.link_lost = False
+                self._event("link_restored", origin="GUI", success=True, message="/motor_status 恢復")
+            for joint in list(self._holds):              # lost feedback or a driver-released joint: every held joint
                 mv = self.status.motors.get(joint)
+                h = self._holds[joint]
                 if mv is None or not mv.fresh:
                     self._release_held(f"出力中的關節回授中斷：{slot_joint(joint)}")
+                    break
+                if mv.requested_enable:
+                    h.off_since = None
+                elif h.off_since is None:
+                    h.off_since = now
+                elif now - h.off_since > DRIVER_RELEASE_S and now - h.created > DRIVER_RELEASE_S:
+                    self._release_held(f"driver 已放掉：{slot_joint(joint)}")
                     break
                 if self._holds[joint].mode == POSITION and joint not in self.anchors.map:
                     self._release_held(f"錨點作廢，需重新對齊：{slot_joint(joint)}")
                     break
             for joint, h in self._holds.items():
+                if h.paused:                             # refused twice: the driver holds; no re-send until a target
+                    continue
+                slot = slot_joint(joint)
                 mv = self.status.motors[joint]
                 vmax = FOLLOW_MAX_RAD_S if mv.max_velocity is None else min(FOLLOW_MAX_RAD_S, mv.max_velocity)
                 step = vmax * TICK_S
                 err = h.goal - h.p_cmd
                 h.ramping = abs(err) > step
+                if self.hold.awaiting_reply(slot):   # previous request unanswered: keep the target, send it again
+                    self.hold.update(slot, self._fields(joint, 0.0))
+                    continue
                 h.p_cmd = h.goal if not h.ramping else h.p_cmd + math.copysign(step, err)
-                self.hold.update(slot_joint(joint), self._fields(joint, math.copysign(vmax, err) if h.ramping else 0.0))
+                self.hold.update(slot, self._fields(joint, math.copysign(vmax, err) if h.ramping else 0.0))
         self.hold.tick()
+
+    def _tick_releases(self, now: float) -> None:
+        """Re-send each unconfirmed Disable at most every RELEASE_RESEND_S until a fresh /motor_status shows
+        requested_enable False. Runs in every mode and during link loss (call under the lock)."""
+        fresh = self.status_fresh()
+        for joint in list(self._release_pending):
+            since, last = self._release_pending[joint]
+            mv = self.status.motors.get(joint) if fresh else None
+            if mv is not None and not mv.requested_enable:
+                del self._release_pending[joint]
+                self._release_flagged.discard(joint)
+                self._event("release_confirmed", joint=joint, origin="driver", success=True,
+                            message=f"driver 已確認放掉：{slot_joint(joint)}")
+                continue
+            if now - since > RELEASE_UNCONFIRMED_S and joint not in self._release_flagged:
+                self._release_flagged.add(joint)
+                self._event("release_unconfirmed", joint=joint, origin="GUI", success=False,
+                            message=f"放掉尚未被 driver 確認，持續重送：{slot_joint(joint)}")
+            if now - last >= RELEASE_RESEND_S:
+                self._release_pending[joint] = [since, now]
+                self._send_disable(joint)
+
+    def _send_disable(self, joint: str) -> None:
+        """A re-send of a pending Disable: logs only a driver refusal (no event per re-send)."""
+        def done(ok: bool, message: str) -> None:
+            with self._lock:
+                if not ok or FD_NOT_SENT in message:
+                    self._event("reply", joint=joint, service="/motor/enable(false)", success=False,
+                                message=message, origin="driver")
+
+        self._try_send(self._send_enable, slot_joint(joint), False, done)
+
+    @property
+    def driver_only_enabled(self) -> tuple[str, ...]:
+        """Joints a FRESH /motor_status shows requested_enable True that this GUI does not hold, has not just enabled
+        (1 s grace) and does not have an Enable pending for: the driver is still enabling them."""
+        with self._lock:
+            if not self.status_fresh():
+                return ()
+            now = self.clock()
+            return tuple(j for j, mv in self.status.motors.items()
+                         if mv.requested_enable and j not in self._holds and j != self.pending
+                         and now - self._enabled_at.get(j, -math.inf) > DRIVER_RELEASE_S)
 
     def _fields(self, joint: str, ramp_velocity: float) -> dict:
         h = self._holds[joint]
@@ -493,8 +597,41 @@ class LiveController:
             gui_side = reason == "service unavailable" or reason.startswith("send failed")  # CommandHold's own texts
             self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
                         origin="GUI" if gui_side else "driver")
+            mv = self.status.motors.get(joint) if self.status is not None else None
+            if not gui_side and self.status_fresh() and mv is not None and mv.requested_enable:
+                self._target_refused(joint, reason)           # the driver still enables it: keep the hold
+                return
             self._release_held("保持停止，出力中的關節全部改為只預覽" if len(self._holds) > 1 else
                                "保持停止，該關節改為只預覽")
+
+    def _hold_of_slot(self, slot: str | None) -> JointHold | None:
+        with self._lock:
+            return next((h for j, h in self._holds.items() if slot_joint(j) == slot), None)
+
+    def _accepted(self, owner: JointHold | None, position: float) -> None:
+        """A /motor/set_command reply said success: remember the position of the hold that sent it. A late reply of
+        an old hold (released, enabled again since) is ignored: its owner is no longer in _holds."""
+        with self._lock:
+            if owner is not None and any(h is owner for h in self._holds.values()):
+                owner.p_ok = float(position)
+
+    def _target_refused(self, joint: str, reason: str) -> None:
+        """The driver refused a target of a joint it still enables (call under the lock): fall back to the last
+        accepted position and re-send that; a second refusal within REJECT_REPEAT_S pauses the re-send."""
+        h = self._holds[joint]
+        now = self.clock()
+        repeated = h.last_refused is not None and now - h.last_refused <= REJECT_REPEAT_S
+        h.last_refused = now
+        h.goal = h.p_cmd = h.p_ok
+        h.ramping = False
+        self._event("target_rejected", joint=joint, origin="GUI", success=False,
+                    message=f"目標被拒，保持在上一個被接受的位置：{reason}")
+        if repeated:
+            h.paused = True
+            self._event("hold_paused", joint=joint, origin="GUI", success=False,
+                        message="連續被拒：停止重送，driver 保持原位。重新送出目標或按 Esc")
+            return
+        self.hold.start(slot_joint(joint), self._fields(joint, 0.0))
 
     def _release_joint(self, joint: str, reason: str) -> None:
         self.hold.stop(slot_joint(joint))
@@ -524,6 +661,8 @@ class LiveController:
     def _disable(self, joint: str, reason: str) -> None:
         self.enabled.discard(joint)
         self._event("disable", joint=joint, service="/motor/enable", origin="GUI", success=True, message=reason)
+        now = self.clock()
+        self._release_pending[joint] = [self._release_pending.get(joint, [now])[0], now]   # until the status confirms
 
         def done(ok: bool, message: str) -> None:
             with self._lock:   # the driver answers success even when FD could not go out: show that as a refusal
@@ -536,13 +675,16 @@ class LiveController:
                         origin="GUI")
 
     def release_all(self, reason: str = "釋放（Esc）") -> None:
-        """Esc, page change, window close, stale status: stop every hold, Disable every joint, back to preview."""
+        """Esc, page change, window close, GUI heartbeat: stop every hold, Disable every joint, back to preview.
+        Also every joint the last /motor_status shows as requested_enable (even if this GUI does not hold it)."""
         with self._lock:
             self._gen += 1
             self._leg = None
             was_live = self.live
             self.live = False
-            joints = set(self.enabled) | set(self._holds) | ({self.pending} if self.pending else set())
+            driver_on = {j for j, mv in self.status.motors.items() if mv.requested_enable} if self.status else set()
+            joints = set(self.enabled) | set(self._holds) | driver_on | (
+                {self.pending} if self.pending else set())
             self.hold.stop()
             self._holds.clear()
             self.pending = None

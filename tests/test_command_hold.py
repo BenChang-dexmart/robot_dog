@@ -31,9 +31,12 @@ class FakeTransport:
 
 
 class World:
-    """A MOTION-policy runtime on a fake bus with a simulated clock."""
+    """A MOTION-policy runtime on a fake bus with a simulated clock.
 
-    def __init__(self) -> None:
+    ``runtime_kwargs`` go to MitMotorRuntime (e.g. ``command_timeout_action``); none = the runtime default ("hold").
+    """
+
+    def __init__(self, **runtime_kwargs) -> None:
         self.t = 100.0
         slot6 = MotorConfig(
             slot_index=6, joint_name="FR_calf", motor_id=6, min_position=-1.02, max_position=0.29,
@@ -42,7 +45,7 @@ class World:
         )
         configs = [slot6 if c.slot_index == 6 else c for c in default_motor_configs()]
         self.rt = MitMotorRuntime(configs, backend="socketcan", interface="can0", tx_policy="MOTION",
-                                  clock=lambda: self.t)
+                                  clock=lambda: self.t, **runtime_kwargs)
         self.bus = FakeTransport()
         self.rt._transport = self.bus
         self.rt._transmit_ready = True
@@ -86,9 +89,9 @@ def _hold_for(world: World, *, on_stopped=None) -> CommandHold:
 
 
 def test_single_command_is_disabled_by_driver_after_timeout():
-    """Documents the F1 gap: without a hold, one command lasts only ~0.35 s."""
+    """Documents the F1 gap: without a hold, one command lasts only ~0.35 s (release path)."""
 
-    world = World()
+    world = World(command_timeout_action="release")
     world.rt.apply_command("FR_calf", world.command())
     for _ in range(15):  # 0.30 s
         world.step()
@@ -98,6 +101,27 @@ def test_single_command_is_disabled_by_driver_after_timeout():
         world.step()
     assert not world.requested()
     assert world.bus.sent[-1][1] == FD
+
+
+def test_default_timeout_action_hold_keeps_the_motor_enabled_after_ticks_stop():
+    """Default command_timeout_action="hold": past the command timeout the motor stays requested-enabled and
+    the scheduler keeps sending MIT frames (hold frames), no FD."""
+
+    world = World()
+    hold = _hold_for(world)
+    hold.start("FR_calf", {"joint_name": "FR_calf", "command": world.command()})
+    for i in range(20):
+        world.step()
+        if i % 2 == 0:
+            hold.tick()
+    for _ in range(40):  # no more ticks for 0.80 s, past the 0.35 s command timeout
+        world.step()
+    assert world.requested()
+    assert all(payload != FD for _, payload in world.bus.sent)
+    sent_before = world.mit_frames()
+    for _ in range(10):
+        world.step()
+    assert world.mit_frames() > sent_before
 
 
 def test_hold_keeps_the_motor_enabled_and_streaming():
@@ -114,9 +138,9 @@ def test_hold_keeps_the_motor_enabled_and_streaming():
 
 
 def test_losing_the_hold_disables_the_motor_within_the_timeout():
-    """GUI/SSH loss: ticks stop, so the driver disables and sends FD."""
+    """GUI/SSH loss: ticks stop, so the driver disables and sends FD (release path)."""
 
-    world = World()
+    world = World(command_timeout_action="release")
     hold = _hold_for(world)
     hold.start("FR_calf", {"joint_name": "FR_calf", "command": world.command()})
     for i in range(20):

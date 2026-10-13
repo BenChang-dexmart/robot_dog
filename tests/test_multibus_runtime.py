@@ -178,7 +178,7 @@ def test_snapshots_cover_twelve_slots_once_with_owner_records():
 
 # ----------------------------------------------------------------- timeouts
 def test_command_timeout_disables_only_the_stale_motor():
-    world = World()
+    world = World(command_timeout_action="release")
     world.rt.apply_command("FR_calf", world.command())
     world.rt.apply_command("RR_calf", world.command())
     for i in range(30):  # 0.6 s; refresh only the rear command
@@ -189,6 +189,28 @@ def test_command_timeout_disables_only_the_stale_motor():
     assert world.requested("RR_calf")
     assert world.bus["front"].sent[-1][1] == FD
     assert world.bus["rear"].sent[-1][1] != FD
+
+
+def test_command_timeout_holds_only_the_stale_motor_on_its_own_bus():
+    world = World()
+    world.rt.apply_command("FR_calf", world.command())
+    world.rt.apply_command("RR_calf", world.command())
+    for i in range(30):  # 0.6 s; refresh only the front command
+        world.step()
+        if i % 2 == 0:
+            world.rt.apply_command("FR_calf", world.command())
+    assert world.requested("FR_calf")
+    assert world.requested("RR_calf")
+    assert world.bus["rear"].sent[-1][1] != FD          # held, not released
+    assert world.bus["front"].sent[-1][1] != FD
+    assert set(world.rt.command_holds()) == {"RR_calf"}
+
+
+def test_command_timeout_action_reaches_every_bus_runtime():
+    assert {r.command_timeout_action for r in World().rt.buses.values()} == {"hold"}
+    release = World(command_timeout_action="release")
+    assert {r.command_timeout_action for r in release.rt.buses.values()} == {"release"}
+    assert release.rt.command_timeout_action == "release"
 
 
 # -------------------------------------------------------------------- E-stop

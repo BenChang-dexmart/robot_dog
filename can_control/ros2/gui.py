@@ -49,9 +49,12 @@ from sensor_msgs.msg import Imu, JointState
 
 from .command_hold import CommandHold
 
-# The driver disables a motor whose command is older than command_timeout_sec
-# (0.35 s), so a held command is re-sent well inside that window.
+# A held command is re-sent well inside the driver's command_timeout_sec (0.35 s). The driver's default
+# command_timeout_action "hold" keeps a joint under torque after a stale command, so this GUI releases a joint
+# itself with /motor/enable false (bridge.release_joint) when it stops commanding it.
 HOLD_RESEND_PERIOD_S = 0.05
+# A one-shot Apply (no hold) is released after the old driver timeout, as the driver did before "hold" became the default.
+ONE_SHOT_RELEASE_S = 0.35
 
 
 ZH = {
@@ -391,11 +394,12 @@ class RosGuiBridge(Node):
             setattr(request.command, key, value)
         return request
 
-    def set_command(self, fields: dict) -> None:
+    def set_command(self, fields: dict) -> bool:
         if not self.command_client.service_is_ready():
             self.signals.service_result.emit("command", False, ZH["Service unavailable"])
-            return
+            return False
         self._watch("command", self.command_client.call_async(self._command_request(fields)))
+        return True
 
     def start_hold(self, fields: dict) -> None:
         """Re-send this command at 20 Hz until stop_hold, a rejection or a lost service."""
@@ -428,6 +432,21 @@ class RosGuiBridge(Node):
 
     def _hold_stopped(self, joint: str, reason: str) -> None:
         self.signals.service_result.emit("hold", False, f"{joint}: hold released — {reason}")
+        self.release_joint(joint)
+
+    def holding(self) -> tuple[str, ...]:
+        return self._hold.holding()
+
+    def release_joint(self, joint: str) -> None:
+        """Explicit Disable for a joint this GUI stopped commanding. Never blocks; a missing service is reported."""
+
+        if not self.enable_client.service_is_ready():
+            self.signals.service_result.emit("enable", False, ZH["Service unavailable"])
+            return
+        request = SetMotorEnable.Request()
+        request.joint_name = joint
+        request.enable = False
+        self._watch("enable", self.enable_client.call_async(request))
 
     def set_estop(self, stop: bool) -> None:
         if stop:
@@ -486,6 +505,11 @@ class RosCommissioningWindow(QMainWindow):
         self.detected_data: dict[int, dict] = {}
         self._latest_motor_status: dict | None = None
         self.joint_data: dict[str, tuple[float, float, float]] = {}
+        # One-shot Apply: releases its joint ONE_SHOT_RELEASE_S later unless a hold or a newer Apply takes over.
+        self._one_shot_timer = QTimer(self)
+        self._one_shot_timer.setSingleShot(True)
+        self._one_shot_timer.timeout.connect(self._one_shot_expired)
+        self._one_shot_joint: str | None = None
         self.diagnostic_data: dict[str, dict] = {}
         self.imu_data: dict | None = None
         self.euler_data = None
@@ -1226,8 +1250,27 @@ class RosCommissioningWindow(QMainWindow):
         if fields is None:
             return
         # While a hold is active, Apply replaces the held target; otherwise it is one-shot.
-        if not self.bridge.update_hold(fields):
-            self.bridge.set_command(fields)
+        if self.bridge.update_hold(fields):
+            return
+        joint = fields["joint_name"]
+        if self._one_shot_joint is not None and self._one_shot_joint != joint:
+            self._end_one_shot(release=True)
+        if self.bridge.set_command(fields):
+            self._one_shot_joint = joint
+            self._one_shot_timer.start(int(ONE_SHOT_RELEASE_S * 1000))
+
+    def _one_shot_expired(self) -> None:
+        joint, self._one_shot_joint = self._one_shot_joint, None
+        if joint is not None:
+            self.bridge.release_joint(joint)
+
+    def _end_one_shot(self, *, release: bool) -> None:
+        """Cancel the pending one-shot release; release its joint now only when asked."""
+
+        self._one_shot_timer.stop()
+        joint, self._one_shot_joint = self._one_shot_joint, None
+        if joint is not None and release:
+            self.bridge.release_joint(joint)
 
     def _toggle_hold(self, checked: bool) -> None:
         motor = self.motor_data.get(self.selected_slot)
@@ -1235,6 +1278,7 @@ class RosCommissioningWindow(QMainWindow):
             return
         if not checked:
             self.bridge.stop_hold(motor["joint"])
+            self.bridge.release_joint(motor["joint"])
             return
         fields = self._command_fields()
         if fields is None or fields["mode"] == MotorCommand.DISABLED:
@@ -1242,6 +1286,7 @@ class RosCommissioningWindow(QMainWindow):
             self.hold_button.setChecked(False)
             self.hold_button.blockSignals(False)
             return
+        self._end_one_shot(release=self._one_shot_joint not in (None, fields["joint_name"]))
         self.bridge.start_hold(fields)
 
     def _command_fields(self) -> dict | None:
@@ -1333,7 +1378,11 @@ class RosCommissioningWindow(QMainWindow):
         self._refresh_imu()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._end_one_shot(release=True)
+        held = self.bridge.holding()
         self.bridge.stop_hold()
+        for joint in held:   # non-blocking; a missing service is only reported
+            self.bridge.release_joint(joint)
         event.accept()
 
     @staticmethod

@@ -20,10 +20,10 @@ class Clock:
         return self.t
 
 
-def motor(slot, name, p, member=True):
+def motor(slot, name, p, member=True, requested=False):
     return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=member, state="ONLINE",
                      online=True, feedback_valid=True, feedback_stale=False, feedback_age=0.02,
-                     requested_enable=False, fault=False, error_code=0, error_text="", position=p,
+                     requested_enable=requested, fault=False, error_code=0, error_text="", position=p,
                      min_position=-0.5, max_position=0.5, max_velocity=1.0, max_kp=20.0, max_kd=2.0, max_torque=3.0,
                      mapping_confirmed=member, calibrated=member, direction=1 if member else None,
                      zero_offset=0.0 if member else None)
@@ -58,7 +58,8 @@ class Rig:
         status = DriverStatus(received=self.clock.t, stamp=0.0, backend="ROS", interface="can1", tx_policy="MOTION",
                               tx_authorized=True, operstate="up", bus_state="ERROR-ACTIVE", bitrate=1000000,
                               estop=False, scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
-        status.motors = {j: motor(i + 1, j.removesuffix("_joint"), self.p[j], self.member[j])
+        # the driver enables what the GUI holds (requested_enable mirrors the holds)
+        status.motors = {j: motor(i + 1, j.removesuffix("_joint"), self.p[j], self.member[j], j in self.c.held)
                          for i, j in enumerate((HIP, THIGH, CALF))}
         self.c.observe(status)
 

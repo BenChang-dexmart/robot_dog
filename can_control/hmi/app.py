@@ -1993,10 +1993,18 @@ class MainWindow(QMainWindow):
             top.system.set(f"{'系統正常' if all_ok else '其餘正常'}・{where}", "neutral", "check" if all_ok else None)
             top.system.setToolTip("\n".join(f"{chip._text}" for chip, good in ok.items() if good))
         top.system.setVisible(any(ok.values()))
-        self.live_banner.setVisible(c.live)
-        self.live_banner.msg.setText(
-            ("即時模式：按「送出並保持」會送 Raw MIT 命令，位置每秒最多 15° 跟上。" if self.page == "advanced" else
-             "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 釋放　F12 急停")
+        # the driver enables these, this GUI does not hold them (e.g. after a restart); pose mode holds its own joints
+        only = () if self.pose.active else c.driver_only_enabled
+        self.live_banner.setVisible(c.live or bool(only))
+        if c.link_lost:   # /motor_status stale: targets stop, the driver holds, the GUI sends no Disable
+            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。Esc 仍會送放掉；筆電連不上時用實體急停")
+        elif only:
+            self.live_banner.msg.setText(f"driver 仍在出力但這個 GUI 沒有在控制：{'、'.join(slot_joint(j) for j in only)}。"
+                                         "按 Esc 送放掉；送不到時用實體急停")
+        else:
+            self.live_banner.msg.setText(
+                ("即時模式：按「送出並保持」會送 Raw MIT 命令，位置每秒最多 15° 跟上。" if self.page == "advanced" else
+                 "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 釋放　F12 急停")
         self.estop_banner.setVisible(fresh and s.estop)
         self.pose_strip.setVisible(pz.active)
         rel = top.release

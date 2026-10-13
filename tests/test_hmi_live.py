@@ -19,11 +19,11 @@ class Clock:
 J, H = "FR_calf_joint", "FR_hip_joint"
 
 
-def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False):
+def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False, requested=False):
     """``member``: commissioned and calibrated (model.why_not_member is None), so it may hold next to other joints."""
     return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=slot == 6 or member,
                      state="ONLINE", online=fresh, feedback_valid=fresh, feedback_stale=False, feedback_age=0.02,
-                     requested_enable=False, fault=False, error_code=0, error_text="", position=p if fresh else None,
+                     requested_enable=requested, fault=False, error_code=0, error_text="", position=p if fresh else None,
                      min_position=-1.02, max_position=0.29, max_velocity=max_velocity, max_kp=20.0, max_kd=2.0,
                      max_torque=3.0, mapping_confirmed=member, calibrated=member, direction=1 if member else None,
                      zero_offset=0.0 if member else None)
@@ -39,6 +39,9 @@ class Rig:
         self.auto, self.enable_ok, self.command_ok = auto, enable_ok, command_ok
         self.up = True
         self.release_msg = None   # reply text for Disable / E-stop when set (the driver's "FD 未送出" case)
+        self.reject_when = None   # fields -> True: that /motor/set_command is refused (position limit / step)
+        self.lost_disable = False  # a Disable is accepted by the transport but never reaches the driver (no reply)
+        self.requested_override = None   # driver's requested_enable for every joint; None = True while held
         self.c = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
         self.feed()
 
@@ -51,6 +54,8 @@ class Rig:
     def _enable(self, joint, on, cb):
         if not self.up:
             return False
+        if not on and self.lost_disable:
+            return True
         self.enables.append((joint, on))
         msg = "Enable requested" if self.enable_ok else "motor slot is disabled in config"
         self._reply(cb, self.enable_ok or not on, self.release_msg if (not on and self.release_msg) else msg)
@@ -60,7 +65,8 @@ class Rig:
         if not self.up:
             return False
         self.commands.append(fields)
-        self._reply(cb, self.command_ok, "Command validated" if self.command_ok else "position safety limit exceeded")
+        refused = not self.command_ok or (self.reject_when is not None and self.reject_when(fields))
+        self._reply(cb, not refused, "position safety limit exceeded" if refused else "Command validated")
         return True
 
     def _estop(self, stop, cb):
@@ -72,8 +78,11 @@ class Rig:
         status = DriverStatus(received=self.clock.t, stamp=0.0, backend="MOCK", interface="", tx_policy="RX_ONLY",
                               tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
                               scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
-        status.motors = {J: motor(6, "FR_calf", p, fresh, member=self.members, **kw),
-                         H: motor(4, "FR_hip", hip_p, hip_fresh, member=self.members)}
+        def requested(j):
+            return j in self.c.held if self.requested_override is None else self.requested_override
+
+        status.motors = {J: motor(6, "FR_calf", p, fresh, member=self.members, requested=requested(J), **kw),
+                         H: motor(4, "FR_hip", hip_p, hip_fresh, member=self.members, requested=requested(H))}
         self.c.observe(status)
 
     def step(self, n=1):
@@ -192,7 +201,8 @@ def test_feedback_loss_of_one_joint_releases_every_held_joint():
     assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
 
 
-def test_rejected_command_of_one_joint_releases_every_held_joint():
+def test_rejected_command_of_one_joint_does_not_release_while_the_driver_holds_it():
+    # changed 2026-10-13: a refused target with requested_enable True keeps the joint; no Disable, the other joint too
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     base = r._command
@@ -206,8 +216,9 @@ def test_rejected_command_of_one_joint_releases_every_held_joint():
 
     r.c.hold._send = reject_hip
     r.step(1)
-    assert r.c.held == () and r.c.rejected[H] == "position safety limit exceeded"
-    assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+    assert r.c.held == (J, H) and r.c.rejected[H] == "position safety limit exceeded"
+    assert r.c.joint(H).paused                          # the reverted target is refused again: 2 refusals in 1 s
+    assert ("FR_calf", False) not in r.enables and ("FR_hip", False) not in r.enables
 
 
 def test_release_one_joint_keeps_the_others_holding():
@@ -280,12 +291,80 @@ def test_lost_service_releases_and_reports_gui_origin():
     assert any(e["origin"] == "GUI" and "service" in e["message"] for e in r.events)
 
 
-def test_stale_status_releases_everything():
+def test_stale_status_keeps_the_hold_and_sends_no_disable():
+    # operator 2026-10-13: a stale /motor_status only stops the targets; the driver holds, the GUI sends no Disable
+    r = Rig().live_and_hold()
+    n_enables = len(r.enables)
+    r.clock.t += 0.6
+    r.c.tick()
+    r.c.tick()
+    assert r.c.live and r.c.held == (J,) and r.c.hold.holding()
+    assert r.c.link_lost
+    assert len(r.enables) == n_enables                  # no Disable (no FD) during the link loss
+    assert [e["event"] for e in r.events].count("link_lost") == 1
+    assert not any(e["event"] == "release" for e in r.events)
+
+
+def test_fresh_status_after_link_loss_restores_and_resumes_sending():
     r = Rig().live_and_hold()
     r.clock.t += 0.6
     r.c.tick()
-    assert not r.c.live and r.c.held == ()
+    assert r.c.link_lost
+    r.feed()                                            # status fresh again
+    n = len(r.commands)
+    r.step(2)
+    assert not r.c.link_lost
+    assert r.c.held == (J,) and r.c.live
+    assert len(r.commands) > n and r.commands[-1]["joint_name"] == "FR_calf"
+    names = [e["event"] for e in r.events]
+    assert names.count("link_lost") == 1 and names.count("link_restored") == 1
+
+
+def test_esc_during_link_loss_still_disables():
+    r = Rig().live_and_hold()
+    r.clock.t += 0.6
+    r.c.tick()
+    r.c.release_all()
     assert r.enables[-1] == ("FR_calf", False)
+    assert not r.c.live and r.c.held == () and not r.c.hold.holding()
+
+
+def test_lost_motor_feedback_with_fresh_status_still_releases():
+    r = Rig().live_and_hold()
+    r.feed(fresh=False)                                 # status fresh, the joint's own feedback lost
+    r.c.tick()
+    assert r.c.held == () and not r.c.link_lost
+    assert r.enables[-1] == ("FR_calf", False)
+
+
+def test_ramp_does_not_run_ahead_while_replies_are_stalled():
+    r = Rig().live_and_hold()
+    assert r.c.commit(J, 0.6, final=True) is None       # raw goal 0.2 = 0.6 rad (34 deg) ahead of the -0.4 start
+    r.step(3)
+    before = r.c.joint(J).p_cmd
+    last_accepted = r.commands[-1]["position"]
+    assert last_accepted == pytest.approx(before)
+    r.auto = False                                       # the driver's replies stop for 1.0 s of fake time
+    n = len(r.commands)
+    r.step(1)                                            # first stalled request: the one step it may still take
+    frozen = r.c.joint(J).p_cmd
+    r.step(20)
+    assert r.c.joint(J).p_cmd == pytest.approx(frozen)   # not advanced while awaiting
+    assert r.c.held == (J,)
+    r.auto = True
+    for cb, ok, msg in r.waiting:                        # the stalled replies arrive now
+        cb(ok, msg)
+    r.waiting.clear()
+    r.step(1)
+    calf = [c["position"] for c in r.commands[n:] if c["joint_name"] == "FR_calf"]
+    assert calf
+    prev = last_accepted
+    for p in calf:
+        assert abs(p - prev) <= math.radians(10.0) + 1e-9
+        prev = p
+    r.step(200)
+    assert r.c.held == (J,) and ("FR_calf", False) not in r.enables
+    assert r.c.joint(J).p_cmd == pytest.approx(0.2)
 
 
 def test_feedback_gap_drops_anchor_and_releases_joint():
@@ -390,6 +469,183 @@ def test_enable_reply_timeout_disables():
     cb, ok, msg = r.waiting.pop(0)                      # late success is undone too
     cb(ok, msg)
     assert r.c.held == () and r.enables[-1] == ("FR_calf", False)
+
+
+def test_refused_target_keeps_the_joint_at_its_last_accepted_position():
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    assert r.c.commit(J, 0.6, final=True) is None       # raw goal 0.2: the ramp is under way
+    r.step(3)                                           # accepted positions
+    p_ok = r.c.joint(J).p_ok
+    assert p_ok == pytest.approx(r.c.joint(J).p_cmd)
+    hip_goal = r.c.joint(H).goal
+    r.reject_when = lambda f: f["joint_name"] == "FR_calf" and f["position"] > p_ok + 1e-9
+    n = len(r.commands)
+    r.step(1)                                           # the next ramp step is refused once
+    h = r.c.joint(J)
+    assert h is not None and r.c.held == (J, H)
+    assert ("FR_calf", False) not in r.enables and ("FR_hip", False) not in r.enables
+    assert h.goal == pytest.approx(p_ok) and h.p_cmd == pytest.approx(p_ok)
+    calf_cmds = [c for c in r.commands if c["joint_name"] == "FR_calf"]
+    assert calf_cmds[-1]["position"] == pytest.approx(p_ok)   # the re-sent request carries the accepted position
+    assert r.c.rejected[J] == "position safety limit exceeded"
+    assert [e["event"] for e in r.events].count("target_rejected") == 1
+    assert r.c.joint(H).goal == pytest.approx(hip_goal) and not r.c.joint(H).paused   # other joint untouched
+    assert any(c["joint_name"] == "FR_hip" for c in r.commands[n:])   # the other joint keeps being re-sent
+
+
+def test_two_refusals_within_one_second_pause_the_resend_and_the_next_target_resumes_from_p_ok():
+    r = Rig().live_and_hold()
+    r.step(3)
+    p_ok = r.c.joint(J).p_ok
+    r.reject_when = lambda f: f["joint_name"] == "FR_calf"   # the reverted position is refused too
+    r.step(1)                                           # refused, reverted to p_ok, the re-sent p_ok refused too
+    h = r.c.joint(J)
+    assert r.c.held == (J,) and h.paused
+    assert ("FR_calf", False) not in r.enables
+    events = [e["event"] for e in r.events]
+    assert events.count("hold_paused") == 1
+    assert events.count("target_rejected") == 2
+    n = len(r.commands)
+    r.step(10)                                          # paused: no re-send for this joint
+    assert len(r.commands) == n
+    assert r.c.held == (J,) and ("FR_calf", False) not in r.enables
+    r.reject_when = None                                # the operator sends a new target
+    assert r.c.commit(J, 0.6, final=True) is None
+    h = r.c.joint(J)
+    assert not h.paused and h.p_cmd == pytest.approx(p_ok)
+    assert r.commands[-1]["joint_name"] == "FR_calf" and r.commands[-1]["position"] == pytest.approx(p_ok)
+    r.step(5)
+    assert r.c.joint(J).p_cmd > p_ok and r.c.held == (J,)
+
+
+def test_refused_target_while_driver_released_the_joint_still_releases():
+    r = Rig().live_and_hold()
+    r.requested_override = False                        # the driver reports requested_enable False
+    r.reject_when = lambda f: True
+    r.step(1)
+    assert r.c.held == () and ("FR_calf", False) in r.enables
+
+
+def test_refused_target_while_status_is_stale_releases():
+    r = Rig().live_and_hold()
+
+    def refuse_and_let_status_age(fields):
+        r.clock.t += 0.6                                # status is stale when the refusal arrives
+        return True
+
+    r.reject_when = refuse_and_let_status_age
+    r.step(1)
+    assert r.c.held == () and ("FR_calf", False) in r.enables
+
+
+def test_held_joint_the_driver_released_for_more_than_one_second_is_released_on_the_gui_side():
+    r = Rig().live_and_hold()
+    r.requested_override = False
+    r.step(10)                                          # 0.5 s: within the grace, still held
+    assert r.c.held == (J,)
+    r.step(25)                                          # > 1.0 s without requested_enable
+    assert r.c.held == () and ("FR_calf", False) in r.enables
+    assert any(e["event"] == "disable" and "driver 已放掉" in e["message"] for e in r.events)
+
+
+def test_requested_enable_false_within_one_second_after_enable_is_not_released():
+    r = Rig().live_and_hold()
+    r.requested_override = False
+    r.step(15)                                          # 0.75 s after the hold was created
+    assert r.c.held == (J,) and ("FR_calf", False) not in r.enables
+
+
+def test_disable_not_issued_is_resent_until_the_driver_confirms():
+    r = Rig().live_and_hold()
+    r.requested_override = True                         # the driver still enables the joint
+    r.up = False
+    r.c.release_all()                                   # Esc: service not ready, nothing goes out
+    assert ("FR_calf", False) not in r.enables
+    r.up = True
+    r.step(9)                                           # 0.45 s: not yet
+    assert ("FR_calf", False) not in r.enables
+    r.step(2)                                           # >= 0.5 s: re-sent
+    assert ("FR_calf", False) in r.enables
+    r.step(25)                                          # still requested_enable True after > 1.0 s
+    names = [e["event"] for e in r.events]
+    assert names.count("release_unconfirmed") == 1 and "release_confirmed" not in names
+    r.requested_override = False                        # the driver confirms the release
+    r.step(1)
+    names = [e["event"] for e in r.events]
+    assert names.count("release_confirmed") == 1 and names.count("release_unconfirmed") == 1
+    n = r.enables.count(("FR_calf", False))
+    r.step(20)
+    assert r.enables.count(("FR_calf", False)) == n     # confirmed: no more Disable
+
+
+def test_esc_during_link_loss_with_a_lost_disable_is_resent_and_a_second_esc_still_disables():
+    r = Rig().live_and_hold()
+    r.requested_override = True
+    r.clock.t += 0.6
+    r.c.tick()                                          # link lost
+    assert r.c.link_lost
+    r.lost_disable = True
+    r.c.release_all()                                   # Esc: this Disable never reaches the driver
+    assert ("FR_calf", False) not in r.enables
+    r.lost_disable = False
+    r.step(12)                                          # link back, the driver still enables the joint
+    assert ("FR_calf", False) in r.enables              # re-sent by the pending release
+    assert r.c.held == ()
+    n = r.enables.count(("FR_calf", False))
+    r.c.release_all()                                   # second Esc: _holds is empty
+    assert r.enables.count(("FR_calf", False)) == n + 1
+
+
+def test_release_all_disables_a_joint_the_driver_enables_without_a_gui_hold():
+    r = Rig()
+    r.requested_override = True
+    r.feed()
+    r.c.release_all()
+    assert ("FR_calf", False) in r.enables
+
+
+def test_driver_only_enabled_lists_such_joints_but_not_held_or_just_enabled_ones():
+    r = Rig(members=True).live_and_hold()               # J held
+    r.c.confirm_enable(H)                               # H held ...
+    r.c.release_joint(H)                                # ... and released at once (within the 1 s grace)
+    r.requested_override = True
+    r.feed()
+    assert r.c.driver_only_enabled == ()
+    r.step(25)                                          # 1.25 s later: H is still enabled by the driver, not by the GUI
+    assert r.c.driver_only_enabled == (H,)
+
+
+def test_re_enable_of_a_pending_release_sends_no_further_disable():
+    r = Rig().live_and_hold()
+    r.requested_override = True
+    r.up = False
+    r.c.release_all()                                   # Disable not issued: pending
+    r.up = True
+    assert r.c.enter_live("sync") is None
+    assert r.c.confirm_enable(J) is None                # the operator enables the joint again
+    n = r.enables.count(("FR_calf", False))
+    r.step(20)
+    assert r.enables.count(("FR_calf", False)) == n
+    assert r.c.held == (J,)
+
+
+def test_late_reply_of_an_old_hold_does_not_change_p_ok_of_the_new_hold():
+    r = Rig().live_and_hold()
+    assert r.c.commit(J, 0.6, final=True) is None
+    r.auto = False
+    r.step(3)                                           # requests of the old hold stay unanswered
+    old = list(r.waiting)
+    r.waiting.clear()
+    r.auto = True
+    r.c.release_all()                                   # Esc
+    r.feed(p=-0.2)
+    assert r.c.enter_live("sync") is None
+    assert r.c.confirm_enable(J) is None                # new hold starts at -0.2
+    assert r.c.joint(J).p_ok == pytest.approx(-0.2)
+    for cb, ok, msg in old:                             # late success replies of the old hold (positions ~ -0.36)
+        cb(ok, msg)
+    assert r.c.joint(J).p_ok == pytest.approx(-0.2)
 
 
 def test_frozen_gui_releases_the_hold():

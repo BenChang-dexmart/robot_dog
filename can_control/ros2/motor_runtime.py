@@ -75,6 +75,7 @@ class MitMotorRuntime:
         control_rate_hz: float = 50.0,
         feedback_timeout_s: float = 0.35,
         command_timeout_s: float = 0.35,
+        command_timeout_action: str = "hold",
         tx_policy: str | None = None,
         keepalive_hz: float = 5.0,
         max_position_step_rad: float = math.radians(10.0),
@@ -83,6 +84,8 @@ class MitMotorRuntime:
     ) -> None:
         if backend not in {"mock", "socketcan"}:
             raise MotorRuntimeError("backend must be 'mock' or 'socketcan'")
+        if not isinstance(command_timeout_action, str) or command_timeout_action not in {"hold", "release"}:
+            raise MotorRuntimeError("command_timeout_action must be 'hold' or 'release'")
         for label, value in (("control_rate_hz", control_rate_hz),
                              ("feedback_timeout_s", feedback_timeout_s),
                              ("command_timeout_s", command_timeout_s)):
@@ -111,6 +114,9 @@ class MitMotorRuntime:
         self.control_rate_hz = float(control_rate_hz)
         self.feedback_timeout_s = float(feedback_timeout_s)
         self.command_timeout_s = float(command_timeout_s)
+        # "hold": a stale POSITION/RAW_MIT command keeps the last sent position with torque (no time limit);
+        # "release": a stale command disables the slot (FD), the pre-2026-10-13 behaviour.
+        self.command_timeout_action = command_timeout_action
         self.keepalive_hz = float(keepalive_hz)
         self.max_position_step_rad = float(max_position_step_rad)
         self._clock = clock
@@ -137,8 +143,10 @@ class MitMotorRuntime:
         self._safe_poll_stop = threading.Event()
         self._safe_poll_active = False
         self._command_updated: dict[int, float] = {}
+        self._command_hold: dict[int, float] = {}   # slot -> when its command went stale, while it is held
         self._last_keepalive: dict[int, float] = {}
         self._last_sent_position: dict[int, float] = {}   # per slot: p of the last MIT frame that went out (step limit)
+        self._position_sent: set[int] = set()   # slots whose last frame was POSITION/RAW_MIT: only these may be held
         self._scheduler_faults = 0
         self._last_disabled: set[int] = set()
         self._fd_pending: set[int] = set()   # FD that failed to go out; retried by the scheduler
@@ -356,6 +364,7 @@ class MitMotorRuntime:
                     raise MotorRuntimeError(f"Enable request failed: {exc}") from exc
                 self._last_keepalive[record.config.slot_index] = self._clock()
             self._last_sent_position.pop(record.config.slot_index, None)   # a new Enable starts from the feedback
+            self._position_sent.discard(record.config.slot_index)
             record.command = MotorCommand()
             self._command_updated.pop(record.config.slot_index, None)
             self._last_disabled.discard(record.config.motor_id)
@@ -435,7 +444,19 @@ class MitMotorRuntime:
             except MotorManagerError as exc:
                 raise MotorRuntimeError(str(exc)) from exc
             self._command_updated[record.config.slot_index] = self._clock()
+            self._command_hold.pop(record.config.slot_index, None)
             self._last_disabled.discard(record.config.motor_id)
+
+    def command_holds(self) -> dict[str, float]:
+        """joint_name -> seconds since its command went stale, for slots holding position (command_timeout_action)."""
+
+        now = self._clock()
+        with self._lock:
+            return {
+                r.config.joint_name: now - self._command_hold[r.config.slot_index]
+                for r in self.manager.records.values()
+                if r.config.slot_index in self._command_hold and r.config.slot_index in self._command_updated
+            }
 
     def _check_position_step_locked(self, record: MotorRecord, command: MotorCommand) -> None:
         """A staged position target may move at most ``max_position_step_rad`` from the previous one (audit #6).
@@ -695,7 +716,7 @@ class MitMotorRuntime:
                     self._keepalive_locked(record, timestamp)
                     continue
                 updated = self._command_updated.get(config.slot_index)
-                if updated is None or timestamp - updated > self.command_timeout_s:
+                if updated is None:   # enabled with a target but no staging time: never hold a pre-Enable command
                     self._disable_record_locked(record)
                     continue
                 if (
@@ -707,7 +728,24 @@ class MitMotorRuntime:
                 ):
                     self._disable_record_locked(record)
                     continue
+                stale = timestamp - updated > self.command_timeout_s
+                # Hold only a stiff POSITION/RAW_MIT target that the drive has already received a position for.
+                if stale and not (
+                    self.command_timeout_action == "hold"
+                    and command.mode in {ControlMode.POSITION, ControlMode.RAW_MIT}
+                    and command.kp > 0
+                    and config.slot_index in self._position_sent
+                ):
+                    self._disable_record_locked(record)
+                    continue
                 try:
+                    if stale:
+                        # Hold frame built here, not the staged command (its velocity or feed-forward torque may be a ramp).
+                        self._command_hold.setdefault(config.slot_index, updated + self.command_timeout_s)
+                        command = replace(command, position=self._last_sent_position[config.slot_index],
+                                          velocity=0.0, torque_ff=0.0)
+                    else:
+                        self._command_hold.pop(config.slot_index, None)
                     self.manager.apply_command(config.slot_index, command)
                     limits = config.mit_limits
                     if limits is None:
@@ -721,6 +759,10 @@ class MitMotorRuntime:
                     ), motor_id=motor_id, limits=limits)
                     self._send_locked(motor_id, payload)
                     self._last_sent_position[config.slot_index] = float(command.position)
+                    if command.mode in {ControlMode.POSITION, ControlMode.RAW_MIT}:
+                        self._position_sent.add(config.slot_index)
+                    else:   # a VELOCITY frame's position field is not a held position: no hold after it
+                        self._position_sent.discard(config.slot_index)
                 except Exception:
                     # Contained per slot: this motor is disabled (best-effort FD) and counted in
                     # scheduler_faults; the remaining slots still get their frame this cycle.
@@ -1013,6 +1055,8 @@ class MitMotorRuntime:
         motor_id = record.config.motor_id
         self.manager.request_disable(record.config.slot_index)
         self._command_updated.pop(record.config.slot_index, None)
+        self._command_hold.pop(record.config.slot_index, None)
+        self._position_sent.discard(record.config.slot_index)
         if motor_id is not None:
             self._send_exit_locked(motor_id)
 

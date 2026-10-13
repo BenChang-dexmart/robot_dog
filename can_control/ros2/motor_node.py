@@ -76,6 +76,8 @@ class MotorDriverNode(Node):
         self.declare_parameter("control_rate_hz", 50.0)
         self.declare_parameter("feedback_timeout_sec", 0.35)
         self.declare_parameter("command_timeout_sec", 0.35)
+        # "hold": a stale POSITION/RAW_MIT command holds the last position with torque; "release": FD (old behaviour).
+        self.declare_parameter("command_timeout_action", "hold")
         self.declare_parameter("joint_config_path", str(default_motor_config_path()))
         self.declare_parameter("publish_rate_hz", 50.0)
         self.declare_parameter("diagnostic_rate_hz", 1.0)
@@ -93,6 +95,7 @@ class MotorDriverNode(Node):
         rate = float(self.get_parameter("control_rate_hz").value)
         feedback_timeout = float(self.get_parameter("feedback_timeout_sec").value)
         command_timeout = float(self.get_parameter("command_timeout_sec").value)
+        command_timeout_action = str(self.get_parameter("command_timeout_action").value)   # exact match, like tx_policy
         config_path = Path(str(self.get_parameter("joint_config_path").value)).expanduser()
         publish_rate = float(self.get_parameter("publish_rate_hz").value)
         diagnostic_rate = float(self.get_parameter("diagnostic_rate_hz").value)
@@ -113,11 +116,14 @@ class MotorDriverNode(Node):
             raise ValueError("set either motor_can_interface or motor_can_interfaces, not both")
         if bus_fault_policy not in BUS_FAULT_POLICIES:
             raise ValueError(f"bus_fault_policy must be one of {BUS_FAULT_POLICIES}")
+        if command_timeout_action not in {"hold", "release"}:
+            raise ValueError("command_timeout_action must be 'hold' or 'release'")
         # Every parameter is read exactly once, here. A later `ros2 param set` would be silently ignored,
         # and a runtime change of motor_tx_policy must never look as if it took effect, so freeze them.
         for name in (
             "backend", "motor_can_interface", "motor_can_interfaces", "bus_fault_policy", "motor_can_bitrate",
             "motor_tx_policy", "control_rate_hz", "feedback_timeout_sec", "command_timeout_sec",
+            "command_timeout_action",
             "joint_config_path", "publish_rate_hz", "diagnostic_rate_hz", "enable_keepalive_hz",
             "max_position_step_rad",
         ):
@@ -136,6 +142,7 @@ class MotorDriverNode(Node):
         self._interface_error = ""
         self._bus_health_notes: dict[str, str] = {}
         self._command_rejections = 0
+        self._holding: dict[str, float] = {}   # joint -> monotonic time its command hold started (logging only)
         self._mock_phase = 0
         self._shutdown_called = False
         self._connected = False   # True once runtime.start() has opened the bus(es); see _try_connect
@@ -149,6 +156,7 @@ class MotorDriverNode(Node):
                 control_rate_hz=rate,
                 feedback_timeout_s=feedback_timeout,
                 command_timeout_s=command_timeout,
+                command_timeout_action=command_timeout_action,
                 tx_policy=tx_policy,
                 bus_fault_policy=bus_fault_policy,
                 keepalive_hz=keepalive_hz,
@@ -162,6 +170,7 @@ class MotorDriverNode(Node):
                 control_rate_hz=rate,
                 feedback_timeout_s=feedback_timeout,
                 command_timeout_s=command_timeout,
+                command_timeout_action=command_timeout_action,
                 tx_policy=tx_policy,
                 keepalive_hz=keepalive_hz,
                 max_position_step_rad=max_step,
@@ -527,7 +536,36 @@ class MotorDriverNode(Node):
             response.message = str(exc)
         return response
 
+    def _log_command_holds(self) -> None:
+        """WARN once when a joint starts holding on a stale command, INFO once when it leaves the hold."""
+
+        holds = self.runtime.command_holds()
+        if not holds and not self._holding:
+            return
+        now = time.monotonic()
+        records = {r.config.joint_name: r for r in self.runtime.snapshots()}
+        for joint, since in holds.items():
+            if joint in self._holding:
+                continue
+            self._holding[joint] = now
+            position = records[joint].command.position if joint in records else None
+            p_text = "unknown" if position is None else f"{position:.4f} rad"
+            self.get_logger().warning(
+                f"command stale: {joint} holding position at p={p_text} "
+                f"(no command for {since + self.runtime.command_timeout_s:.2f} s)")
+        for joint in sorted(set(self._holding) - set(holds)):
+            started = self._holding.pop(joint)
+            record = records.get(joint)
+            if record is not None and not record.state.requested_enable:
+                self.get_logger().info(f"{joint} left hold: disabled after {now - started:.2f} s")
+            else:
+                self.get_logger().info(f"command resumed for {joint} after {now - started:.2f} s")
+
     def _publish_state(self) -> None:
+        try:
+            self._log_command_holds()
+        except Exception as exc:   # a logging fault must not end the publish timer (rclpy.spin would stop)
+            self.get_logger().error(f"command hold logging failed: {exc}", throttle_duration_sec=1.0)
         now = self.get_clock().now().to_msg()
         snapshots = self.runtime.snapshots()
         metrics = self.runtime.metrics()
@@ -775,6 +813,7 @@ class MotorDriverNode(Node):
             KeyValue(key="transmit_ready", value=str(metrics.transmit_ready).lower()),
             KeyValue(key="enable_keepalive_hz", value=f"{self.runtime.keepalive_hz:g}"),
             KeyValue(key="max_position_step_rad", value=f"{self.runtime.max_position_step_rad:g}"),
+            KeyValue(key="command_hold_joints", value=",".join(sorted(self.runtime.command_holds()))),
             KeyValue(key="rejected_commands", value=str(self._command_rejections)),
         ]
         if interface_status is not None:

@@ -83,6 +83,11 @@ class CommandHold:
         with self._lock:
             return tuple(self._fields)
 
+    def awaiting_reply(self, joint: str) -> bool:
+        """True while the last request for ``joint`` has no reply yet (re-sends after a timeout keep it True)."""
+        with self._lock:
+            return joint in self._inflight
+
     def tick(self) -> None:
         """Call at the resend rate (for example a 20 Hz ROS timer)."""
 
