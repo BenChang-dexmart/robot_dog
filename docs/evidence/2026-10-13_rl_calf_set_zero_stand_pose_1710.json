@@ -1,0 +1,21 @@
+{
+  "what": "raw drive position p of RL_calf (motor ID 9) with the leg posed by the operator as the standing pose, AFTER the operator sent Set Zero (vcan11 009#FFFFFFFFFFFFFFFE at candump time 1791882465.677552) with the calf held near mid travel",
+  "source": "hardware: /motor_status over ROS 2 from the AAEON driver (FD_ONLY, safe polling, motor not producing torque), 12 s window",
+  "time": "1710",
+  "before_set_zero": "reading pinned at +3.2 rad (mit_p_max) over most of the travel; only 2.905..3.2 rad was readable",
+  "after_set_zero": "reading 0.0000 with the calf held at the set-zero pose",
+  "motors": [
+    {
+      "slot_index": 9,
+      "joint_name": "RL_calf",
+      "motor_id": 9,
+      "bus": "RL",
+      "raw_p_rad": -0.0001,
+      "spread_rad": 0.0,
+      "samples": 441,
+      "mit_p_max": 3.2,
+      "saturated": false
+    }
+  ],
+  "unverified": "whether the new zero survives a motor power cycle"
+}

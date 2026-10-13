@@ -1,5 +1,5 @@
 {
-  "source": "hardware 2026-10-13 16:45, robot posed as the standing pose by the operator (URDF zero), read over /motor_status under FD_ONLY; docs/evidence/2026-10-13_stand_pose_raw_positions_9motors_1645.json. RL_calf is missing on purpose: its reading was saturated at +mit_p_max (3.2 rad).",
+  "source": "hardware 2026-10-13 16:45, robot posed as the standing pose by the operator (URDF zero), read over /motor_status under FD_ONLY; docs/evidence/2026-10-13_stand_pose_raw_positions_9motors_1645.json. RL_calf: read at 17:10 after the operator's Set Zero on motor 9 (docs/evidence/2026-10-13_rl_calf_set_zero_stand_pose_1710.json).",
   "joints": {
     "RR_hip": -0.0963,
     "RR_thigh": -0.5797,
@@ -8,6 +8,7 @@
     "RL_thigh": 0.5587,
     "FL_hip": -0.7624,
     "FL_thigh": -1.5732,
-    "FL_calf": 2.3482
+    "FL_calf": 2.3482,
+    "RL_calf": -0.0001
   }
 }
