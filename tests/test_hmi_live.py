@@ -19,14 +19,16 @@ class Clock:
 J, H = "FR_calf_joint", "FR_hip_joint"
 
 
-def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False, requested=False, mode=DISABLED_MODE):
-    """``member``: commissioned and calibrated (model.why_not_member is None), so it may hold next to other joints."""
+def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False, requested=False, mode=DISABLED_MODE,
+          lo=-1.02, hi=0.29, zero=0.0):
+    """``member``: commissioned and calibrated (model.why_not_member is None), so it may hold next to other joints.
+    ``lo``/``hi``: driver limits; ``zero``: zero_offset of a calibrated member (URDF 0 rad in raw p)."""
     return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=slot == 6 or member,
                      state="ONLINE", online=fresh, feedback_valid=fresh, feedback_stale=False, feedback_age=0.02,
                      requested_enable=requested, fault=False, error_code=0, error_text="", position=p if fresh else None,
-                     min_position=-1.02, max_position=0.29, max_velocity=max_velocity, max_kp=20.0, max_kd=2.0,
+                     min_position=lo, max_position=hi, max_velocity=max_velocity, max_kp=20.0, max_kd=2.0,
                      max_torque=3.0, mapping_confirmed=member, calibrated=member, direction=1 if member else None,
-                     zero_offset=0.0 if member else None, mode=mode)
+                     zero_offset=zero if member else None, mode=mode)
 
 
 class Rig:
@@ -43,6 +45,7 @@ class Rig:
         self.reject_when = None   # fields -> True: that /motor/set_command is refused (position limit / step)
         self.lost_disable = False  # a Disable is accepted by the transport but never reaches the driver (no reply)
         self.requested_override = None   # driver's requested_enable for every joint; None = True while held
+        self.released_by_driver: set[str] = set()   # joints the driver reports requested_enable False (it dropped them)
         self.c = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
         self.feed()
 
@@ -80,6 +83,8 @@ class Rig:
                               tx_authorized=False, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
                               scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
         def requested(j):
+            if j in self.released_by_driver:
+                return False
             return j in self.c.held if self.requested_override is None else self.requested_override
 
         def mode(j):
@@ -196,13 +201,20 @@ def test_two_commissioned_joints_hold_together_and_move_independently():
     assert r.c.resend_hz() == pytest.approx(20, abs=2)  # per joint
 
 
-def test_feedback_loss_of_one_joint_releases_every_held_joint():
+def test_feedback_loss_of_one_joint_holds_every_joint_in_place_with_a_notice_and_no_disable():
+    # operator 2026-10-14 decision 5: nothing is released; the lost joint keeps its last command, the others stop too
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
-    r.feed(hip_fresh=False)
-    r.c.tick()
-    assert r.c.held == () and r.c.live
-    assert ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+    r.step(3)
+    before = {J: r.c.joint(J).p_cmd, H: r.c.joint(H).p_cmd}
+    for _ in range(20):                                  # 1 s: the calf's feedback is gone, the hip's is fine
+        r.clock.t += TICK_S
+        r.feed(fresh=False, hip_p=r.c.joint(H).p_cmd)
+        r.c.tick()
+    assert r.c.held == (J, H) and r.c.feedback_lost == (J,)
+    assert {j: r.c.joint(j).p_cmd for j in (J, H)} == before
+    assert not any(on is False for _, on in r.enables)
+    assert "feedback_lost" in [e["event"] for e in r.events]
 
 
 def test_rejected_command_of_one_joint_does_not_release_while_the_driver_holds_it():
@@ -237,7 +249,8 @@ def test_release_one_joint_keeps_the_others_holding():
     assert r.enables[-1] == ("FR_hip", False) and r.enables.count(("FR_hip", False)) == 1
 
 
-def test_esc_releases_every_held_joint():
+def test_drop_torque_releases_every_held_joint():
+    # operator 2026-10-14 decision 7: the 「放掉力矩」 button is the old release path (Disable per joint)
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     r.c.release_all()
@@ -260,7 +273,7 @@ def test_one_enable_request_at_a_time():
     assert r.c.confirm_enable(H).startswith("等待 driver 回覆 FR_calf")
 
 
-def test_esc_releases_and_disables_every_enabled_joint():
+def test_drop_torque_disables_every_enabled_joint():
     r = Rig().live_and_hold()
     r.step(2)
     n = len(r.commands)
@@ -309,36 +322,38 @@ def test_stale_status_keeps_the_hold_and_sends_no_disable():
     assert not any(e["event"] == "release" for e in r.events)
 
 
-def test_fresh_status_after_link_loss_restores_and_resumes_sending():
-    r = Rig().live_and_hold()
+def test_fresh_status_after_link_loss_returns_to_zero_without_a_new_target():
+    # operator 2026-10-14 decision 4: the restored link starts the return to URDF 0 by itself (no target sent)
+    r = Rig(members=True).live_and_hold()
     r.clock.t += 0.6
     r.c.tick()
-    assert r.c.link_lost
+    assert r.c.link_lost and r.c.joint(J).goal == pytest.approx(-0.4)     # frozen where it is meanwhile
     r.feed()                                            # status fresh again
-    n = len(r.commands)
-    r.step(2)
-    assert not r.c.link_lost
-    assert r.c.held == (J,) and r.c.live
-    assert len(r.commands) > n and r.commands[-1]["joint_name"] == "FR_calf"
+    r.step(200)
+    assert not r.c.link_lost and r.c.held == (J,) and r.c.joint(J).zeroing
+    assert r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6)
+    assert ("FR_calf", False) not in r.enables
     names = [e["event"] for e in r.events]
     assert names.count("link_lost") == 1 and names.count("link_restored") == 1
 
 
-def test_esc_during_link_loss_still_disables():
-    r = Rig().live_and_hold()
+def test_esc_during_link_loss_sends_no_disable_and_returns_to_zero_after_the_link_is_back():
+    r = Rig(members=True).live_and_hold()
     r.clock.t += 0.6
     r.c.tick()
-    r.c.release_all()
-    assert r.enables[-1] == ("FR_calf", False)
-    assert not r.c.live and r.c.held == () and not r.c.hold.holding()
+    r.c.return_to_zero("回零點（Esc）")                    # no targets while the status is stale
+    assert ("FR_calf", False) not in r.enables and not r.c.live and r.c.held == (J,)
+    r.feed()
+    r.step(200)
+    assert r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6) and ("FR_calf", False) not in r.enables
 
 
-def test_lost_motor_feedback_with_fresh_status_still_releases():
+def test_lost_motor_feedback_with_fresh_status_holds_in_place_and_sends_no_disable():
     r = Rig().live_and_hold()
     r.feed(fresh=False)                                 # status fresh, the joint's own feedback lost
     r.c.tick()
-    assert r.c.held == () and not r.c.link_lost
-    assert r.enables[-1] == ("FR_calf", False)
+    assert r.c.held == (J,) and not r.c.link_lost and r.c.feedback_lost == (J,)
+    assert ("FR_calf", False) not in r.enables
 
 
 def test_ramp_does_not_run_ahead_while_replies_are_stalled():
@@ -371,14 +386,16 @@ def test_ramp_does_not_run_ahead_while_replies_are_stalled():
     assert r.c.joint(J).p_cmd == pytest.approx(0.2)
 
 
-def test_feedback_gap_drops_anchor_and_releases_joint():
+def test_feedback_gap_drops_anchor_but_holds_in_place():
+    # a gap drops the anchor for good (no automatic re-anchor); the hold stays where it is, no release (decision 5)
     r = Rig().live_and_hold()
     r.feed(fresh=False)
     r.c.tick()
-    assert r.c.held == () and r.c.live
+    assert r.c.held == (J,) and r.c.live
     assert "FR_calf_joint" not in r.c.anchors.map
     r.feed()
     assert "FR_calf_joint" not in r.c.anchors.map     # no automatic re-anchor after a gap
+    assert r.c.held == (J,) and ("FR_calf", False) not in r.enables
 
 
 def test_rejected_enable_shows_driver_text():
@@ -654,13 +671,23 @@ def test_late_reply_of_an_old_hold_does_not_change_p_ok_of_the_new_hold():
     assert r.c.joint(J).p_ok == pytest.approx(-0.2)
 
 
-def test_frozen_gui_releases_the_hold():
-    r = Rig().live_and_hold()
+def test_frozen_gui_holds_in_place_and_returns_to_zero_when_the_gui_recovers():
+    # operator 2026-10-14 decision 3: GUI hung = hold in place, no Disable; recovery = return to URDF 0
+    r = Rig(members=True).live_and_hold()
     r.c.gui_heartbeat = r.clock.t
-    r.step(10)                                          # 0.5 s: still holding
-    assert r.c.held == (J,)
-    r.step(11)                                          # > 1 s without a Qt refresh
-    assert r.c.held == () and not r.c.live and r.enables[-1] == ("FR_calf", False)
+    for _ in range(25):                                 # 1.25 s without a Qt refresh
+        r.clock.t += TICK_S
+        r.feed(p=r.c.joint(J).p_cmd)
+        r.c.tick()
+    assert r.c.held == (J,) and not r.c.joint(J).zeroing and r.c.joint(J).p_cmd == pytest.approx(-0.4)
+    assert not any(on is False for _, on in r.enables)
+    for _ in range(200):                                # the GUI refreshes again
+        r.clock.t += TICK_S
+        r.c.gui_heartbeat = r.clock.t
+        r.feed(p=r.c.joint(J).p_cmd)
+        r.c.tick()
+    assert r.c.joint(J).zeroing and r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6)
+    assert not any(on is False for _, on in r.enables)
 
 
 def test_send_exception_text_reaches_the_operator():
@@ -736,15 +763,13 @@ def test_release_all_after_a_failure_also_cancels_a_pending_enable():
     r.waiting.clear()
     assert r.c.confirm_enable(H) is None
     hcb = r.waiting.pop()
-    r.feed(fresh=False)
-    r.c.tick()
-    r.feed()
+    r.c.release_all()                                    # 放掉力矩 while H's Enable is in flight
     hcb[0](True, "Enable requested")
     assert r.c.held == () and not r.c.hold.holding()
     assert ("FR_hip", False) in r.enables and ("FR_calf", False) in r.enables
 
 
-def test_enable_transport_failure_releases_every_held_joint():
+def test_enable_transport_failure_cancels_only_that_joint_and_zeroes_the_holding_one():
     r = Rig(auto=False, members=True)
     r.c.enter_live("sync")
     r.c.confirm_enable(J)
@@ -754,11 +779,14 @@ def test_enable_transport_failure_releases_every_held_joint():
     r.c.confirm_enable(H)
     hcb = r.waiting.pop()
     hcb[0](False, TRANSPORT_FAILED + "timeout")
-    assert r.c.held == () and ("FR_calf", False) in r.enables and ("FR_hip", False) in r.enables
+    # decision 3: the hip's transport failure cancels only the hip; the calf holds and returns to zero
+    assert r.c.held == (J,) and r.c.joint(J).zeroing and ("FR_hip", False) in r.enables
+    assert ("FR_calf", False) not in r.enables
     r = Rig(members=True).live_and_hold()
     r.up = False                                        # the Enable request for B cannot even be issued
     assert r.c.confirm_enable(H).startswith("service 不可用")
-    assert r.c.held == ()
+    assert r.c.held == (J,) and r.c.joint(J).zeroing    # decision 3: the holding joint returns to zero
+    assert ("FR_calf", False) not in r.enables and ("FR_hip", False) not in r.enables
 
 
 def test_release_not_confirmed_is_reported_only_after_a_second_without_confirmation():
@@ -797,9 +825,9 @@ def test_estop_also_disables_a_joint_the_driver_enables_without_a_gui_hold():
     assert ("FR_calf", False) in r.enables
 
 
-def test_link_loss_freezes_the_goal_so_nothing_resumes_when_the_link_returns():
-    # audit 2026-10-14 J: the joint stays where it is; a restored link must not resume the old target
-    r = Rig().live_and_hold()
+def test_link_loss_freezes_the_goal_and_the_restored_link_returns_to_zero_not_to_the_old_target():
+    # audit 2026-10-14 J (kept) + operator 2026-10-14 decision 4: the old target is dropped; the link restore goes to 0
+    r = Rig(members=True).live_and_hold()
     assert r.c.commit(J, 0.3, final=True) is None       # q 0.3 = p -0.1 (anchor q 0 <-> p -0.4)
     r.step(2)
     before = r.c.joint(J).p_cmd
@@ -808,8 +836,9 @@ def test_link_loss_freezes_the_goal_so_nothing_resumes_when_the_link_returns():
     r.c.tick()
     assert r.c.link_lost and r.c.joint(J).goal == pytest.approx(before)
     r.feed()                                            # status fresh again
-    r.step(5)
-    assert r.c.joint(J).p_cmd == pytest.approx(before)
+    r.step(200)
+    assert r.c.joint(J).zeroing and r.c.joint(J).goal == pytest.approx(0.0, abs=1e-6)
+    assert r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6)
 
 
 def test_refused_first_command_is_released_when_the_driver_never_staged_it():
@@ -822,3 +851,131 @@ def test_refused_first_command_is_released_when_the_driver_never_staged_it():
     assert r.c.confirm_enable(J) is None
     assert r.c.held == () and ("FR_calf", False) in r.enables
     assert not any(e["event"] == "hold_paused" for e in r.events)
+
+
+# ---- return to URDF 0 (operator decisions 2026-10-14) ---------------------------------------------------------
+ZERO_RATE = math.radians(10.0)
+
+
+def test_esc_ramps_the_held_joint_to_urdf_zero_at_most_10_deg_s_and_keeps_holding():
+    # decision 1: every holding joint ramps to q = 0 at <= 10 deg/s and then holds there
+    r = Rig(members=True).live_and_hold()                # calf at -0.4 rad, zero_offset 0.0
+    r.c.return_to_zero("回零點（Esc）")
+    assert not r.c.live and r.c.held == (J,) and r.c.joint(J).zeroing
+    n = len(r.commands)
+    r.step(200)                                          # 10 s: the ramp (about 2.3 s) is long finished
+    cmds = r.commands[n:]
+    assert cmds and all(abs(c["velocity"]) <= ZERO_RATE + 1e-9 for c in cmds)
+    assert r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6) and r.c.held == (J,)
+    assert ("FR_calf", False) not in r.enables           # Esc sends no Disable to a holding joint
+    assert r.c.zero_left() == ()
+
+
+def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice():
+    # decision 2: q = 0 is outside the driver's range now -> the nearest point inside, and the notice
+    r = Rig(members=True).live_and_hold()
+    r.feed(lo=0.1, hi=0.5)
+    r.c.return_to_zero("回零點（Esc）")
+    r.feed(lo=0.1, hi=0.5)
+    r.c.tick()
+    assert r.c.joint(J).goal == pytest.approx(0.1 + 1e-6)
+    notes = [e for e in r.events if e["event"] == "zero_clamped"]
+    assert len(notes) == 1 and "沒到 0，停在限位" in notes[0]["message"]
+
+
+def test_a_new_target_interrupts_the_return_to_zero():
+    # decision 6: a new operator target during the return replaces the zero goal
+    r = Rig(members=True).live_and_hold()
+    r.c.return_to_zero("回零點（Esc）")
+    r.step(3)
+    assert r.c.joint(J).zeroing and r.c.joint(J).p_cmd > -0.4 + 1e-9
+    assert r.c.enter_live("sync") is None
+    assert r.c.commit(J, -0.2, final=True) is None       # anchor (q 0 <-> p -0.4): q -0.2 is raw -0.6
+    assert not r.c.joint(J).zeroing and r.c.joint(J).goal == pytest.approx(-0.6)
+    r.step(200)
+    assert r.c.joint(J).p_cmd == pytest.approx(-0.6, abs=1e-6)
+
+
+def test_zero_left_lists_the_joints_until_each_is_within_one_degree_of_zero():
+    # decision 8 (close countdown): what the window waits for
+    r = Rig(members=True).live_and_hold()
+    r.c.return_to_zero()
+    assert r.c.zero_left() == (J,)
+    r.step(200)
+    assert r.c.zero_left() == ()
+
+
+def test_zero_one_joint_returns_it_alone_and_the_other_keeps_holding():
+    # decision 3: 「放這顆」 returns only that joint to zero
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    assert r.c.zero_joint(H) is None
+    assert r.c.held == (J, H) and r.c.joint(H).zeroing and not r.c.joint(J).zeroing
+    assert not any(on is False for _, on in r.enables)
+    r.step(200)
+    assert r.c.joint(H).p_cmd == pytest.approx(0.0, abs=1e-6)
+    assert r.c.joint(J).p_cmd == pytest.approx(-0.4) and r.c.held == (J, H)
+
+
+def test_an_uncalibrated_joint_holds_in_place_on_return_to_zero_and_says_why():
+    # no direction / zero_offset = no URDF 0 known: hold in place with a notice, never a guessed target
+    r = Rig().live_and_hold()
+    r.c.return_to_zero()
+    r.step(20)
+    assert r.c.held == (J,) and r.c.joint(J).p_cmd == pytest.approx(-0.4)
+    assert any(e["event"] == "zero_unknown" for e in r.events) and ("FR_calf", False) not in r.enables
+
+
+def test_refused_enable_with_a_fresh_link_zeroes_the_holding_joint_and_cancels_only_the_pending_one():
+    # decision 3: a refused Enable cancels only the joint not yet holding; the holding one returns to zero
+    r = Rig(auto=False, members=True)
+    r.c.enter_live("sync")
+    r.c.confirm_enable(J)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # calf holds
+    r.waiting.clear()
+    assert r.c.confirm_enable(H) is None                 # hip's Enable pending
+    cb, _, _ = r.waiting.pop(0)
+    cb(False, "motor slot is disabled in config")        # the driver refuses the hip
+    assert r.c.held == (J,) and r.c.joint(J).zeroing and r.c.pending is None
+    assert ("FR_hip", False) not in r.enables            # a driver refusal leaves the motor disabled: no Disable
+
+
+def test_driver_released_joint_is_dropped_alone_and_the_others_keep_holding():
+    # the driver disables a motor on stale feedback by itself: only that joint leaves the hold (not a cascade)
+    r = Rig(members=True).live_and_hold()
+    r.c.confirm_enable(H)
+    r.released_by_driver.add(J)
+    r.step(40)                                           # > 1 s without requested_enable on the calf
+    assert r.c.held == (H,) and ("FR_calf", False) in r.enables and ("FR_hip", False) not in r.enables
+    assert any(e["event"] == "disable" and "driver 已放掉" in e["message"] for e in r.events)
+
+
+def test_return_to_zero_resumes_a_paused_hold():
+    # a hold refused twice is paused (no re-send until a target); Esc must still bring that joint back to URDF 0
+    r = Rig(members=True).live_and_hold()
+    r.c.hold.stop("FR_calf")                              # what CommandHold does after the refusals: the slot is dropped
+    r.c.joint(J).paused = True
+    r.c.return_to_zero("回零點（Esc）")
+    assert r.c.joint(J).paused is False and r.c.hold.is_holding("FR_calf")
+    r.step(200)
+    assert r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6) and r.c.held == (J,)
+
+
+def test_raw_mit_return_to_zero_keeps_the_operator_torque_ff_on_the_first_command():
+    # reviewer 2026-10-14 item 2 (live): a joint held in RAW_MIT with torque_ff 3 Nm must not see its feed-forward stepped
+    # to 0 when the return to zero starts (the joint would drop about 0.6 rad); only position and velocity follow the ramp
+    r = Rig(members=True)
+    r.c.page = "advanced"
+    r.live_and_hold()
+    assert r.c.commit_raw(J, -0.3, 0.0, 5.0, 1.5, 3.0) is None
+    r.step(40)                                           # the ramp to -0.3 (15 deg/s) is long finished
+    assert r.c.joint(J).p_cmd == pytest.approx(-0.3)
+    n = len(r.commands)
+    r.c.return_to_zero("回零點（Esc）")
+    r.step(1)
+    first = r.commands[n]                                # the first command of the return
+    assert (first["mode"], first["kp"], first["kd"], first["torque_ff"]) == (RAW_MIT, 5.0, 1.5, 3.0)
+    assert abs(first["position"] - (-0.3)) <= math.radians(10.0) * TICK_S + 1e-9   # one tick of the ramp, no jump
+    r.step(200)
+    assert r.commands[-1]["torque_ff"] == 3.0 and r.c.joint(J).p_cmd == pytest.approx(0.0, abs=1e-6)

@@ -74,20 +74,22 @@ def test_degraded_live_flow_via_panel(app, degraded):
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
     assert win.controller.held == ("FR_calf_joint",)
-    win.release("Esc")
+    win.release("回零點（Esc）")                       # Esc: back to URDF 0, still holding, no Disable
     pump(app, 0.2)
-    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
+    assert win.controller.held == ("FR_calf_joint",) and win.controller.joint("FR_calf_joint").zeroing
+    assert src.state["FR_calf"]["enabled"]
 
 
-def test_page_change_releases(app, degraded):
+def test_page_change_returns_to_zero_and_keeps_holding(app, degraded):
+    # operator 2026-10-14 decision 3: leaving the page is a normal stop: the joint returns to URDF 0, it does not drop
     win, src = degraded
     win.controller.enter_live("sync")
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
     win.set_page("table")
     pump(app, 0.2)
-    assert not win.controller.live and win.controller.held == ()
-    assert not src.state["FR_calf"]["enabled"]
+    assert not win.controller.live and win.controller.held == ("FR_calf_joint",)
+    assert win.controller.joint("FR_calf_joint").zeroing and src.state["FR_calf"]["enabled"]
 
 
 def test_preview_slider_does_not_send(app, degraded):
@@ -150,13 +152,13 @@ def test_live_dialog_states_the_release_rules_and_the_coordinate_frame(app):
 
     raw = LiveEntryDialog("FR_calf_joint", "", "", "", None)
     assert "一次只有一顆" not in texts(raw) and "斷線都會釋放" not in texts(raw)
-    assert "連線中斷時 driver 保持原位" in texts(raw) and "原始座標＋拖曳變化量（未標定" in texts(raw)
-    assert "進階頁 Kp 為 0 或太低時 driver 會放掉力矩" in texts(raw)
+    assert "連線中斷或 GUI 無回應時 driver 保持原位" in texts(raw) and "原始座標＋拖曳變化量（未標定" in texts(raw)
+    assert "進階頁 Kp 為 0 或太低時，連線中斷 driver 會放掉力矩" in texts(raw)
     cal = LiveEntryDialog("FR_calf_joint", "", "", "", None, calibrated=True)
     assert "關節座標 q（driver 已套用方向與零點）" in texts(cal) and "原始座標" not in texts(cal)
 
 
-def test_esc_releases_from_inside_the_modal_live_dialog(app, degraded):
+def test_esc_returns_to_zero_from_inside_the_modal_live_dialog(app, degraded):
     from can_control.hmi.app import LiveEntryDialog
     win, src = degraded
     _hold(app, win)
@@ -167,8 +169,8 @@ def test_esc_releases_from_inside_the_modal_live_dialog(app, degraded):
     assert win.controller.held == ("FR_calf_joint",)
     _key(dlg, Qt.Key.Key_Escape)
     pump(app, 0.2)
-    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
-    assert dlg.isVisible()                         # Esc released; it did not cancel the dialog
+    assert win.controller.held == ("FR_calf_joint",) and win.controller.joint("FR_calf_joint").zeroing
+    assert dlg.isVisible()                         # Esc returned to zero; it did not cancel the dialog
     dlg.close()
 
 
@@ -193,6 +195,9 @@ def test_esc_from_spinbox_and_open_menu(app, degraded):
     spin.setFocus()
     _key(spin, Qt.Key.Key_Escape)
     pump(app, 0.2)
+    assert win.controller.held == ("FR_calf_joint",) and win.controller.joint("FR_calf_joint").zeroing
+    win.drop_torque()                              # 放掉力矩: an idle joint for the rest of this test
+    pump(app, 0.2)
     assert win.controller.held == ()
     win.set_page("pose")
     assert "FR_calf_joint" not in win.controller.anchors.map or not src.state["FR_calf"]["online"]
@@ -206,7 +211,8 @@ def test_esc_from_spinbox_and_open_menu(app, degraded):
     pump(app, 0.1)
     _key(menu, Qt.Key.Key_Escape)
     pump(app, 0.2)
-    assert win.controller.held == () and not src.state["FR_calf"]["enabled"]
+    assert win.controller.held == ("FR_calf_joint",) and win.controller.joint("FR_calf_joint").zeroing
+    assert src.state["FR_calf"]["enabled"]
     menu.hide()
 
 
@@ -298,14 +304,14 @@ def test_reset_disabled_while_holding(app, counted):
     pump(app, 0.2)
     assert win.controller.held == ("FR_calf_joint",)
     win.refresh()
-    assert not win.reset_btn.isEnabled() and win.reset_reason.text() == "先按 Esc 釋放"
+    assert not win.reset_btn.isEnabled() and win.reset_reason.text() == "先按住 1 秒「放掉力矩」"
     assert "FR_calf" in win.reset_btn.toolTip() and not win.presets.isVisible()
     win.set_target("FL_thigh_joint", 0.4)
     before = dict(src.sends)
     win.reset_view_and_target()                              # called directly: still refused
     assert win.target["FL_thigh_joint"] == pytest.approx(0.4)
     assert src.sends["enable"] == before["enable"] and src.sends["estop"] == before["estop"]
-    win.release("Esc")
+    win.drop_torque()                                        # 放掉力矩: nothing holds any more
     pump(app, 0.2)
     win.refresh()
     assert win.reset_btn.isEnabled() and win.reset_reason.text() == "" and win.presets.isVisible()
@@ -323,6 +329,24 @@ def test_reset_disabled_while_enable_pending(app, counted):
     win.reset_view_and_target()
     assert win.target["FL_thigh_joint"] == pytest.approx(0.4)
     win.release("Esc")
+
+
+def test_esc_while_holding_says_drop_torque_not_esc(app, counted):
+    # operator 2026-10-14: Esc returns to zero and keeps holding, so no hint may send the operator back to Esc
+    win, _ = counted
+    _hold(app, win)
+    win.on_esc("回零點（Esc）")
+    pump(app, 0.2)
+    win.refresh()
+    assert win.controller.held == ("FR_calf_joint",)         # still holding after Esc
+    assert "放掉力矩" in win.reset_reason.text() and "Esc" not in win.reset_reason.text()
+    win.set_page("diag")                                     # a page change is a normal stop too: still holding
+    pump(app, 0.2)
+    win.refresh()
+    assert win.controller.held == ("FR_calf_joint",)
+    assert "放掉力矩" in win.diag_page.poll_reason.text() and "Esc" not in win.diag_page.poll_reason.text()
+    win.drop_torque()                                        # 放掉力矩: nothing holds any more
+    pump(app, 0.2)
 
 
 def test_reset_camera_and_quick_view_buttons(app, tmp_path):
@@ -587,7 +611,7 @@ def test_inspector_keeps_reasons_visible(app, degraded):
     pump(app, 0.2)
     _hold(app, win)
     win.refresh()
-    assert not ins.sync.isEnabled() and ins.sync_note.text() == "出力中：先按「放這顆」或 Esc"
+    assert not ins.sync.isEnabled() and ins.sync_note.text() == "出力中：按住 1 秒「放掉力矩」後才能改錨點"
     win.release("Esc")
 
 
@@ -714,7 +738,7 @@ def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
         win.close()
 
 
-def test_release_one_button_disables_only_the_selected_joint(app, degraded):
+def test_zero_one_button_returns_only_the_selected_joint_to_zero(app, degraded):
     win, src = degraded
     win.select("FR_calf_joint")
     win.controller.enter_live("sync")
@@ -725,13 +749,10 @@ def test_release_one_button_disables_only_the_selected_joint(app, degraded):
             break
     win.refresh()
     assert win.controller.held == ("FR_calf_joint",) and win.inspector.release_one.isVisibleTo(win)
-    win.inspector.release_one.click()
-    for _ in range(50):
-        pump(app, 0.02)
-        if not src.state["FR_calf"]["enabled"]:
-            break
-    assert win.controller.held == () and win.controller.live and not src.state["FR_calf"]["enabled"]
-    assert not win.inspector.release_one.isVisibleTo(win)
+    win.inspector.release_one.click()                    # 「這顆回零點」: the joint returns to URDF 0 and stays enabled
+    pump(app, 0.3)
+    assert win.controller.held == ("FR_calf_joint",) and win.controller.joint("FR_calf_joint").zeroing
+    assert src.state["FR_calf"]["enabled"]               # the sim driver still holds it: no Disable was sent
 
 
 def test_calibrated_joint_range_comes_from_the_measured_limits_not_the_urdf(app, degraded):
@@ -797,7 +818,7 @@ def test_release_the_driver_does_not_confirm_is_shown_in_the_banner_and_reply_ba
     win = _window(app, tmp_path, src)
     try:
         _hold_one(app, win)
-        win.release("釋放（Esc）")
+        win.drop_torque()                                # 「放掉力矩」: the release that sends Disable
         pump(app, 1.5)
         assert not win.live_banner.isHidden()
         assert win.live_banner.msg.text().startswith("放掉尚未確認：FR_calf。driver 可能仍在出力，用實體急停")
@@ -819,41 +840,55 @@ def test_viewer_gui_sends_nothing_on_preview_or_close(app, tmp_path):
     assert src.sends["enable"] == 0
 
 
-def test_esc_still_disables_what_the_driver_enables_for_a_viewer(app, tmp_path):
+def test_esc_does_not_disable_what_the_driver_enables_for_a_viewer_but_drop_torque_does(app, tmp_path):
+    # operator 2026-10-14 decision 7: Esc sends no Disable; 「放掉力矩」 is the release that does (driver-only joints too)
     src = CountingSim()
     win = _window(app, tmp_path, src)
     try:
         src.state["FR_calf"]["enabled"] = True
         pump(app, 0.5)
-        win.on_esc("釋放（Esc）")
+        win.on_esc("回零點（Esc）")
+        pump(app, 0.2)
+        assert src.sends["enable"] == 0
+        win.drop_torque()
+        pump(app, 0.2)
         assert src.sends["enable"] == 1
     finally:
         win.close()
 
 
-def test_close_waits_for_the_release_and_warns_when_the_driver_does_not_confirm(app, tmp_path, monkeypatch):
-    # audit 2026-10-14 B: close waits (tick keeps resending), then a modal warning, then closes
-    src = IgnoringDisable()
-    win = _window(app, tmp_path, src)
-    _hold_one(app, win)
-    win.release_wait_s = 0.3
-    warned = []
-    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: warned.append(list(joints)))
-    t0 = time.monotonic()
-    win.close()
-    assert 0.25 <= time.monotonic() - t0 < 5.0
-    assert warned == [["FR_calf"]]
-
-
-def test_close_after_a_confirmed_release_does_not_warn(app, tmp_path, monkeypatch):
+def test_close_returns_to_zero_first_then_closes_without_a_disable(app, tmp_path, monkeypatch):
+    # operator 2026-10-14 decision 8: the window stays open while the joint returns to URDF 0 (progress in the banner),
+    # closes at the cap, and sends no Disable on the way
     src = CountingSim()
     win = _window(app, tmp_path, src)
     _hold_one(app, win)
-    win.release_wait_s = 0.3
+    win.close_cap_s = 0.4
+    warned = []
+    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: warned.append(list(joints)))
+    n = src.sends["enable"]
+    win.close()
+    assert win.isVisible() and win.controller.held == ("FR_calf_joint",)      # the return is running
+    pump(app, 1.0)
+    assert not win.isVisible() and src.sends["enable"] == n and warned == []
+
+
+def test_close_after_the_joint_arrived_at_zero_closes_at_once_without_a_disable(app, tmp_path, monkeypatch):
+    src = CountingSim()
+    win = _window(app, tmp_path, src)
+    _hold_one(app, win)
+    win.close_cap_s = 30.0
     warned = []
     monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: warned.append(joints))
+    win.on_esc("回零點（Esc）")
+    for _ in range(300):                       # the sim ramps it to URDF 0 (about 2.3 s at 10 deg/s)
+        pump(app, 0.02)
+        if not win.controller.zero_left() and win.controller.joint("FR_calf_joint").zeroing:
+            break
+    n = src.sends["enable"]
     win.close()
-    assert win.controller.held == () and src.sends["enable"] >= 2 and warned == []
+    pump(app, 0.3)
+    assert not win.isVisible() and src.sends["enable"] == n and warned == []
 
 
 def test_paused_hold_says_the_driver_holds_the_last_position(app, counted):

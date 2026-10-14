@@ -189,14 +189,15 @@ def test_strip_shows_the_fixed_keys_only_in_pose_mode(app, win):
     w.mode_clicked("pose")
     w.refresh()
     assert w.pose_strip.isVisible() and not w.live_banner.isVisible()
-    assert w.pose_strip.legend == POSE_KEYS == "Esc＝停住　F12＝放力（會倒）"
-    assert w.top.release.text() == "停住　Esc"
+    assert w.pose_strip.legend == POSE_KEYS == "Esc＝回零點　F12＝放力（會倒）"
+    assert w.top.release.text() == "回零點　Esc"
     w.release("x")
     w.refresh()
-    assert w.top.release.text() == "釋放　Esc"
+    assert w.top.release.text() == "回零點　Esc"
 
 
-def test_esc_stops_and_keeps_holding(app, win):
+def test_esc_returns_to_zero_and_keeps_holding(app, win):
+    # operator 2026-10-14 decision 1 (pose app): Esc ramps the member to URDF 0 and it keeps holding there
     w, src = win
     _hold(app, w)
     w.set_target(J, math.radians(30))
@@ -205,9 +206,11 @@ def test_esc_stops_and_keeps_holding(app, win):
     _key(Qt.Key.Key_Escape)
     p = w.pose.p_cmd[J]
     pump(app, 0.4)
-    assert w.pose.active and w.pose.stopped and w.pose.held == (J,)
-    assert w.pose.p_cmd[J] == p and src.state["FR_calf"]["enabled"]
-    assert src.state["FR_calf"]["cmd"]["position"] == p                       # the sim holds the frozen command
+    assert w.pose.active and w.pose.zeroing and w.pose.held == (J,) and src.state["FR_calf"]["enabled"]
+    assert w.pose.p_cmd[J] != p                                              # it is moving towards zero
+    pump(app, 3.0)
+    assert w.pose.p_cmd[J] == pytest.approx(0.0, abs=1e-6) and w.pose.zero_left() == ()
+    assert src.state["FR_calf"]["enabled"]
 
 
 def test_top_button_in_pose_mode_is_esc(app, win):
@@ -228,18 +231,26 @@ def test_f12_estop_and_disable(app, win):
     assert not src.state["FR_calf"]["enabled"]
 
 
-def test_page_change_and_close_release_pose_mode(app, win, tmp_path):
+def test_page_change_returns_pose_mode_to_zero_and_keeps_holding(app, win):
+    # operator 2026-10-14 decision 3: leaving the page with a member holding is a normal stop (zero, not Disable)
     w, src = win
     _hold(app, w)
     w.set_page("table")
     pump(app, 0.2)
-    assert not w.pose.active and not src.state["FR_calf"]["enabled"]
+    assert w.pose.active and w.pose.held == (J,) and w.pose.zeroing and src.state["FR_calf"]["enabled"]
+
+
+def test_close_with_a_member_holding_returns_to_zero_and_sends_no_disable(app, tmp_path):
+    # operator 2026-10-14 decision 8 (pose): the window closes after the return, with no Disable
     src2 = CountingSim()
     w2 = _window(app, tmp_path, src2)
     _hold(app, w2)
+    w2.close_cap_s = 0.4
+    n = src2.sends["enable"]
     w2.close()
-    pump(app, 0.2)
-    assert not src2.state["FR_calf"]["enabled"]
+    assert w2.isVisible()
+    pump(app, 1.0)
+    assert not w2.isVisible() and src2.sends["enable"] == n
 
 
 def test_stale_status_pauses_pose_mode_without_a_disable(app, win):
@@ -262,7 +273,7 @@ def test_link_lost_banner_shows_in_pose_mode(app, win):
     assert w.pose.link_lost and not w.live_banner.isHidden()
     assert "連線中斷：driver 保持原位，沒有送放掉" in w.live_banner.msg.text()
     # audit 2026-10-14 K: in pose mode Esc stops (keeps holding), F12 releases; the live-mode wording is wrong here
-    assert "Esc＝停住" in w.live_banner.msg.text() and "F12＝放力" in w.live_banner.msg.text()
+    assert "連線恢復後自動回零點" in w.live_banner.msg.text() and "F12＝放力" in w.live_banner.msg.text()
     assert "Esc 仍會送放掉" not in w.live_banner.msg.text()
     assert src.sends["enable"] == n
 
@@ -414,3 +425,31 @@ def test_signal_path_closes_the_window_and_quits_the_loop(app, tmp_path, monkeyp
     pump(app, 0.2)
     assert quits == [True]
     assert not [w for w in QApplication.topLevelWidgets() if isinstance(w, MainWindow) and w.isVisible()]
+
+
+def test_signal_while_a_member_holds_returns_to_zero_before_the_loop_quits(app, tmp_path, monkeypatch):
+    # operator 2026-10-14 decision 8: the signal path closes through the same return; the loop is not quit under it
+    import signal
+
+    from can_control.hmi import app as app_mod
+    handlers, quits = {}, []
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
+    monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
+    assert app_mod.main(["--mock", "--log-dir", str(tmp_path / "log")]) == 0
+    w = next(x for x in QApplication.topLevelWidgets() if isinstance(x, MainWindow) and x.isVisible())
+    w.close_cap_s = 0.4
+    for _ in range(100):                                 # main() builds the 3D view first: wait for a fresh status
+        pump(app, 0.1)
+        if w.pose.status_fresh():
+            break
+    _hold(app, w)
+    w.set_target(J, math.radians(30))                    # away from URDF 0, so there is a return to wait for
+    w.send_pose()
+    pump(app, 0.5)
+    handlers[signal.SIGINT](signal.SIGINT, None)         # what Ctrl-C does: the handler only schedules the close
+    pump(app, 0.2)
+    assert w.pose.zeroing and w.isVisible() and quits == []   # returning to URDF 0: nothing is quit yet
+    pump(app, 1.5)
+    assert not w.isVisible() and quits == [True]
+    assert w.pose.held == (J,)                           # the member was never released (no Disable on the way)

@@ -52,6 +52,8 @@ from .widgets import (Banner, Chip, HoldButton, JointSlider, Readout, Segmented,
 NON_MOVING = ("RX_ONLY", "FD_ONLY")   # any other reported policy string is shown as a warning chip
 IMU_STALE_S = 0.5
 RELEASE_WAIT_S = 2.0   # window close: wait this long for the driver to confirm the Disables before the warning
+CLOSE_CAP_S = 30.0     # window close with joints holding: the return to URDF 0 runs at most this long, then close (no Disable)
+NOTICE_EVENTS = ("zero_clamped", "zero_unknown", "feedback_lost", "gui_stale")   # shown as 「注意」 in the reply bar
 QUICK_VIEWS = {"oblique": "斜前方", "side": "正側面", "front": "正前方", "top": "上方俯視"}
 # IMU x forward / y left / z up (REP-103, PROVISIONAL) in the URDF world: front is -Y, right is -X (FR_hip at x<0, y<0)
 ROBOT_AXES = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])   # columns: x, y, z
@@ -174,9 +176,10 @@ class TopBar(QFrame):
         for c in (self.mode, self.conn, self.tx, self.estop, self.imu, self.system):
             lay.addWidget(c)
         lay.addStretch(1)
-        self.release = QPushButton("釋放　Esc")
+        self.release = QPushButton("回零點　Esc")
         self.release.setIcon(theme.icon("release", T["text"]))
-        self.release.setToolTip("停止 20 Hz 保持，對每顆出力中的關節送 Disable（driver 送 FD，放力矩；承重的腿會掉），回到預覽。")
+        self.release.setToolTip("每顆出力中的關節回到 URDF 0（每秒最多 10°）後保持在那裡，不送放掉；回到預覽。"
+                                "放掉力矩（送 Disable、承重的腿會掉）：按住 1 秒「放掉力矩」。")
         self.release.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         lay.addWidget(self.release)
         self.stop = QPushButton("軟體急停　F12")
@@ -219,8 +222,10 @@ class ReplyBar(QFrame):
         ok = ev.get("success")
         self.verdict.show()
         self.verdict.set("已接受" if ok else "被拒", "accent" if ok else "danger", "check" if ok else "cross")
-        if ev["event"] in ("release", "estop", "disable", "stop") and ok:
+        if ev["event"] in ("release", "estop", "disable", "stop", "zero") and ok:
             self.verdict.set("已執行", "neutral")
+        elif ev["event"] in NOTICE_EVENTS:      # a notice, not a refusal: the joints hold and the text says why
+            self.verdict.set("注意", "caution", "warn")
         elif ev["event"] in ("pose_saved", "calib_saved"):
             self.verdict.set("已存檔", "neutral", "check")
         elif ev["event"] == "refused":
@@ -345,8 +350,9 @@ class LiveEntryDialog(QDialog):
                            ("座標", "關節座標 q（driver 已套用方向與零點）" if calibrated else
                             "原始座標＋拖曳變化量（未標定，方向未套用）"),
                            ("跟隨", "每秒最多 15°（待確認），不超過 driver 的 max_velocity"),
-                           ("停止", "Esc 釋放（送 Disable）、F12 軟體急停；換頁、關窗會釋放；連線中斷時 driver 保持原位、不放力；"
-                            "進階頁 Kp 為 0 或太低時 driver 會放掉力矩，只能用實體急停、斷電，或重新連上後按 Esc")):
+                           ("停止", "Esc 回零點（每顆回到 URDF 0 後保持，不送放掉）、換頁與離開即時會回零點；「放掉力矩」按住 1 秒才送 Disable；"
+                            "F12 軟體急停；連線中斷或 GUI 無回應時 driver 保持原位，恢復後回零點（要放掉：實體急停、斷電，或重新連上後按住 1 秒「放掉力矩」）；"
+                            "進階頁 Kp 為 0 或太低時，連線中斷 driver 會放掉力矩")):
             row = QHBoxLayout()
             k = label(key, "caption")
             k.setFixedWidth(40)
@@ -393,7 +399,7 @@ class DegradedCard(QFrame):
         head.addWidget(t)
         head.addStretch(1)
         lay.addLayout(head)
-        lay.addWidget(label("其他功能照常：狀態列、軟體急停（F12）、釋放（Esc）、右側關節面板、曲線與其他頁。"
+        lay.addWidget(label("其他功能照常：狀態列、軟體急停（F12）、回零點（Esc）、右側關節面板、曲線與其他頁。"
                             "在這裡不能拖模型；可用右側拉桿設定目標，再按「送出目標」。", "secondary", wrap=True))
         lay.addWidget(label("錯誤原文", "section"))
         self.error = QLabel(error)
@@ -412,7 +418,7 @@ OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不�
                "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
                "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就整腿放力。\n"
                "出力中：拖目標窗的這顆或按「送出目標」，馬達每秒最多 15° 跟上；放開滑鼠＝停在當下目標並繼續出力。\n"
-               "Esc 釋放：停止保持並送 Disable（driver 送 FD，放力矩）。")
+               "Esc 回零點：出力中的關節回到 URDF 0 後保持，不送放掉；放掉力矩請按住 1 秒「放掉力矩」（driver 送 FD，放力矩）。")
 
 
 def section_card() -> tuple[QFrame, QVBoxLayout]:
@@ -503,10 +509,14 @@ class Inspector(QWidget):
         self.send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.send.setToolTip("送出目前目標；馬達每秒最多 15° 跟上")
         ol.addWidget(self.send)
-        self.release_one = QPushButton("放這顆")
+        self.release_one = QPushButton("這顆回零點")
         self.release_one.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.release_one.setToolTip("只停這顆的 20 Hz 保持並送 Disable（driver 送 FD，放力矩）；其他出力中的關節繼續保持")
+        self.release_one.setToolTip("只這顆回到 URDF 0（每秒最多 10°）後保持，不送放掉；其他出力中的關節繼續保持")
         ol.addWidget(self.release_one)
+        self.drop = HoldButton("按住 1 秒：放掉力矩", kind="danger")   # 「放掉力矩」: every holding joint, Disable each
+        self.drop.setMinimumHeight(38)
+        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（driver 送 FD，放力矩；承重的腿會掉）")
+        ol.addWidget(self.drop)
         self.reason = label("", "reason", wrap=True)
         ol.addWidget(self.reason)
         self.pose_note = label("", "reason", wrap=True)   # why 「姿勢」 is disabled (non-MOCK source), on screen
@@ -536,11 +546,12 @@ class CurveDrawer(QFrame):
 
 
 # ---- pose mode (design note §18) -------------------------------------------------------------------
-POSE_KEYS = "Esc＝停住　F12＝放力（會倒）"   # operator 2026-10-02: fixed on screen while pose mode is active
+POSE_KEYS = "Esc＝回零點　F12＝放力（會倒）"   # operator 2026-10-02 (Esc: 2026-10-14 return to URDF 0): fixed on screen
 POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各自從目前位置開始 20 Hz 保持（不跳）。\n"
              "送出姿勢：全部同時出發、同時到達；每顆每秒最多 min(15°, driver max_velocity)，目標夾進 driver 原始限位。\n"
              "拖移、載入姿勢、重置都只改預覽；只有「送出姿勢」會送命令。\n"
-             "Esc＝停住：凍結在最後送出的位置，繼續出力。F12＝軟體急停＋每顆 Disable：放力，腿會掉。")
+             "Esc＝回零點：每顆回到 URDF 0（每秒最多 10°）後保持，不送放掉。「放掉力矩」按住 1 秒＝每顆 Disable：放力，腿會掉。"
+             "F12＝軟體急停＋每顆 Disable：放力，腿會掉。")
 def member_help(source_label: str, allow_ros: bool) -> str:
     """The membership help of the pose panel; the calibration note follows the source (no MOCK text on ROS)."""
     if source_label == "MOCK":
@@ -568,7 +579,7 @@ class PoseStrip(QFrame):
         lay.addWidget(title)
         lay.addSpacing(SP["xl"])
         self.legend = POSE_KEYS
-        for key, text in (("Esc", "＝停住"), ("F12", "＝放力（會倒）")):
+        for key, text in (("Esc", "＝回零點"), ("F12", "＝放力（會倒）")):
             cap = QLabel(key)
             cap.setFont(theme.number_font(FS["caption"], QFont.Weight.Bold))
             cap.setStyleSheet(f"color: {T['text']}; background: {T['on_solid']}; border-radius: 4px; padding: 1px 6px;")
@@ -582,9 +593,13 @@ class PoseStrip(QFrame):
             warn.setFont(theme.app_font(FS["body"], QFont.Weight.DemiBold))
             lay.addWidget(warn)
         lay.addStretch(1)
-        self.action = QPushButton("結束姿勢模式（放力）")
+        self.drop = HoldButton("按住 1 秒：放掉力矩", kind="danger")   # 「放掉力矩」: every member, Disable each
+        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（driver 送 FD，放力矩；承重的腿會掉）")
+        lay.addWidget(self.drop)
+        self.action = QPushButton("結束姿勢模式")
         self.action.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.action.setToolTip("停止全部保持，每顆送 Disable（driver 送 FD，放力矩；腿會掉），回到預覽。")
+        self.action.setToolTip("沒有出力中的關節：結束姿勢模式，回到預覽。出力中：先回到 URDF 0 並保持（仍是姿勢模式）；"
+                               "放力請按住 1 秒「放掉力矩」。")
         lay.addWidget(self.action)
 
 
@@ -1311,6 +1326,10 @@ class MainWindow(QMainWindow):
             source.observer = self._observe   # freshness judged on the executor thread, not on Qt
         self.event_signal.connect(self._on_event)
         self.release_wait_s = RELEASE_WAIT_S
+        self.close_cap_s = CLOSE_CAP_S            # closing with joints holding: the return to URDF 0 runs at most this long
+        self._closing = self._closed = self._finished = False   # _closing: the return runs; _closed: close may go on
+        self._close_t0 = 0.0
+        self.quit_on_close = False                # set by the signal path: quit the Qt loop once the window is closed
         source.status.connect(self._on_status)
         source.imu.connect(self._on_imu)
         source.imu_data.connect(self._on_imu_data)
@@ -1381,10 +1400,10 @@ class MainWindow(QMainWindow):
         col.setSpacing(0)
         outer.addLayout(col, 1)
         self.top = TopBar()
-        self.top.release.clicked.connect(lambda: self.on_esc("釋放（按鈕）"))
+        self.top.release.clicked.connect(lambda: self.on_esc("回零點（按鈕）"))
         self.top.stop.clicked.connect(self.software_estop)
         col.addWidget(self.top)
-        self.live_banner = Banner("warning", "warn", "即時模式：拖移目標窗或按「送出」會送命令，每秒最多 15° 跟上。　Esc 釋放　F12 急停",
+        self.live_banner = Banner("warning", "warn", "即時模式：拖移目標窗或按「送出」會送命令，每秒最多 15° 跟上。　Esc 回零點　F12 急停",
                                   "回到預覽")
         self.live_banner.action.clicked.connect(lambda: self.release("回到預覽"))
         self.estop_banner = Banner("danger", "lock", "軟體急停已鎖住（不是實體急停）：driver 拒絕 Enable 與命令。確認安全後才重設。")
@@ -1395,6 +1414,7 @@ class MainWindow(QMainWindow):
         self.log_banner = Banner("warning", "warn", "")
         self.pose_strip = PoseStrip(self.source.label, self.pose.caution())
         self.pose_strip.action.clicked.connect(lambda: self.release("結束姿勢模式"))
+        self.pose_strip.drop.confirmed.connect(self.drop_torque)
         for b in (self.live_banner, self.pose_strip, self.estop_banner, self.log_banner):
             col.addWidget(b)
             b.hide()
@@ -1499,7 +1519,8 @@ class MainWindow(QMainWindow):
         ins.slider.targetChanged.connect(lambda v: self.selected and self.set_target(self.selected, v))
         ins.target.edited.connect(self._typed)
         ins.sync.clicked.connect(self.sync_target)
-        ins.release_one.clicked.connect(self.release_selected)
+        ins.release_one.clicked.connect(self.zero_selected)
+        ins.drop.confirmed.connect(self.drop_torque)
         ins.confirm.confirmed.connect(lambda: self.selected and self.controller.confirm_enable(self.selected))
         ins.confirm_leg.confirmed.connect(lambda: self.selected and self.controller.confirm_enable_leg(self.selected))
         ins.send.clicked.connect(self.send_target)
@@ -1554,7 +1575,7 @@ class MainWindow(QMainWindow):
             cells["measure"].clicked.connect(lambda _=False, k=kind: self.calib_direction(f"{self.calib_leg}_{k}"))
 
     def _shortcuts(self) -> None:
-        self.keys = GlobalKeys(lambda: self.on_esc("釋放（Esc）"), self.software_estop, self)
+        self.keys = GlobalKeys(lambda: self.on_esc("回零點（Esc）"), self.software_estop, self)
         QApplication.instance().installEventFilter(self.keys)
 
     # ---- data in -----------------------------------------------------------------------------------
@@ -1605,7 +1626,7 @@ class MainWindow(QMainWindow):
                                         f"重開 GUI 才清除）：{self.oplog.error}")
         self.log_rows.appendleft((time.strftime("%H:%M:%S"), ev))
         if ev["event"] in ("reply", "refused", "estop", "release", "release_unconfirmed", "source_error", "stop",
-                           "pose_saved", "calib_saved"):
+                           "pose_saved", "calib_saved", "zero") + NOTICE_EVENTS:
             self.reply.show_event(ev)
         if self.page == "log":
             self._refresh_log()
@@ -1710,9 +1731,10 @@ class MainWindow(QMainWindow):
             self.side_panel.setMinimumWidth(lo)
             self.side_panel.setMaximumWidth(hi)
 
-    def release_selected(self) -> None:
-        """「放這顆」: Disable only the selected joint; the others keep holding."""
-        if self.selected and (why := self.controller.release_joint(self.selected)) is not None:
+    def zero_selected(self) -> None:
+        """「這顆回零點」 (the former 「放這顆」, operator 2026-10-14): only the selected joint returns to URDF 0; the
+        others keep holding. No Disable."""
+        if self.selected and (why := self.controller.zero_joint(self.selected)) is not None:
             self.event_signal.emit({"event": "refused", "service": "/motor/enable(false)", "success": False,
                                     "origin": "GUI", "message": why})
         self.refresh()
@@ -1785,12 +1807,25 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def release(self, reason: str) -> None:
-        self.controller.release_all(reason)
-        self.pose.release_all(reason)     # no-op (nothing logged) when pose mode is off
+        """A normal stop (Esc, the banner and top-bar buttons, page change, leaving live or pose mode): every holding
+        joint returns to URDF 0 and keeps holding (operator 2026-10-14). Only 「放掉力矩」 sends Disable. An idle pose
+        mode (nothing holding) just ends."""
+        self.controller.return_to_zero(reason)
+        if self.pose.held:
+            self.pose.zero_all(reason)
+        elif self.pose.active:
+            self.pose.release_all(reason)
+        self.refresh()
+
+    def drop_torque(self) -> None:
+        """「放掉力矩」 (按住 1 秒, operator 2026-10-14): the old release path, Disable for every joint this GUI holds or
+        the driver still enables. F12 and the physical E-stop are separate and release at once."""
+        self.controller.release_all("放掉力矩（按住 1 秒）")
+        self.pose.release_all("放掉力矩（按住 1 秒）")   # no-op (nothing logged) when pose mode is off
         self.refresh()
 
     def on_esc(self, reason: str) -> None:
-        """Esc and the top-bar button: release in single mode; stop and keep holding in pose mode (§18.5)."""
+        """Esc and the top-bar button: every holding joint returns to URDF 0 and keeps holding, in single and pose mode (operator 2026-10-14)."""
         if self.pose.active:
             self.pose.stop()
             self.refresh()
@@ -1946,6 +1981,7 @@ class MainWindow(QMainWindow):
             self._refresh_imu(now)
         elif self.page == "calib":
             self._refresh_calib(now)
+        self._close_step()
 
     def _imu_fresh(self, now: float) -> bool:
         return self.imu_view is not None and now - self.imu_view.received <= IMU_STALE_S
@@ -2019,34 +2055,53 @@ class MainWindow(QMainWindow):
         # the driver enables these, this GUI does not hold them (e.g. after a restart); pose mode holds its own joints
         only = () if self.pose.active else c.driver_only_enabled
         unconfirmed = c.release_unconfirmed   # a Disable not confirmed for 1 s: the driver may still power the joint
-        self.live_banner.setVisible(c.live or bool(only) or self.pose.link_lost or bool(unconfirmed))
+        closing = self._closing and not self._closed
+        left = c.zero_left() + self.pose.zero_left()          # joints still on their way to URDF 0
+        lost = c.feedback_lost or self.pose.feedback_lost     # held joints whose own feedback is missing
+        held_zero = self.pose.zeroing or any(c.joint(j).zeroing for j in c.held)
+        self.live_banner.setVisible(c.live or bool(only) or self.pose.link_lost or bool(unconfirmed) or closing
+                                    or bool(lost) or bool(left) or held_zero)
         if c.link_lost:   # the goals froze at the last commanded position: the target shown follows them (2026-10-14)
             for j in c.held:
                 a, h = c.anchors.map.get(j), c.joint(j)
                 if a is not None and h is not None:
                     self.target[j] = a[0] + (h.goal - a[1])
-        if unconfirmed:
+        if closing:   # decision 8: the window waits for the return; a countdown instead of a dialog
+            secs = max(0, math.ceil(self.close_cap_s - (time.monotonic() - self._close_t0)))
+            self.live_banner.msg.setText(f"關閉中：回零點中（{'、'.join(slot_joint(j) for j in left) or '無'}），最多再等 {secs} 秒，"
+                                         "然後關窗、不送放掉（driver 保持原位）。F12＝放力")
+        elif unconfirmed:
             self.live_banner.msg.setText(f"放掉尚未確認：{'、'.join(slot_joint(j) for j in unconfirmed)}。"
                                          "driver 可能仍在出力，用實體急停")
+        elif lost:
+            self.live_banner.msg.setText(f"回授中斷：{'、'.join(slot_joint(j) for j in lost)}。全部保持原位，沒有放掉；"
+                                         "回授回來後回零點中的關節接著回零點。放掉力矩請按住 1 秒「放掉力矩」")
         elif self.pose.link_lost:   # /motor_status stale: targets stop, the driver holds, the GUI sends no Disable
-            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。Esc＝停住（不放力）；"
+            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點；"
                                          "F12＝放力（送 Disable，連線中斷時可能送不到）。筆電連不上時用實體急停")
         elif c.link_lost:
-            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。Esc 仍會送放掉；筆電連不上時用實體急停")
+            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點；筆電連不上時用實體急停")
         elif only:
             self.live_banner.msg.setText(f"driver 仍在出力但這個 GUI 沒有在控制：{'、'.join(slot_joint(j) for j in only)}。"
-                                         "按 Esc 送放掉；送不到時用實體急停")
+                                         "按住 1 秒「放掉力矩」送放掉；送不到時用實體急停")
+        elif left:
+            self.live_banner.msg.setText("回零點中：每顆每秒最多 10°，到 URDF 0 後保持。新目標會取代回零點。"
+                                         "放掉力矩請按住 1 秒「放掉力矩」")
+        elif held_zero and not c.live:
+            self.live_banner.msg.setText("保持在 URDF 0（未進即時）：不送命令。要送新目標先按住 1 秒進入即時；"
+                                         "放掉力矩請按住 1 秒「放掉力矩」")
         else:
             self.live_banner.msg.setText(
                 ("即時模式：按「送出並保持」會送 Raw MIT 命令，位置每秒最多 15° 跟上。" if self.page == "advanced" else
-                 "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 釋放　F12 急停")
+                 "即時模式：拖移目標窗或按「送出目標」會送命令，每秒最多 15° 跟上。") + "　Esc 回零點　F12 急停")
         self.estop_banner.setVisible(fresh and s.estop)
         self.pose_strip.setVisible(pz.active)
         rel = top.release
-        rel.setText("停住　Esc" if pz.active else "釋放　Esc")
-        rel.setToolTip("姿勢模式：Esc＝停住，凍結在最後送出的位置並繼續出力（不倒）。放力用 F12 或「結束姿勢模式」。"
+        rel.setText("回零點　Esc")
+        rel.setToolTip("姿勢模式：Esc＝每顆回到 URDF 0（每秒最多 10°）後保持，不送放掉。放掉力矩：按住 1 秒「放掉力矩」，或 F12。"
                        if pz.active else
-                       "停止 20 Hz 保持，對每顆出力中的關節送 Disable（driver 送 FD，放力矩；承重的腿會掉），回到預覽。")
+                       "每顆出力中的關節回到 URDF 0（每秒最多 10°）後保持，不送放掉；回到預覽。"
+                       "放掉力矩（送 Disable、承重的腿會掉）：按住 1 秒「放掉力矩」。")
         live_btn = self.mode_seg.buttons["live"], self.adv_page.mode.buttons["live"]
         self.mode_seg.buttons["pose" if pz.active else "live" if c.live else "preview"].setChecked(True)
         self.adv_page.mode.buttons["live" if c.live else "preview"].setChecked(True)
@@ -2063,12 +2118,12 @@ class MainWindow(QMainWindow):
     def _refresh_pose(self, now: float) -> None:
         c = self.controller
         busy = c.held or c.pending
-        why = (f"出力中（{'、'.join(slot_joint(j) for j in c.held)}）：先按 Esc 釋放" if c.held else
+        why = (f"出力中（{'、'.join(slot_joint(j) for j in c.held)}）：按住 1 秒「放掉力矩」後才能重設" if c.held else
                f"等待 driver 回覆 {slot_joint(c.pending)} 的 Enable" if c.pending else "")
         self.reset_btn.setEnabled(not busy)
         # short visible reason (the toolbar has no room at 1280 px); the tooltip and the top chip carry the rest.
         # 「目標姿勢」 is a preview action like reset: hidden while busy, which also frees the room for the reason.
-        self.reset_reason.setText("先按 Esc 釋放" if c.held else "等待 Enable 回覆" if c.pending else "")
+        self.reset_reason.setText("先按住 1 秒「放掉力矩」" if c.held else "等待 Enable 回覆" if c.pending else "")
         self.reset_reason.setToolTip(why)
         self.presets.setVisible(not busy)
         if busy:
@@ -2223,8 +2278,8 @@ class MainWindow(QMainWindow):
                                   (f"\n藍帶＝可送範圍 {deg(band[0])} ～ {deg(band[1])}（driver 原始限位換算）" if band
                                    else "\n沒有可送範圍（沒有新鮮回授或錨點）") + "\n▲＝實際　●＝目標（拖動或用 ←／→）")
         ins.sync.setEnabled(mv is not None and mv.fresh and self.fresh_status() and not held)
-        ins.sync_note.setText("出力中：先按「放這顆」或 Esc" if held else "")
-        ins.sync.setToolTip("出力中不能改錨點：先按「放這顆」或 Esc" if held else
+        ins.sync_note.setText("出力中：按住 1 秒「放掉力矩」後才能改錨點" if held else "")
+        ins.sync.setToolTip("出力中不能改錨點：先按住 1 秒「放掉力矩」" if held else
                             "只改預覽：把目標設成目前實際角度；回授中斷過時改為重新對齊")
         err = ok and (mv.fault or mv.error_code not in (None, 0))   # 0 = "Normal" (motor_model.ERROR_DISPLAY_NAMES)
         ins.error.setVisible(bool(err))
@@ -2428,7 +2483,8 @@ class MainWindow(QMainWindow):
         busy = c.held or c.pending
         for b in (p.poll_on,):
             b.setEnabled(not busy)
-        p.poll_reason.setText(f"出力中（{slot_joint(busy)}）：安全輪詢停用。先按 Esc 釋放。" if busy else "")
+        names = "、".join(slot_joint(j) for j in c.held) or slot_joint(c.pending or "")   # c.held is a tuple; slot_joint takes one name
+        p.poll_reason.setText(f"出力中（{names}）：安全輪詢停用。先按住 1 秒「放掉力矩」。" if busy else "")
         p.poll_reason.setVisible(bool(busy))
         rows = sorted(s.motors.values(), key=lambda m: m.slot_index) if s else []
         p.motors.setRowCount(len(rows))
@@ -2491,7 +2547,7 @@ class MainWindow(QMainWindow):
         elif not held:
             text = "按住上方按鈕 1 秒：送 /motor/enable，成功後從目前位置開始 20 Hz 保持。"
         else:
-            text = "出力中：改數值後按「送出並保持」。Esc 釋放。"
+            text = "出力中：改數值後按「送出並保持」。Esc 回零點。"
         a.reason.setText(text)
         if held:
             a.out_state.set(f"出力中 {short(joint)}・20 Hz 保持", "warning", "warn")
@@ -3003,25 +3059,52 @@ class MainWindow(QMainWindow):
             m.setToolTip(why or f"{name} 往 URDF 正方向轉一下、停住後按：比較目前 p 與站立 p 的正負")
 
     def closeEvent(self, e) -> None:  # noqa: N802
-        if getattr(self, "_closed", False):   # a second Ctrl-C must not shut the source down twice
+        if self._finished:   # a second close (Ctrl-C twice) must not shut the source down twice
             return super().closeEvent(e)
-        self._closed = True
-        QApplication.instance().removeEventFilter(self.keys)
-        if self._powering():   # a viewer GUI sends nothing on close (operator 2026-10-14)
-            self.controller.release_all("關閉視窗")
-            self.pose.release_all("關閉視窗")
-        elif only := self.controller.driver_only_enabled:   # this GUI powers nothing: notify only, release nothing
+        if self._powering() and not self._closed:   # decision 8: return to URDF 0 first; the window stays open meanwhile
+            if not self._closing:
+                self._closing, self._close_t0 = True, time.monotonic()
+                self.controller.return_to_zero("關閉視窗：回零點")
+                self.pose.zero_all("關閉視窗：回零點")
+            e.ignore()          # no Disable on the way: the driver holds the last command; _close_step closes later
+            return
+        if not self._closing and (only := self.controller.driver_only_enabled):   # this GUI powers nothing: notify only
             # parentless and kept referenced: a parented box is not a primary window, so Qt may quit before it is shown.
             # Non-modal: a modal box here would block the offscreen runs (test_hmi_app closes such a window).
             self._driver_notice = QMessageBox(QMessageBox.Icon.Information, "driver 仍在出力", (
                 f"這個視窗沒有出力，關閉時不會放掉。driver 仍顯示下列關節為出力中：{'、'.join(slot_joint(j) for j in only)}。"
-                "要放掉請到出力中的視窗按 Esc，或按實體急停。"), QMessageBox.StandardButton.Ok)
+                "要放掉請到出力中的視窗按住 1 秒「放掉力矩」，或按實體急停。"), QMessageBox.StandardButton.Ok)
             self._driver_notice.show()
-        if left := self._wait_releases():
+        self._finished = self._closed = True
+        QApplication.instance().removeEventFilter(self.keys)   # Esc and F12 stay live during the return above
+        if left := self._wait_releases():   # Disables still pending from an earlier release (e.g. F12) are awaited
             self._warn_release_unconfirmed(left)
         self.timer.stop()
         self.source.shutdown()
         super().closeEvent(e)
+        if self.quit_on_close:   # the signal path: quit the loop only once the window is really gone
+            QApplication.quit()
+
+    @property
+    def returning_to_zero(self) -> bool:
+        """The window is closing and waits for the joints to return to URDF 0 (no Disable is sent meanwhile)."""
+        return self._closing and not self._closed
+
+    def force_close(self) -> None:
+        """A second close request while the return runs (a second Ctrl-C): stop waiting; still no Disable."""
+        self._closed = True
+        self.close()
+
+    def _close_step(self) -> None:
+        """Called from refresh (20 Hz) while closing: the window closes once every joint is at URDF 0 (within 1 deg),
+        nothing powers any more (F12), or the cap ran out (operator 2026-10-14, decision 8)."""
+        if not self.returning_to_zero:
+            return
+        waiting = self.controller.zero_left() + self.pose.zero_left()
+        if waiting and self._powering() and time.monotonic() - self._close_t0 < self.close_cap_s:
+            return
+        self._closed = True
+        self.close()
 
     def _powering(self) -> bool:
         """This GUI powers or is powering a joint (the same condition as set_page): only then does it release."""
@@ -3083,9 +3166,17 @@ def main(argv: list[str] | None = None) -> int:
     w, h = (int(v) for v in args.size.split("x"))
     win.resize(w, h)
     win.show()
-    # Ctrl-C, kill, SSH hang-up: close the window so closeEvent sends the Disables (rclpy leaves signals to us)
+    # Ctrl-C, kill, SSH hang-up: close the window through closeEvent (joints still holding return to URDF 0 first, and
+    # no Disable is sent; rclpy leaves signals to us). The handler only schedules this, on the event loop; closeEvent
+    # quits the loop once the window is really gone, so the return is not cut short.
+    def on_signal() -> None:
+        win.quit_on_close = True
+        if win.returning_to_zero:   # a second signal while the return runs: stop waiting, still no Disable
+            win.force_close()
+        else:
+            win.close()
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: QTimer.singleShot(0, lambda: (win.close(), app.quit())))   # from the event loop; then quit, so a closeEvent notice cannot keep exec() alive
+        signal.signal(sig, lambda *_: QTimer.singleShot(0, on_signal))
     wake = QTimer(win)                 # Python signal handlers only run when the interpreter gets control
     wake.timeout.connect(lambda: None)
     wake.start(200)

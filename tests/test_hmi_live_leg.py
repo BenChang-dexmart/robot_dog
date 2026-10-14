@@ -116,12 +116,13 @@ def test_range_reason_names_how_far_outside():
     assert r.c.range_reason(HIP) is None
 
 
-def test_a_refused_enable_in_the_middle_releases_the_whole_leg():
+def test_a_refused_enable_in_the_middle_ends_the_chain_and_zeroes_the_hip_without_a_disable():
+    # operator 2026-10-14 decision 3: the hip already powered returns to URDF 0 and keeps holding; nothing is released
     r = live(Rig(refuse={"RR_thigh"}))
     r.c.confirm_enable_leg(HIP)
     assert r.ons() == ["RR_hip", "RR_thigh"]               # calf is never asked
-    assert r.c.held == ()
-    assert "RR_hip" in r.offs()
+    assert r.c.held == (HIP,) and r.c.joint(HIP).zeroing
+    assert "RR_hip" not in r.offs()
 
 
 def test_the_leg_skips_a_joint_that_already_holds():
@@ -238,7 +239,8 @@ def test_link_loss_during_the_chain_cancels_only_the_pending_enable_and_keeps_th
     assert r.ons() == ["RR_hip", "RR_thigh"] and r.c.held == (HIP,)
 
 
-def test_enable_reply_timeout_with_fresh_status_during_the_chain_still_releases_the_leg():
+def test_enable_reply_timeout_with_fresh_status_during_the_chain_cancels_only_the_pending_thigh():
+    # decision 3: the timed-out thigh is cancelled; the hip it already powered returns to URDF 0 and keeps holding
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -247,18 +249,21 @@ def test_enable_reply_timeout_with_fresh_status_during_the_chain_still_releases_
         r.clock.t += TICK_S
         r.feed()
         r.c.tick()
-    assert r.c.held == () and ("RR_hip", False) in r.enables
+    assert r.c.held == (HIP,) and r.c.joint(HIP).zeroing
+    assert ("RR_thigh", False) in r.enables and ("RR_hip", False) not in r.enables
 
 
-def test_a_refused_enable_in_the_chain_releases_only_the_leg_not_the_other_joints():
-    # audit 2026-10-14 E: CALF holds from a single enable; the leg chain (HIP, THIGH) is refused at THIGH
+def test_a_refused_enable_in_the_chain_zeroes_every_holding_joint_and_disables_none_of_them():
+    # audit 2026-10-14 E (kept: the chain ends at THIGH) + operator 2026-10-14 decision 3: CALF and the powered HIP both
+    # return to URDF 0 and keep holding; a refusal releases nothing
     r = live(Rig(refuse={"RR_thigh"}))                    # the Rig matches slot names
     assert r.c.confirm_enable(CALF) is None
     r.enables.clear()
     assert r.c.confirm_enable_leg(HIP) is None
     assert r.ons() == ["RR_hip", "RR_thigh"]
-    assert r.c.held == (CALF,)
-    assert "RR_hip" in r.offs() and "RR_calf" not in r.offs()
+    assert set(r.c.held) == {CALF, HIP}
+    assert r.c.joint(CALF).zeroing and r.c.joint(HIP).zeroing
+    assert "RR_hip" not in r.offs() and "RR_calf" not in r.offs()
 
 
 def test_release_one_joint_during_the_chain_ends_it_and_cancels_the_pending_enable():
@@ -325,8 +330,9 @@ def test_link_loss_cancels_the_pending_thigh_at_the_transition_and_a_late_succes
     assert r.enables.count(("RR_thigh", False)) == 2     # the late success is revoked by a second Disable
 
 
-def test_link_loss_hold_failure_stops_only_that_joint_and_it_is_not_resent_until_a_new_target():
-    # reviewer 2026-10-14 item 3 (decision 1): a /motor/set_command failure while the status is stale releases nothing
+def test_link_loss_hold_failure_stops_only_that_joint_and_it_returns_to_zero_when_the_link_is_back():
+    # reviewer 2026-10-14 item 3: a /motor/set_command failure while the status is stale releases nothing; decision 4
+    # (operator 2026-10-14): when the link is back the joints return to URDF 0 by themselves, the refused one included
     r = live(Rig())
     assert r.c.confirm_enable_leg(HIP) is None and r.c.held == (HIP, THIGH, CALF)
     r.defer = True
@@ -341,7 +347,8 @@ def test_link_loss_hold_failure_stops_only_that_joint_and_it_is_not_resent_until
     assert r.enables == [("RR_hip", True), ("RR_thigh", True), ("RR_calf", True)]   # no Disable at all
     assert r.c.joint(CALF).paused and not r.c.joint(HIP).paused
     n = len(r.deferred)
-    r.feed()                                             # link back: the calf is not re-sent before a new target
+    r.feed()                                             # link back: the return to URDF 0 starts by itself
     r.clock.t += TICK_S
     r.c.tick()
-    assert not any(f["joint_name"] == "RR_calf" for f, _ in r.deferred[n:])
+    assert any(f["joint_name"] == "RR_calf" for f, _ in r.deferred[n:])
+    assert r.c.joint(CALF).zeroing and not r.c.joint(CALF).paused
