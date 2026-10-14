@@ -1,6 +1,6 @@
 # DEXMART 四足機器人軟體：安裝與操作說明書
 
-版本：2026-10-13（安裝包版本見檔名與安裝後的 `INSTALL_REPORT.txt`）
+版本：2026-10-14（安裝包版本見檔名與安裝後的 `INSTALL_REPORT.txt`）
 
 各項設定的位置與交付時的值、IPC 的版本與套件清單、開機自動啟動、IMU 接線，集中寫在 `ENVIRONMENT_zh-TW.md`。
 
@@ -463,7 +463,7 @@ sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟
 |---|---|
 | IPC 上 driver 建置、IMU 50 Hz、馬達回授（`FD_ONLY`） | 實機，2026-10-08，AAEON 那一台 |
 | 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過 |
-| IPC 安裝包 | 實機，2026-10-13：安裝包 `4c0a127` 在交付的 IPC 上執行，`RESULT: PASS`（安裝程式內的離線測試 645 項通過、11 項略過）。之後的程式修改（到 2026-10-14）是複製檔案後在 IPC 上手動建置，沒有重建安裝包 |
+| IPC 安裝包 | 實機，2026-10-13：安裝包 `4c0a127` 在交付的 IPC 上執行，`RESULT: PASS`（安裝程式內的離線測試 645 項通過、11 項略過）。2026-10-14 的程式修改是複製檔案後在 IPC 上手動建置。2026-10-14 重建的兩個安裝包（IPC、電腦）只做了建包與內容比對（包內原始碼和 IPC 上的相同），沒有在 IPC 或電腦上執行安裝 |
 | 精簡後的 GUI（關節／IMU／進階） | 離線：模擬機器狗 |
 | 線上安裝，Ubuntu 24.04（Jazzy） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`；和 Humble 的模擬 driver 互通（topic、急停、Enable／Disable）。未在實體電腦安裝 |
 | 線上安裝，Ubuntu 26.04（Lyrical） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`。GUI 套件用 apt（`python3-pyside6.*`、`python3-vtk9`）。未在實體電腦用安裝包安裝 |
