@@ -531,7 +531,8 @@ def test_refused_target_while_driver_released_the_joint_still_releases():
     assert r.c.held == () and ("FR_calf", False) in r.enables
 
 
-def test_refused_target_while_status_is_stale_releases():
+def test_refused_target_while_status_is_stale_keeps_holding_and_pauses_that_joint():
+    # reviewer 2026-10-14 item 3 (decision 1): a refusal during the link loss stops only that joint's re-send; no Disable
     r = Rig().live_and_hold()
 
     def refuse_and_let_status_age(fields):
@@ -540,7 +541,8 @@ def test_refused_target_while_status_is_stale_releases():
 
     r.reject_when = refuse_and_let_status_age
     r.step(1)
-    assert r.c.held == () and ("FR_calf", False) in r.enables
+    assert r.c.held == ("FR_calf_joint",) and r.c.joint("FR_calf_joint").paused
+    assert ("FR_calf", False) not in r.enables
 
 
 def test_held_joint_the_driver_released_for_more_than_one_second_is_released_on_the_gui_side():

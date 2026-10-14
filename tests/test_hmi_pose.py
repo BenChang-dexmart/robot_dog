@@ -284,20 +284,27 @@ def test_f12_estop_then_disable_every_joint():
 
 
 def test_stale_status_while_holding_sends_nothing_and_freezes_the_ramp():
-    """Link loss (operator 2026-10-13, as live mode): no Disable, no targets, the ramp stops; it resumes on recovery."""
+    """Link loss (operator 2026-10-13, as live mode): no Disable, no targets. The ramp freezes at the last command when
+    the link is lost and stays there after it returns (operator 2026-10-14: nothing moves until a new send)."""
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(3)
-    n_enable, n_cmd, s = len(r.enables), len(r.commands), r.c.s
+    assert r.c.s < 1.0                                   # the ramp is under way
+    n_enable, n_cmd = len(r.enables), len(r.commands)
     r.clock.t += 0.6
     r.c.tick()
+    frozen = dict(r.c.p_cmd)
     r.c.tick()
     assert r.c.active and r.c.link_lost
-    assert len(r.enables) == n_enable and len(r.commands) == n_cmd and r.c.s == s
+    assert len(r.enables) == n_enable and len(r.commands) == n_cmd and r.c.s == 1.0 and r.c.p_cmd == frozen
     assert [e["event"] for e in r.events].count("link_lost") == 1
     r.feed()
-    r.c.tick()
-    assert r.c.active and not r.c.link_lost and r.c.s > s and len(r.commands) > n_cmd
+    r.step(5)
+    assert r.c.active and not r.c.link_lost and r.c.s == 1.0 and r.c.p_cmd == frozen
+    assert len(r.commands) > n_cmd                       # the hold resumes, at the frozen position
+    for f in r.commands[n_cmd:]:
+        j = next(k for k in frozen if k.removesuffix("_joint") == f["joint_name"])
+        assert f["position"] == frozen[j] and f["velocity"] == 0.0
 
 
 def test_stalled_replies_do_not_let_the_ramp_run_ahead():
@@ -617,3 +624,139 @@ def test_mock_frame_still_converts_once():
     assert not mv.frame_active
     assert to_p(mv, 0.2) == mv.zero_offset + mv.direction * 0.2
     assert to_q(mv, to_p(mv, 0.2)) == pytest.approx(0.2)
+
+
+# ---- review 2026-10-14 C: link loss cancels only the pending member ---------------------------------------
+@pytest.mark.parametrize("ok", [True, False])
+def test_link_loss_reply_of_a_pending_member_cancels_only_that_member(ok):
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None                  # FR_calf first, then RR_hip
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    cb1(True, "Enable requested")                        # FR_calf holds
+    r.clock.t += 1.0                                     # /motor_status stale, no feed
+    cb2(ok, "Enable requested" if ok else "motor slot is disabled in config")   # RR_hip's reply arrives
+    assert r.c.held == ("FR_calf_joint",)
+    assert ("FR_calf", False) not in r.enables
+    assert (("RR_hip", False) in r.enables) == ok        # a driver refusal leaves RR_hip disabled: no Disable (live.py)
+
+
+def test_link_loss_enable_timeout_cancels_only_the_pending_member():
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    (cb1, _, _), _ = r.waiting
+    r.waiting.clear()
+    cb1(True, "Enable requested")                        # FR_calf holds; RR_hip's reply never comes
+    r.clock.t += 2.5                                     # > ENABLE_REPLY_TIMEOUT_S, no feed: stale
+    r.c.tick()
+    assert r.c.held == ("FR_calf_joint",)
+    assert ("RR_hip", False) in r.enables and ("FR_calf", False) not in r.enables
+
+
+def test_link_loss_cancel_shrinks_members_so_a_new_pose_is_accepted_after_reconnect():
+    # coordinator 2026-10-14 (decision 4, pose mode): after the cancel the held member takes a new pose on reconnect
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    r.auto = True                                         # FR_calf's hold commands get their replies at once (ramp moves)
+    cb1(True, "Enable requested")                         # FR_calf holds
+    r.clock.t += 1.0                                      # link lost, no feed
+    cb2(False, "motor slot is disabled in config")         # RR_hip refused while stale: cancelled
+    assert r.c.members == ("FR_calf_joint",) and r.c.held == ("FR_calf_joint",)
+    assert ("RR_hip", False) not in r.enables and ("FR_calf", False) not in r.enables   # refused: no Disable
+    r.c.tick()
+    assert r.c.link_lost and r.c.active
+    r.feed()                                              # link back
+    r.c.tick()
+    assert not r.c.link_lost and r.c.why_not_send() is None
+    n = len(r.commands)
+    assert r.c.send_pose(targets()) is None               # RR_hip is no member any more: only FR_calf moves
+    assert set(r.c.goal) == {"FR_calf_joint"}
+    r.step(int(r.c.duration / TICK_S) + 3)
+    assert r.commands[n:] and all(f["joint_name"] == "FR_calf" for f in r.commands[n:])
+    assert r.sent("FR_calf_joint")[-1]["position"] == pytest.approx(r.c.goal["FR_calf_joint"])
+
+
+def test_link_loss_cancels_the_whole_round_not_only_the_replying_member():
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    r.clock.t += 1.0                                      # link lost before any reply
+    cb1(False, "motor slot is disabled in config")        # FR_calf refused while stale
+    assert ("RR_hip", False) in r.enables                 # RR_hip has not replied: its Enable is cancelled too
+    assert ("FR_calf", False) not in r.enables            # the driver refused FR_calf: no Disable for it
+    assert r.c.members == () and r.c.pending == set() and r.c.held == ()
+    cb2(True, "Enable requested")                         # the late success of the round is undone
+    assert r.enables.count(("RR_hip", False)) == 2 and r.c.held == ()
+
+
+def test_link_loss_cancels_the_pending_round_at_the_transition_and_a_late_success_is_revoked():
+    # reviewer 2026-10-14 item 1 (pose): cancelled at the link-loss transition; the late success is revoked, never held
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    cb1(True, "Enable requested")                         # FR_calf holds
+    r.clock.t += 1.0                                      # link lost, no feed
+    r.c.tick()                                            # the transition cancels the unanswered RR_hip Enable
+    assert r.c.pending == set() and r.c.held == ("FR_calf_joint",)
+    assert ("RR_hip", False) in r.enables
+    r.feed()                                              # link back
+    r.c.tick()
+    cb2(True, "Enable requested")                         # RR_hip's late success: revoked, never held
+    assert r.c.held == ("FR_calf_joint",)
+    assert r.enables.count(("RR_hip", True)) == 1 and r.enables.count(("RR_hip", False)) == 2
+
+
+def test_link_loss_hold_failure_stops_only_that_joint_and_the_next_pose_restarts_it():
+    # reviewer 2026-10-14 item 3 (pose): a /motor/set_command failure during the link loss releases nothing
+    r = Rig(auto=False)
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    (cb1, _, _), (cb2, _, _) = r.waiting
+    r.waiting.clear()
+    cb1(True, "Enable requested")
+    cb2(True, "Enable requested")                         # both hold; their first commands wait for replies
+    assert set(r.c.held) == set(MEMBERS)
+    fr_cmd_cb = r.waiting[0][0]                           # FR_calf's command was sent first
+    r.clock.t += 1.0                                      # /motor_status stale
+    r.c.tick()
+    fr_cmd_cb(False, "position safety limit exceeded")    # the FR_calf command is refused during the link loss
+    assert set(r.c.held) == set(MEMBERS) and not any(on is False for _, on in r.enables)
+    assert not r.c.hold.is_holding("FR_calf") and r.c.hold.is_holding("RR_hip")
+    r.feed()                                              # link back
+    r.c.tick()
+    assert not r.c.link_lost and r.c.why_not_send() is None
+    for cb, ok, msg in list(r.waiting):                   # the outstanding command replies arrive now
+        cb(ok, msg)
+    r.waiting.clear()
+    r.auto = True
+    assert r.c.send_pose(targets()) is None
+    assert r.c.hold.is_holding("FR_calf")                 # the new target restarted the stopped hold
+    r.step(int(r.c.duration / TICK_S) + 3)
+    assert r.sent("FR_calf_joint")[-1]["position"] == pytest.approx(r.c.goal["FR_calf_joint"])
+
+
+def test_a_hold_failure_seen_stale_freezes_the_ramp_even_if_the_next_tick_is_fresh():
+    # reviewer 2026-10-14 round 2: the reply callback sees stale status, the next tick already fresh; the ramp must not
+    # run on for the stopped joint, or the next send_pose would start from a p_cmd the driver never reached (a jump)
+    r = Rig()
+    r.c.enter()
+    assert r.c.confirm_enable() is None
+    assert r.c.send_pose(targets(fr_calf_deg=60.0)) is None
+    r.step(5)
+    assert 0.0 < r.c.s < 1.0
+    frozen = dict(r.c.p_cmd)
+    r.clock.t += 1.0                                       # status stale for the callback only
+    r.c._hold_stopped("FR_calf", "position safety limit exceeded")
+    r.feed()                                               # fresh again before the next tick
+    r.step(10)
+    assert r.c.s == 1.0 and r.c.p_cmd == pytest.approx(frozen)
+    assert all(on is not False for _, on in r.enables)     # nothing released

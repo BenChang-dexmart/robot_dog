@@ -34,6 +34,7 @@ class Rig:
         self.clock = Clock()
         self.enables, self.events, self.waiting = [], [], []
         self.auto, self.refuse = auto, set(refuse)
+        self.defer, self.deferred = False, []        # defer: /motor/set_command replies wait in self.deferred
         self.p = {HIP: 0.0, THIGH: 0.1, CALF: -0.1}
         self.member = {HIP: True, THIGH: True, CALF: True}
         self.c = LiveController(self._enable, self._command, lambda stop, cb: cb(True, "ok") or True,
@@ -51,6 +52,9 @@ class Rig:
         return True
 
     def _command(self, fields, cb):
+        if self.defer:
+            self.deferred.append((fields, cb))
+            return True
         cb(True, "Command validated")
         return True
 
@@ -268,3 +272,76 @@ def test_release_one_joint_during_the_chain_ends_it_and_cancels_the_pending_enab
     tcb, tok, tmsg = r.waiting.pop(0)                    # the thigh Enable reply arrives late
     tcb(tok, tmsg)
     assert r.c.held == () and "RR_calf" not in r.ons()
+
+
+def test_link_loss_then_the_pending_thigh_succeeds_cancels_only_the_thigh():
+    # Review 2026-10-14 A: a reply during the link loss must not release the hip that is already powered
+    r = live(Rig(auto=False))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # hip held; thigh Enable requested, no reply yet
+    r.clock.t += 1.0                                     # /motor_status stale (> 0.5 s), no feed
+    assert not r.c.status_fresh() and r.c.held == (HIP,)
+    tcb, tok, tmsg = r.waiting.pop(0)
+    tcb(tok, tmsg)                                       # thigh success arrives during the link loss
+    assert r.c.held == (HIP,) and r.c.pending is None
+    assert ("RR_thigh", False) in r.enables and ("RR_hip", False) not in r.enables
+    r.feed()                                             # link back: the calf is never requested, the hip keeps holding
+    r.c.tick()
+    assert r.ons() == ["RR_hip", "RR_thigh"] and r.c.held == (HIP,)
+
+
+def test_link_loss_then_the_pending_thigh_is_refused_sends_no_disable_for_it():
+    # reviewer 2026-10-14 item 2: a driver refusal ends the chain; the refused motor stays disabled, so no Disable
+    r = live(Rig(auto=False, refuse={"RR_thigh"}))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # hip held
+    r.clock.t += 1.0                                     # /motor_status stale
+    tcb, tok, tmsg = r.waiting.pop(0)                    # the driver refuses the thigh
+    assert tok is False
+    tcb(tok, tmsg)
+    assert r.c.held == (HIP,) and r.c.pending is None
+    assert ("RR_thigh", False) not in r.enables and ("RR_hip", False) not in r.enables
+    assert "RR_calf" not in r.ons()
+
+
+def test_link_loss_cancels_the_pending_thigh_at_the_transition_and_a_late_success_is_revoked():
+    # reviewer 2026-10-14 item 1: cancelled at the link-loss transition, not when its reply comes; no calf after reconnect
+    r = live(Rig(auto=False))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # hip held; thigh Enable requested
+    r.clock.t += 1.0                                     # /motor_status stale
+    r.c.tick()                                           # the transition cancels the unanswered thigh Enable
+    assert r.c.pending is None and r.c.held == (HIP,)
+    assert ("RR_thigh", False) in r.enables
+    r.feed()                                             # link back
+    r.c.tick()
+    tcb, tok, tmsg = r.waiting.pop(0)                    # the thigh's Enable reply arrives after the reconnect
+    tcb(tok, tmsg)
+    assert r.ons() == ["RR_hip", "RR_thigh"]             # the calf is never requested
+    assert r.c.held == (HIP,)
+    assert r.enables.count(("RR_thigh", False)) == 2     # the late success is revoked by a second Disable
+
+
+def test_link_loss_hold_failure_stops_only_that_joint_and_it_is_not_resent_until_a_new_target():
+    # reviewer 2026-10-14 item 3 (decision 1): a /motor/set_command failure while the status is stale releases nothing
+    r = live(Rig())
+    assert r.c.confirm_enable_leg(HIP) is None and r.c.held == (HIP, THIGH, CALF)
+    r.defer = True
+    r.clock.t += TICK_S
+    r.feed()
+    r.c.tick()                                           # the 20 Hz hold sends the held commands; replies are deferred
+    calf_cb = next(cb for f, cb in r.deferred if f["joint_name"] == "RR_calf")
+    r.clock.t += 1.0                                     # /motor_status stale
+    r.c.tick()
+    calf_cb(False, "position safety limit exceeded")     # the calf's command is refused during the link loss
+    assert r.c.held == (HIP, THIGH, CALF)                # nothing released
+    assert r.enables == [("RR_hip", True), ("RR_thigh", True), ("RR_calf", True)]   # no Disable at all
+    assert r.c.joint(CALF).paused and not r.c.joint(HIP).paused
+    n = len(r.deferred)
+    r.feed()                                             # link back: the calf is not re-sent before a new target
+    r.clock.t += TICK_S
+    r.c.tick()
+    assert not any(f["joint_name"] == "RR_calf" for f, _ in r.deferred[n:])

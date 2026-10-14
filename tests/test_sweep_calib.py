@@ -1,8 +1,8 @@
 """Offline maths of the three-capture calibration of one joint (can_control/hmi/sweep.py). No Qt, no ROS, no CAN.
 
 The captures are synthesised from the URDF model: p = zero + direction * q at the two ends and at the stand pose,
-and the inclinometer angle is bar_angle() at the stand pose. The solver must return the direction and zero they were
-built from.
+and the 零位 angle typed in is q in degrees at the stand pose. The solver must return the direction and zero they
+were built from.
 """
 
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from can_control.hmi.sweep import SweepResult, apply_slot, bar_angle, capture_p, proposed_slot, raw_p, solve
+from can_control.hmi.sweep import SweepResult, apply_slot, capture_p, proposed_slot, raw_p, solve
 from can_control.hmi.urdf_model import UrdfModel
 from can_control.motor_model import load_motor_configs
 
@@ -25,25 +25,22 @@ def model():
     return UrdfModel()
 
 
-def bar(model, joint, q):
-    leg, kind = joint.split("_")
-    return bar_angle(model, leg, kind, q)
-
-
 def synth(model, joint, d, z, q_plus=0.6, q_minus=-0.6, q_zero=0.1):
-    """The captures a joint with direction ``d`` and raw zero ``z`` gives, as keyword arguments of solve()."""
+    """The captures a joint with direction ``d`` and raw zero ``z`` gives, as keyword arguments of solve(). The typed
+    零位 angle is the URDF joint angle q_zero in degrees."""
     return dict(p_plus=z + d * q_plus, p_minus=z + d * q_minus, p_zero=z + d * q_zero,
-                zero_angle_deg=bar(model, joint, q_zero))
+                zero_angle_deg=math.degrees(q_zero))
 
 
 @pytest.mark.parametrize("joint", JOINTS)
-def test_bar_angle_is_linear_with_slope_plus_or_minus_one(model, joint):
-    # the solver inverts bar_angle by k = d(bar)/dq: this is the assumption it relies on
-    t0 = bar(model, joint, 0.0)
-    k = (bar(model, joint, 0.01) - t0) / math.degrees(0.01)
-    assert abs(abs(k) - 1.0) < 1e-6, k
-    for q in (-1.5, -0.7, 0.3, 1.5):
-        assert bar(model, joint, q) - t0 == pytest.approx(k * math.degrees(q), abs=1e-6)
+@pytest.mark.parametrize("d", [1, -1])
+def test_zero_offset_is_p_zero_minus_direction_times_the_typed_radians(model, joint, d):
+    # the 零位 angle is the URDF joint angle in degrees: zero_offset = p_zero - direction * radians(input)
+    z, typed = 0.4, 20.0
+    r = solve(joint, p_plus=z + d * 0.6, p_minus=z - d * 0.6, p_zero=z + 0.1, zero_angle_deg=typed, p_max=12.5,
+              model=model)
+    assert r.ok and r.direction == d, r.errors
+    assert r.zero_offset == pytest.approx(z + 0.1 - d * math.radians(typed), abs=1e-4)
 
 
 @pytest.mark.parametrize("joint", JOINTS)
@@ -72,7 +69,7 @@ def test_a_reading_beyond_mit_p_max_is_refused(model):
 
 
 def test_limits_are_inset_to_0_3_rad_inside_p_max_with_a_warning(model):
-    kw = dict(p_plus=3.1, p_minus=0.0, p_zero=1.5, zero_angle_deg=bar(model, "RR_thigh", 0.2))
+    kw = dict(p_plus=3.1, p_minus=0.0, p_zero=1.5, zero_angle_deg=math.degrees(0.2))
     r = solve("RR_thigh", **kw, p_max=3.2, model=model)
     assert r.ok and r.errors == []
     assert r.min_position == pytest.approx(0.0) and r.max_position == pytest.approx(2.9)
@@ -81,7 +78,7 @@ def test_limits_are_inset_to_0_3_rad_inside_p_max_with_a_warning(model):
 
 
 def test_zero_outside_the_limits_is_a_warning_and_the_result_stays_ok(model):
-    kw = dict(p_plus=1.0, p_minus=0.0, p_zero=0.5, zero_angle_deg=bar(model, "RR_thigh", -0.8))
+    kw = dict(p_plus=1.0, p_minus=0.0, p_zero=0.5, zero_angle_deg=math.degrees(-0.8))
     r = solve("RR_thigh", **kw, p_max=3.2, model=model)
     assert r.ok and r.errors == [], r.errors               # zero_offset 1.3 > max 1.0
     assert r.zero_offset == pytest.approx(1.3, abs=1e-4)
@@ -90,7 +87,7 @@ def test_zero_outside_the_limits_is_a_warning_and_the_result_stays_ok(model):
 
 def test_a_zero_reading_outside_the_urdf_joint_limits_is_a_warning(model):
     kw = synth(model, "RR_thigh", 1, 0.4)
-    kw["zero_angle_deg"] = 477.0                          # wraps to q = 69.3 deg; URDF RR_thigh upper limit is 45 deg
+    kw["zero_angle_deg"] = 60.0                           # q = 60 deg; URDF RR_thigh upper limit is 45 deg (0.7854 rad)
     r = solve("RR_thigh", **kw, p_max=12.5, model=model)
     assert r.ok and r.errors == [], r.errors               # a warning only, never a refusal
     assert any("URDF" in w for w in r.warnings), r.warnings

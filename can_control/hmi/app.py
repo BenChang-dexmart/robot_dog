@@ -1027,11 +1027,7 @@ def callout(kind: str) -> QLabel:
 
 
 SWEEP_NAMES = {"plus": "＋端", "minus": "−端", "zero": "零位"}
-SWEEP_CONVENTION = {   # how the inclinometer is read for 零位 (bar_angle in can_control/hmi/sweep.py)
-    "hip": "量法（髖）：從後面看，腿平面偏離垂直的角度；下端偏向機器人右側為＋（傾角儀貼在大腿側面、橫跨腿量）。",
-    "thigh": "量法（大腿）：大腿桿從正下方量；下端偏向機器人後方為＋。",
-    "calf": "量法（小腿）：小腿桿與大腿桿都從正下方量，下端偏向後方為＋；這裡填兩個讀數，程式用「小腿桿 − 大腿桿」。",
-}
+SWEEP_CONVENTION = "把 3D 模型拖到和實際的腿一樣，填 3D 顯示的這個關節角度（度）。腿在 URDF 零位時填 0。"   # the 零位 input, every joint
 
 
 class CalibPage(QWidget):
@@ -1213,7 +1209,7 @@ class CalibPage(QWidget):
         self.sw_state = Chip()
         head.addWidget(self.sw_state)
         bl.addLayout(head)
-        bl.addWidget(label("1. 選關節。　2. 把關節擺到＋端、停住，按「＋端」。　3. 擺到−端、停住，按「−端」。　4. 擺到任意站姿、停住，在下面填傾角儀讀數（度），按「零位」。三個都擷取後顯示結果；每一列可以單獨重按覆蓋。　5. 看「舊值 → 新值」，按住 1 秒寫入；寫入後要重啟 driver 才會生效。寫入的是這台電腦上的 config/motors.json，driver 在 IPC 時要先複製過去（見說明書第 7 節）。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
+        bl.addWidget(label("1. 選關節。　2. 把關節擺到＋端、停住，按「＋端」。　3. 擺到−端、停住，按「−端」。　4. 擺到任意站姿、停住，把 3D 模型拖到和實際的腿一樣，在下面填 3D 顯示的這個關節角度（度），按「零位」。三個都擷取後顯示結果；每一列可以單獨重按覆蓋。　5. 看「舊值 → 新值」，按住 1 秒寫入；寫入後要重啟 driver 才會生效。寫入的是這台電腦上的 config/motors.json，driver 在 IPC 時要先複製過去（見說明書第 7 節）。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
         self.sw_now = label("", "caption", wrap=True)
         bl.addWidget(self.sw_now)
         grid = QGridLayout()
@@ -1223,7 +1219,7 @@ class CalibPage(QWidget):
         self.sw_minus = QPushButton("−端")
         self.sw_minus.setToolTip("−端：另一端（在 3D 視圖把角度調小時，模型轉到的那一端）")
         self.sw_zero = QPushButton("零位")
-        self.sw_zero.setToolTip("零位：關節停在任意站姿；先填下面的傾角儀讀數再按")
+        self.sw_zero.setToolTip("零位：關節停在任意站姿；先把 3D 模型拖到和實際的腿一樣，填下面的角度（度）再按")
         self.sw_val = {}
         for row, (key, btn) in enumerate((("plus", self.sw_plus), ("minus", self.sw_minus), ("zero", self.sw_zero))):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1235,14 +1231,11 @@ class CalibPage(QWidget):
         bl.addLayout(grid)
         inputs = QHBoxLayout()
         inputs.setSpacing(SP["s"])
-        self.sw_in1_label = label("", "section")
+        self.sw_in1_label = label("零位：3D 模型上這個關節的角度（度）", "section")
         self.sw_in1 = QLineEdit()
-        self.sw_in2_label = label("", "section")
-        self.sw_in2 = QLineEdit()
-        for field in (self.sw_in1, self.sw_in2):
-            field.setPlaceholderText("度")
-            field.setMaximumWidth(110)
-        for w in (self.sw_in1_label, self.sw_in1, self.sw_in2_label, self.sw_in2):
+        self.sw_in1.setPlaceholderText("度")
+        self.sw_in1.setMaximumWidth(110)
+        for w in (self.sw_in1_label, self.sw_in1):
             inputs.addWidget(w)
         inputs.addStretch(1)
         bl.addLayout(inputs)
@@ -2753,24 +2746,18 @@ class MainWindow(QMainWindow):
         self.sweep_window.clear()
         self._sweep_clear()
         self.sweep_msg = ""
-        self.calib_page.sw_in1.clear()   # the readings typed for the previous joint
-        self.calib_page.sw_in2.clear()
+        self.calib_page.sw_in1.clear()   # the angle typed for the previous joint
         self.refresh()
 
-    def _sweep_angle_inputs(self, joint: str) -> tuple[list[float] | None, str | None]:
-        """The inclinometer readings typed for 零位 (deg): one for hip and thigh, two for calf (小腿桿, 大腿桿)."""
-        p = self.calib_page
-        fields = [p.sw_in1, p.sw_in2] if slot_joint(joint).endswith("_calf") else [p.sw_in1]
-        values = []
-        for f in fields:
-            try:
-                v = float(f.text().strip().replace("−", "-"))
-            except ValueError:
-                return None, "傾角讀數要填度數（數字）"
-            if not math.isfinite(v):
-                return None, "傾角讀數要填有限的數字"
-            values.append(v)
-        return values, None
+    def _sweep_angle_input(self) -> tuple[float | None, str | None]:
+        """The joint angle typed for 零位 (deg), as the 3D model shows it: the same input for hip, thigh and calf."""
+        try:
+            v = float(self.calib_page.sw_in1.text().strip().replace("−", "-"))
+        except ValueError:
+            return None, "零位的關節角度要填度數（數字）"
+        if not math.isfinite(v):
+            return None, "零位的關節角度要填有限的數字"
+        return v, None
 
     def sweep_capture(self, key: str) -> None:
         """Capture one end of the selected joint (key: plus, minus or zero). Still joint only; replaces that row only."""
@@ -2784,10 +2771,9 @@ class MainWindow(QMainWindow):
                self._sweep_hazard(s, j))
         extra: dict = {}
         if why is None and key == "zero":
-            inputs, why = self._sweep_angle_inputs(j)
+            angle, why = self._sweep_angle_input()
             if why is None:
-                angle = inputs[0] - inputs[1] if len(inputs) == 2 else inputs[0]
-                extra = {"angle_deg": angle, "inputs_deg": inputs}
+                extra = {"angle_deg": angle, "inputs_deg": [angle]}
         p = None
         if why is None:
             p, why = capture_p(self.sweep_window, now=self.controller.clock())
@@ -2894,14 +2880,9 @@ class MainWindow(QMainWindow):
             cap = caps.get(key)
             text = "—　尚未擷取" if cap is None else f"✓　{cap['p']:+.4f} rad（{deg(cap['p'])}）"
             if cap is not None and "angle_deg" in cap:
-                text += f"　｜　傾角讀數 {cap['angle_deg']:+.1f}°"
+                text += f"　｜　3D 關節角 {cap['angle_deg']:+.1f}°"
             p.sw_val[key].setText(text)
-        kind = slot_joint(j).rsplit("_", 1)[-1] if j else ""
-        p.sw_in1_label.setText({"hip": "髖桿", "thigh": "大腿桿", "calf": "小腿桿"}.get(kind, "") + "角度（度）")
-        p.sw_in2_label.setText("大腿桿角度（度）")
-        p.sw_in2_label.setVisible(kind == "calf")
-        p.sw_in2.setVisible(kind == "calf")
-        p.sw_convention.setText(SWEEP_CONVENTION.get(kind, "") + "　機身要放平；量大腿、小腿時髖要垂直。")
+        p.sw_convention.setText(SWEEP_CONVENTION)
         lines = [self.sweep_msg] if self.sweep_msg else []
         if r is not None:
             lines += [f"不可用：{e}" for e in r.errors] + [f"注意：{w}" for w in r.warnings]
@@ -3029,6 +3010,13 @@ class MainWindow(QMainWindow):
         if self._powering():   # a viewer GUI sends nothing on close (operator 2026-10-14)
             self.controller.release_all("關閉視窗")
             self.pose.release_all("關閉視窗")
+        elif only := self.controller.driver_only_enabled:   # this GUI powers nothing: notify only, release nothing
+            # parentless and kept referenced: a parented box is not a primary window, so Qt may quit before it is shown.
+            # Non-modal: a modal box here would block the offscreen runs (test_hmi_app closes such a window).
+            self._driver_notice = QMessageBox(QMessageBox.Icon.Information, "driver 仍在出力", (
+                f"這個視窗沒有出力，關閉時不會放掉。driver 仍顯示下列關節為出力中：{'、'.join(slot_joint(j) for j in only)}。"
+                "要放掉請到出力中的視窗按 Esc，或按實體急停。"), QMessageBox.StandardButton.Ok)
+            self._driver_notice.show()
         if left := self._wait_releases():
             self._warn_release_unconfirmed(left)
         self.timer.stop()
@@ -3097,7 +3085,7 @@ def main(argv: list[str] | None = None) -> int:
     win.show()
     # Ctrl-C, kill, SSH hang-up: close the window so closeEvent sends the Disables (rclpy leaves signals to us)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: QTimer.singleShot(0, win.close))   # close from the event loop, not mid-method
+        signal.signal(sig, lambda *_: QTimer.singleShot(0, lambda: (win.close(), app.quit())))   # from the event loop; then quit, so a closeEvent notice cannot keep exec() alive
     wake = QTimer(win)                 # Python signal handlers only run when the interpreter gets control
     wake.timeout.connect(lambda: None)
     wake.start(200)

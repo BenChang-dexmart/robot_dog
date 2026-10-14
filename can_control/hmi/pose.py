@@ -18,8 +18,11 @@ Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions
 - Esc freezes every goal at the last SENT command (p_cmd) and keeps holding; F12 = software E-stop plus a
   Disable per joint; feedback loss, a rejection, a frozen GUI, page change and window close release everything
   with an explicit Disable (suspended-leg stage; Gate C2 saw no FD for 19 s). Stale status is a link loss, as in
-  live mode (operator 2026-10-13, ``link_lost``): no Disable, no targets, the ramp stops, the driver holds, and it
-  resumes when /motor_status is fresh again. Every Disable is re-sent every 0.5 s until a fresh /motor_status shows
+  live mode (operator 2026-10-13, ``link_lost``): no Disable, no targets, the driver holds. The ramp freezes at the last
+  command and does not resume when /motor_status is fresh again (operator 2026-10-14: a new send is needed). While the
+  link is lost, an Enable reply or timeout ends that Enable round: every member still pending is cancelled, the held
+  members keep holding and become the whole membership, so a new pose can be sent to them. Every
+  Disable is re-sent every 0.5 s until a fresh /motor_status shows
   requested_enable False (the hold driver does not drop a lost Disable). Known difference from live mode: a refused
   /motor/set_command releases everything here, live mode keeps holding while requested_enable is True.
 Coordinates: q is the URDF joint angle; p = zero_offset + direction * q is the coordinate /motor_status reports
@@ -81,7 +84,7 @@ class PoseController:
         self.hold = CommandHold(send_command, on_stopped=self._hold_stopped, clock=clock)
         self.status: DriverStatus | None = None
         self.active = False
-        self.members: tuple[str, ...] = ()           # frozen at the confirm; URDF joint names
+        self.members: tuple[str, ...] = ()           # set at the confirm; a link-loss cancel shrinks it to the held ones
         self.pending: set[str] = set()
         self.enabled: set[str] = set()
         self.p_cmd: dict[str, float] = {}            # joints being held -> last sent position
@@ -251,6 +254,16 @@ class PoseController:
                 return "service 不可用"
         return None
 
+    def _cancel_round(self, joints: set[str], reason: str) -> None:
+        """Link lost during the Enable round (call under the lock): every member still pending is cancelled with a
+        Disable, the held members keep holding, and members shrink to the held ones, so a new pose can be sent to them
+        (operator 2026-10-14: wait for a new target). _gen moves on: a late reply of this round is undone or ignored."""
+        self._gen += 1
+        for joint in sorted(joints | self.pending):
+            self._disable(joint, reason)
+        self.pending.clear()
+        self.members = tuple(j for j in self.members if j in self.p_cmd)
+
     def _enable_result(self, joint: str, gen: int, ok: bool, message: str) -> None:
         with self._lock:
             self._event("reply", joint=joint, service="/motor/enable", success=ok, message=message, origin="driver")
@@ -260,6 +273,16 @@ class PoseController:
                     self._disable(joint, "Enable 回覆時已放力")
                 return
             self.pending.discard(joint)
+            if not self.status_fresh():   # link lost (operator 2026-10-14): the round ends, the held members keep holding
+                reason = "Enable 回覆時 /motor_status 超時：取消這一輪，已出力的關節保持"
+                if not ok:
+                    self.rejected[joint] = message
+                if ok or transport:           # a driver refusal leaves the motor disabled: no Disable for it (live.py)
+                    self.enabled.add(joint)
+                    self._cancel_round({joint}, reason)
+                else:
+                    self._cancel_round(set(), reason)
+                return
             if not ok:
                 self.rejected[joint] = message
                 if transport:                     # only then may the request have reached the driver (single rule)
@@ -328,6 +351,9 @@ class PoseController:
                         q_target_deg={slot_joint(j): round(math.degrees(targets[j]), 3) for j in plan},
                         p_target={slot_joint(j): round(p, 5) for j, p in plan.items()},
                         duration_s=round(duration, 3), clamped=[slot_joint(j) for j in sorted(edge)])
+            for joint in self.members:   # a hold stopped during a link loss is restarted by this new target
+                if not self.hold.is_holding(slot_joint(joint)):
+                    self.hold.start(slot_joint(joint), self._fields(joint))
             return None
 
     def stop(self) -> bool:
@@ -335,10 +361,7 @@ class PoseController:
         with self._lock:
             if not self.active:
                 return False
-            for joint, p in self.p_cmd.items():
-                self.start[joint] = self.goal[joint] = p
-                self.velocity[joint] = 0.0
-            self.s = 1.0
+            self._freeze()
             self.stopped = bool(self.p_cmd)
             self._event("stop", origin="GUI", success=True,
                         message="停住（Esc）：凍結在最後送出的位置，繼續 20 Hz 保持" if self.p_cmd else
@@ -357,11 +380,17 @@ class PoseController:
                 self.release_all(f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應")
                 return
             if self.pending and now - self._pending_t > ENABLE_REPLY_TIMEOUT_S:
-                self.release_all(f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
-                return
+                if self.status_fresh():
+                    self.release_all(f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
+                    return
+                # link lost: the round ends, the held members keep holding (as live.py)
+                self._cancel_round(set(), f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆：取消這一輪")
             if not self.status_fresh():
+                if self.pending:              # an Enable still unanswered is cancelled at the transition (late reply revoked)
+                    self._cancel_round(set(), "/motor_status 超時：取消還沒回覆的 Enable，已出力的關節保持")
                 if not self.link_lost:
                     self.link_lost = True
+                    self._freeze()                        # as stop(): nothing moves when the link returns
                     self._event("link_lost", origin="GUI", success=True,
                                 message="/motor_status 超過 0.5 秒沒有更新：不送放掉，driver 保持原位")
                 return                                 # no targets, no Disable: the driver holds (2026-10-13)
@@ -403,6 +432,13 @@ class PoseController:
                 self._release_pending[joint] = now
                 self._resend_disable(joint)
 
+    def _freeze(self) -> None:
+        """Every goal = the last sent command, no velocity, ramp done (call under the lock)."""
+        for joint, p in self.p_cmd.items():
+            self.start[joint] = self.goal[joint] = p
+            self.velocity[joint] = 0.0
+        self.s = 1.0
+
     def _fields(self, joint: str) -> dict:
         kp, kd = STIFFNESS["soft"]
         return {"joint_name": slot_joint(joint), "mode": POSITION, "position": self.p_cmd[joint],
@@ -418,6 +454,9 @@ class PoseController:
             gui_side = reason == "service unavailable" or reason.startswith("send failed")   # CommandHold's own
             self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
                         origin="GUI" if gui_side else "driver")
+            if not self.status_fresh():   # link lost (operator decision 1): only this joint stops; the others keep holding
+                self._freeze()            # the ramp must not run on past this joint while tick may already see fresh status
+                return                    # CommandHold already dropped this slot; the next send_pose restarts it
             self.release_all(f"{slot_name} 的保持停止：全部放力")
 
     def _clear(self) -> set[str]:

@@ -5,6 +5,7 @@ Nothing on the page may send; the only write is config/motors.json (a tmp copy h
 """
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -17,8 +18,6 @@ from can_control.hmi import app as app_module  # noqa: E402
 from can_control.hmi.app import MainWindow, make_app  # noqa: E402
 from can_control.hmi.model import DriverStatus, MotorView, slot_joint, urdf_joint  # noqa: E402
 from can_control.hmi.oplog import OpLog  # noqa: E402
-from can_control.hmi.sweep import bar_angle  # noqa: E402
-from can_control.hmi.urdf_model import UrdfModel  # noqa: E402
 from test_hmi_calibrate_page import RecordingSource  # noqa: E402
 
 MOTORS = Path(__file__).with_name("fixtures") / "motors_20261001.json"
@@ -29,11 +28,6 @@ CALF = urdf_joint("RR_calf")
 @pytest.fixture(scope="module")
 def app():
     return make_app()
-
-
-@pytest.fixture(scope="module")
-def model():
-    return UrdfModel()
 
 
 class FakeClock:
@@ -95,7 +89,7 @@ def next_pose(w, seconds=1.0):
     w.controller.clock.t += seconds
 
 
-def test_three_captures_then_approval_writes_direction_zero_and_limits(win, model):
+def test_three_captures_then_approval_writes_direction_zero_and_limits(win):
     w, src, cfg = win
     p = w.calib_page
     before_text = cfg.read_text(encoding="utf-8")
@@ -107,7 +101,7 @@ def test_three_captures_then_approval_writes_direction_zero_and_limits(win, mode
     hold(w, z - d * 0.6)                                 # −端: q = -0.6
     p.sw_minus.click()
     next_pose(w)
-    p.sw_in1.setText(str(bar_angle(model, "RR", "hip", 0.2)))   # the inclinometer at the stand pose: q = 0.2
+    p.sw_in1.setText(str(math.degrees(0.2)))   # the 零位 angle at the stand pose: q = 0.2 rad
     hold(w, z + d * 0.2)
     p.sw_zero.click()
     r = w.sweep_result
@@ -125,6 +119,7 @@ def test_three_captures_then_approval_writes_direction_zero_and_limits(win, mode
     record = json.loads(next((cfg.parent / "logs").glob("sweep_RR_hip_*.json")).read_text(encoding="utf-8"))
     assert set(record["captures"]) == {"plus", "minus", "zero"} and record["captures"]["zero"]["inputs_deg"]
     assert record["captures"]["zero"]["backend"] == "MOCK" and record["captures"]["zero"]["interface"] == ""
+    assert record["captures"]["zero"]["angle_deg"] == pytest.approx(math.degrees(0.2))
     assert not p.sw_apply.isVisible() and w.sweep_slots is None   # one approval writes once
     assert src.calls == []                                        # the page never sends
 
@@ -173,7 +168,7 @@ def test_changing_the_joint_clears_the_captures(win):
     assert w.sweep_caps == {} and w.sweep_result is None and w.sweep_joint == CALF
 
 
-def approve_hip(w, model):
+def approve_hip(w):
     """The three captures of RR_hip and the 1 s approval, as in the first test (this sets sweep_done)."""
     p = w.calib_page
     d, z = -1, 0.1
@@ -183,17 +178,17 @@ def approve_hip(w, model):
     hold(w, z - d * 0.6)
     p.sw_minus.click()
     next_pose(w)
-    p.sw_in1.setText(str(bar_angle(model, "RR", "hip", 0.2)))
+    p.sw_in1.setText(str(math.degrees(0.2)))
     hold(w, z + d * 0.2)
     p.sw_zero.click()
     p.sw_apply.confirmed.emit()
     assert "已寫入" in p.sw_done.text() and p.sw_done.isVisible()
 
 
-def test_the_written_message_is_hidden_after_a_joint_change_and_a_capture(win, model):
+def test_the_written_message_is_hidden_after_a_joint_change_and_a_capture(win):
     w, _, _ = win
     p = w.calib_page
-    approve_hip(w, model)
+    approve_hip(w)
     next_pose(w)
     p.sw_joint.setCurrentIndex(p.sw_joint.findData(CALF))   # applied on RR_hip; now select RR_calf and capture there
     assert w.sweep_done == "" and not p.sw_done.isVisible()  # the select path clears it, before any capture
@@ -203,10 +198,10 @@ def test_the_written_message_is_hidden_after_a_joint_change_and_a_capture(win, m
     assert w.sweep_done == "" and p.sw_done.text() == "" and not p.sw_done.isVisible()
 
 
-def test_a_new_capture_on_the_same_joint_hides_the_written_message(win, model):
+def test_a_new_capture_on_the_same_joint_hides_the_written_message(win):
     w, _, _ = win
     p = w.calib_page
-    approve_hip(w, model)
+    approve_hip(w)
     next_pose(w)
     hold(w, 0.3)                                            # RR_hip again, still: the capture path clears the message
     p.sw_plus.click()
@@ -214,17 +209,16 @@ def test_a_new_capture_on_the_same_joint_hides_the_written_message(win, model):
     assert w.sweep_done == "" and p.sw_done.text() == "" and not p.sw_done.isVisible()
 
 
-def test_changing_the_joint_clears_both_inclinometer_inputs(win):
+def test_changing_the_joint_clears_the_angle_input(win):
     w, _, _ = win
     p = w.calib_page
     p.sw_in1.setText("12.5")
     p.sw_joint.setCurrentIndex(p.sw_joint.findData(CALF))
     assert p.sw_in1.text() == ""
     p.sw_in1.setText("1.5")
-    p.sw_in2.setText("2.5")
     thigh = urdf_joint("RR_thigh")
     p.sw_joint.setCurrentIndex(p.sw_joint.findData(thigh))
-    assert w.sweep_joint == thigh and p.sw_in1.text() == "" and p.sw_in2.text() == ""
+    assert w.sweep_joint == thigh and p.sw_in1.text() == ""
 
 
 def test_a_driver_backend_or_interface_change_drops_the_earlier_captures(win):
@@ -247,12 +241,13 @@ def test_a_joint_that_may_be_powered_cannot_be_captured(win):
     assert "plus" not in w.sweep_caps and "已要求 Enable" in w.calib_page.sw_reason.text()
 
 
-def test_calf_uses_two_inputs_and_their_difference(win, model):
+def test_calf_uses_one_angle_input_like_the_other_joints(win):
     w, src, cfg = win
     p = w.calib_page
     w.calib_page.sw_joint.setCurrentIndex(w.calib_page.sw_joint.findData(CALF))
-    assert p.sw_in2.isVisible() and "小腿桿" in p.sw_in1_label.text() and "大腿桿" in p.sw_in2_label.text()
-    assert "小腿桿 − 大腿桿" in p.sw_convention.text()
+    assert p.sw_in1.isVisible() and not hasattr(p, "sw_in2")
+    assert p.sw_in1_label.text() == "零位：3D 模型上這個關節的角度（度）"
+    assert "3D 模型" in p.sw_convention.text() and "小腿桿" not in p.sw_convention.text()
     d, z = 1, 0.3
     hold(w, z + d * 0.6, joint=CALF)
     p.sw_plus.click()
@@ -260,18 +255,18 @@ def test_calf_uses_two_inputs_and_their_difference(win, model):
     hold(w, z - d * 0.6, joint=CALF)
     p.sw_minus.click()
     next_pose(w)
-    thigh_reading, q_calf = 17.0, 0.2
-    p.sw_in1.setText(str(thigh_reading + bar_angle(model, "RR", "calf", q_calf)))   # 小腿桿
-    p.sw_in2.setText(str(thigh_reading))                                            # 大腿桿
+    q_calf = 0.2
+    p.sw_in1.setText(str(math.degrees(q_calf)))   # the calf angle shown by the 3D model at the stand pose
     hold(w, z + d * q_calf, joint=CALF)
     p.sw_zero.click()
     r = w.sweep_result
     assert r.ok and r.direction == 1 and r.zero_offset == pytest.approx(z, abs=1e-4), r.errors
-    assert w.sweep_caps["zero"]["angle_deg"] == pytest.approx(bar_angle(model, "RR", "calf", q_calf))
+    assert w.sweep_caps["zero"]["angle_deg"] == pytest.approx(math.degrees(q_calf))
+    assert w.sweep_caps["zero"]["inputs_deg"] == [w.sweep_caps["zero"]["angle_deg"]]
     assert src.calls == []
 
 
-def test_zero_outside_the_limits_is_a_warning_and_can_be_approved(win, model):
+def test_zero_outside_the_limits_is_a_warning_and_can_be_approved(win):
     w, _, cfg = win
     p = w.calib_page
     hold(w, 0.7)
@@ -280,7 +275,7 @@ def test_zero_outside_the_limits_is_a_warning_and_can_be_approved(win, model):
     hold(w, -0.5)
     p.sw_minus.click()
     next_pose(w)
-    p.sw_in1.setText(str(bar_angle(model, "RR", "hip", -1.0)))   # zero = 0.1 - (-1.0) = 1.1, above the max 0.7
+    p.sw_in1.setText(str(math.degrees(-1.0)))   # zero = 0.1 - (-1.0) = 1.1, above the max 0.7
     hold(w, 0.1)
     p.sw_zero.click()
     assert w.sweep_result.ok and w.sweep_result.errors == []
@@ -288,7 +283,7 @@ def test_zero_outside_the_limits_is_a_warning_and_can_be_approved(win, model):
     assert "不在限位內" in p.sw_reason.text() and p.sw_apply.isVisible()
 
 
-def test_the_stand_zero_file_is_never_read(win, model):
+def test_the_stand_zero_file_is_never_read(win):
     w, _, cfg = win
     (cfg.parent / "stand_zero.json").write_text("{not json", encoding="utf-8")
     assert not hasattr(app_module, "load_stand_zero")
@@ -299,7 +294,7 @@ def test_the_stand_zero_file_is_never_read(win, model):
     hold(w, z - d * 0.6)
     w.calib_page.sw_minus.click()
     next_pose(w)
-    w.calib_page.sw_in1.setText(str(bar_angle(model, "RR", "hip", 0.2)))
+    w.calib_page.sw_in1.setText(str(math.degrees(0.2)))
     hold(w, z + d * 0.2)
     w.calib_page.sw_zero.click()
     r = w.sweep_result
@@ -307,7 +302,7 @@ def test_the_stand_zero_file_is_never_read(win, model):
     assert not any("stand_zero" in x for x in r.errors + r.warnings)
 
 
-def test_an_empty_or_non_numeric_inclinometer_reading_refuses_the_zero(win):
+def test_an_empty_or_non_numeric_angle_refuses_the_zero(win):
     w, _, _ = win
     hold(w, 0.1)
     w.calib_page.sw_in1.setText("")

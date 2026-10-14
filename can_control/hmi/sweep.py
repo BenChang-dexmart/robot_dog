@@ -4,15 +4,16 @@ The operator captures three raw positions of one joint, each on its own button (
 
 - ``＋端`` (p_plus): the end reached when the joint angle INCREASES in the 3D model;
 - ``−端`` (p_minus): the other end;
-- ``零位`` (p_zero): the joint at ANY angle, with the inclinometer reading ``zero_angle_deg`` (degrees, see bar_angle).
+- ``零位`` (p_zero): the joint at ANY angle, with the joint angle ``zero_angle_deg`` (degrees) that the 3D model shows
+  when it matches the real leg.
 
 Each capture is the median raw p of the last 0.5 s, and only when the joint is still (``capture_p``).
 ``solve`` then gives:
 
 - ``direction``: +1 if p_plus > p_minus, else -1;
 - ``min_position`` / ``max_position``: the two ends (raw p, as config/motors.json), with p_max kept 0.3 rad inside ±p_max;
-- ``zero_offset``: p_zero − direction * q, where q is the model joint angle at which the inclinometer reads
-  ``zero_angle_deg`` (joint_angle_for_bar), so that the 3D model angle equals the real leg angle (q = direction * (p − zero_offset)).
+- ``zero_offset``: p_zero − direction * q, where q = radians(zero_angle_deg), so that the 3D model angle equals the
+  real leg angle (q = direction * (p − zero_offset)).
 
 ``apply_slot`` writes one slot of config/motors.json only after the operator approved it in the GUI: the new file
 is validated with ``load_motor_configs`` first, the old one is kept as ``motors.json.bak-<time>``, and the write is
@@ -73,36 +74,6 @@ def _deg(rad: float) -> str:
     return f"{math.degrees(rad):+.1f}°"
 
 
-def bar_angle(model: UrdfModel, leg: str, kind: str, q: float) -> float:
-    """Model angle (deg from straight down) of the inclinometer bar of ``kind`` (hip, thigh or calf), with only that
-    joint at q. Ported from scratch/align_joint.py. hip: tilt of the leg plane from vertical seen from behind, +
-    when the lower end is toward the robot's RIGHT. thigh: from straight DOWN, + when the lower end is toward the REAR.
-    calf: the calf bar MINUS the thigh bar (the relative angle)."""
-    tf = model.fk({f"{leg}_{kind}_joint": q})
-    hip, thigh, calf, foot = (tf[f"{leg}_{n}"][:3, 3] for n in ("hip", "thigh", "calf", "foot"))
-    if kind == "hip":
-        v = -tf[f"{leg}_hip"][:3, 2]                            # the hip link's own "down": 0 when the leg plane is vertical
-        return math.degrees(math.atan2(-v[0], -v[2]))          # frontal plane, + toward the right (-X)
-    v_thigh = calf - thigh
-    a_thigh = math.degrees(math.atan2(v_thigh[1], -v_thigh[2]))  # sagittal plane, + toward the rear (+Y)
-    if kind == "thigh":
-        return a_thigh
-    v = foot - calf
-    return math.degrees(math.atan2(v[1], -v[2])) - a_thigh       # calf bar relative to the thigh bar
-
-
-def joint_angle_for_bar(model: UrdfModel, joint: str, bar_deg: float) -> float:
-    """Model joint angle (rad) at which the inclinometer bar of ``joint`` reads ``bar_deg``: the inverse of bar_angle.
-    k = d(bar)/dq is taken numerically from the URDF (+1 or -1 for a 1:1 joint, not hard-coded)."""
-    leg, kind = joint.split("_")
-    if kind not in ("hip", "thigh", "calf"):
-        raise ValueError(f"{joint}: not a hip, thigh or calf joint")
-    theta0 = bar_angle(model, leg, kind, 0.0)
-    k = (bar_angle(model, leg, kind, 0.01) - theta0) / math.degrees(0.01)
-    delta = (bar_deg - theta0 + 180.0) % 360.0 - 180.0          # wrapped: the calf reading is an atan2 difference
-    return math.radians(delta / k)
-
-
 def capture_p(samples: Sequence[tuple[float, float]], now: float) -> tuple[float | None, str | None]:
     """``samples``: (time s, raw p rad). The median p of the last 0.5 s when the joint is still: (p, None), or
     (None, reason) when there are fewer than 3 samples in that window or the joint moved more than the stillness tolerance."""
@@ -120,7 +91,7 @@ def solve(joint: str, *, p_plus: float | None, p_minus: float | None, p_zero: fl
     """The result of the three captures of ``joint``. Every refusal is a text in ``errors`` (shown verbatim);
     a zero outside the limits is only a warning."""
     r = SweepResult()
-    named = (("＋端", p_plus), ("−端", p_minus), ("零位", p_zero), ("零位的傾角讀數", zero_angle_deg))
+    named = (("＋端", p_plus), ("−端", p_minus), ("零位", p_zero), ("零位的關節角度", zero_angle_deg))
     missing = [name for name, v in named if v is None]
     if missing:
         r.errors.append("還缺：" + "、".join(missing))
@@ -147,10 +118,10 @@ def solve(joint: str, *, p_plus: float | None, p_minus: float | None, p_zero: fl
         if r.max_position > inner_hi:
             r.max_position = inner_hi
             r.warnings.append(f"行程接近 ±mit_p_max（{p_max:g} rad）：上限已內縮到 {inner_hi:g} rad（離量程邊界 0.3 rad），那一端少一段行程")
-    q = joint_angle_for_bar(model, joint, zero_angle_deg)
+    q = math.radians(zero_angle_deg)                          # the joint angle typed from the 3D model, rad
     lim = model.joints.get(f"{joint}_joint")                  # URDF limits of this joint, in the same q as fk()
     if lim is not None and lim.lower is not None and not lim.lower <= q <= lim.upper:
-        r.warnings.append(f"零位傾角讀數 {zero_angle_deg:g}° 換算成關節角 {math.degrees(q):+.1f}°，超出 URDF 限位"
+        r.warnings.append(f"零位的關節角度 {zero_angle_deg:g}° 超出 URDF 限位"
                           f"（{math.degrees(lim.lower):+.1f}°～{math.degrees(lim.upper):+.1f}°）：讀數可能填錯，或機構到不了這個站姿；只是警告，不擋寫入")
     r.zero_offset = round(p_zero - r.direction * q, 4)         # q = direction * (p - zero_offset)
     if not r.min_position <= r.zero_offset <= r.max_position:

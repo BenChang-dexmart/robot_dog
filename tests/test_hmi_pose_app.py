@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt  # noqa: E402
 from PySide6.QtGui import QKeyEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from can_control.hmi.app import POSE_KEYS, MainWindow, make_app  # noqa: E402
 from can_control.hmi.oplog import OpLog  # noqa: E402
@@ -379,3 +379,38 @@ def test_entering_pose_mode_sets_member_targets_to_actual(app, win):
     w.send_pose()
     pump(app, 0.3)
     assert w.pose.p_cmd[J] == pytest.approx(p0, abs=1e-3)   # no move: the goal is where the motor is
+
+
+def test_viewer_close_notifies_driver_enabled_joints_and_releases_nothing(app, tmp_path):
+    # Review 2026-10-14 D: this GUI powers nothing; closing only notifies (operator 2026-10-14), it never Disables
+    src = CountingSim()
+    w = _window(app, tmp_path, src)
+    src.state["FR_calf"]["enabled"] = True
+    pump(app, 0.5)
+    assert w.controller.driver_only_enabled and not w.controller.held and not w.pose.active
+    before = set(QApplication.topLevelWidgets())   # notices left open by earlier windows in the same QApplication
+    w.close()
+    notes = [b for b in QApplication.topLevelWidgets()
+             if isinstance(b, QMessageBox) and b.isVisible() and b not in before]
+    try:
+        assert len(notes) == 1 and "FR_calf" in notes[0].text() and not w.isVisible()
+        assert src.sends["enable"] == 0
+    finally:
+        for b in notes:
+            b.close()
+
+
+def test_signal_path_closes_the_window_and_quits_the_loop(app, tmp_path, monkeypatch):
+    # coordinator 2026-10-14: SIGINT/SIGTERM/SIGHUP close the window AND quit, so a notice cannot keep exec() alive
+    import signal
+
+    from can_control.hmi import app as app_mod
+    handlers, quits = {}, []
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
+    monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))   # main() returns at once; the loop is pumped below
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
+    assert app_mod.main(["--mock", "--log-dir", str(tmp_path / "log")]) == 0
+    handlers[signal.SIGTERM](signal.SIGTERM, None)        # what a kill does: the handler only schedules the close
+    pump(app, 0.2)
+    assert quits == [True]
+    assert not [w for w in QApplication.topLevelWidgets() if isinstance(w, MainWindow) and w.isVisible()]
