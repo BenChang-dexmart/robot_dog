@@ -15,9 +15,9 @@
 | 軟體位置 | `/home/aaeon/robot_dog` | `robot.env` 的 `DEXMART_ROOT` |
 | driver 設定檔 | `/etc/dexmart/robot.env` | 見下表 |
 | 關節設定檔 | `/home/aaeon/robot_dog/config/motors.json` | 見 `USER_MANUAL_zh-TW.md` 第 7 節 |
-| 開機自動啟動的服務 | `dexmart-robot`（driver）、`dexmart-usb2can@0`、`dexmart-usb2can@1`（轉接板橋接）、`dexmart-can`（gs_usb 轉接頭用） | systemd |
+| 開機自動啟動的服務 | `dexmart-robot`（driver）、`dexmart-usb2can@0`、`dexmart-usb2can@1`（轉接板橋接）、`dexmart-can`（確認 IMU 的 `can0`；用 gs_usb 轉接頭時設定轉接頭） | systemd |
 | 轉接板規則 | `/etc/udev/rules.d/81-dexmart-usb2can.rules` | 內含兩塊板的序號 |
-| Wi-Fi 轉接器 | TP-Link TL-WN823N（只支援 2.4 GHz），驅動是另外編譯的模組 | 見第 3 節 |
+| Wi-Fi 轉接器 | NetGear A6210（2.4／5 GHz，2026-10-14 插著的這顆）；也裝了 TP-Link TL-WN823N（只支援 2.4 GHz）的驅動。兩個驅動都是另外編譯的模組 | 見第 3 節 |
 
 **`/etc/dexmart/robot.env` 交付時的內容：**
 
@@ -26,7 +26,8 @@
 | `MOTOR_CAN_INTERFACES` | `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12` | 四條腿各走哪個介面。左邊的名字要和 `motors.json` 的 `bus` 相同 |
 | `MOTOR_CAN_INTERFACE` | 空白 | 用上面那一行時必須空白；兩行都有值時 driver 不啟動 |
 | `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡（2026-10-14 起）。空白時 IMU driver 不啟動 |
-| `MOTOR_TX_POLICY` | `RX_ONLY` | 只接收。要讓馬達出力時由操作員改成 `MOTION`，見 `USER_MANUAL_zh-TW.md` 第 6 節 |
+| `MOTOR_TX_POLICY` | `FD_ONLY` | 只送「退出馬達模式」（FD）：GUI 能安全輪詢、看到關節角度，馬達不會出力。要讓馬達出力時由操作員改成 `MOTION`；完全不送用 `RX_ONLY`。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
+| `MOTOR_CAN_BITRATE`、`IMU_CAN_BITRATE` | `1000000`、`500000` | 馬達與 IMU 的鮑率 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | 在同一個網段內互相搜尋 |
 | `DEXMART_ROOT` | `/home/aaeon/robot_dog` | 軟體位置 |
@@ -58,7 +59,7 @@
 | 條件 | 說明 |
 |---|---|
 | 同一個網段 | 電腦和 IPC 接同一台路由器 |
-| 同一個頻段 | IPC 的 Wi-Fi 只有 2.4 GHz。電腦也連 2.4 GHz，或路由器要在兩個頻段之間轉送多播。在 Dexmart 的辦公室網路上，電腦用 5 GHz、IPC 用 2.4 GHz 時，`ping` 會通，但 GUI 找不到 driver |
+| 同一個頻段 | 電腦和 IPC 連同一個頻段，或路由器要在兩個頻段之間轉送多播。在 Dexmart 的辦公室網路上，電腦用 5 GHz、IPC 用 2.4 GHz 時，`ping` 會通，但 GUI 找不到 driver。TP-Link TL-WN823N 只有 2.4 GHz；NetGear A6210 兩個頻段都可以（2026-10-14 連在 5 GHz） |
 | 允許多播 | 機構網路常擋多播。建議用一台小型專用路由器，放在機器狗附近 |
 | `ROS_DOMAIN_ID` 相同 | 兩邊都是 `78` |
 
@@ -119,6 +120,8 @@ ping -c 3 <IPC 位址>                          # 網路通不通
 | 套件 | 版本 |
 |---|---|
 | `python-can` | 4.6.1 |
+| `gs-usb` | 0.3.1 |
+| `pyusb` | 1.3.1 |
 | `pytest` | 8.4.2 |
 | `exceptiongroup` | 1.3.1 |
 | `tomli` | 2.4.1 |
@@ -142,7 +145,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 | 檔案 | 位置 | 作用 |
 |---|---|---|
 | `dexmart-robot.service` | `/etc/systemd/system/` | 開機後以使用者 `aaeon` 執行 `~/robot_dog/deploy/ipc/start_robot.sh`，啟動 driver。結束後 3 秒自動重啟 |
-| `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等網路位址出現（最多 30 秒），再啟動 ROS 2 的 launch |
+| `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等 Wi-Fi 或有線網路拿到 IPv4 位址（最多 120 秒），再啟動 ROS 2 的 launch。`docker0`、橋接（`l4tbr0` 等）、CAN、`vcan` 不算。逾時仍會啟動，但其他電腦看不到節點，要重啟 driver。`robot.env` 可設 `DEXMART_NET_WAIT_S`（秒數）與 `DEXMART_NET_IF`（只等這個介面）。log：`network address on wlan0 after N s` 是正常；`no network address after 120 s, starting anyway` 要重啟 |
 | `dexmart-usb2can@.service` | `/etc/systemd/system/` | 轉接板橋接。插上轉接板時由 udev 規則啟動 `@0` 或 `@1`，不需要手動啟用 |
 | `81-dexmart-usb2can.rules` | `/etc/udev/rules.d/` | 依序號認轉接板，建立 `/dev/dexmart_usb2can0`、`/dev/dexmart_usb2can1` |
 | `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`：`IMU_CAN_INTERFACE` 是板載介面（`can0`）時只確認它 up 在 IMU 鮑率；是 gs_usb 角色名時設定 gs_usb 轉接頭。設定的介面不存在時失敗並每 10 秒重試。不影響馬達 |
@@ -174,7 +177,7 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 | IMU | HI14，CANopen 節點 8，只接收它送出的資料，driver 不對 IMU 送任何訊號 |
 | 鮑率 | 500 kbps。馬達的 SOULDE 轉接板固定 1 Mbps，所以 IMU 不能接在那兩塊板上 |
 | 接孔 | IPC 機身上的 CAN 接孔（板載 `can0`，mttcan）。2026-10-14 起 IMU 都插這裡，用公母頭轉接 |
-| 介面設定 | IPC 原廠的 `/etc/rc.local` 開機時把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設，不改名 |
+| 介面設定 | IPC 原廠的 `/etc/rc.local` 開機時把 `can0` 設成 500 kbps（同時開了 CAN FD，資料段 2 Mbps；HI14 送的是一般 CAN 幀，IPC 只收不送，不受影響）。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設，不改名 |
 | 供電 | 7–48 V |
 
 設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-robot`（會放掉力矩）。
@@ -189,7 +192,7 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 
 1. 系統：AAEON 出廠的 JetPack 6.2.1（Ubuntu 22.04，kernel `5.15.148-tegra`）。不要 `apt upgrade`。
 2. 把 `dexmart-ipc-<版本>.run` 複製到 IPC，執行 `bash dexmart-ipc-<版本>.run`。它會安裝第 6 節的套件、建置軟體、安裝第 7 節的服務。不需要網路。
-3. 照第 1 節改 `/etc/dexmart/robot.env`（預設值是給 gs_usb 轉接頭用的）。
+3. 照第 1 節改 `/etc/dexmart/robot.env`（範本的預設值是給 gs_usb 轉接頭用的；交付的 IPC 用板載 `can0` 與四條 `vcan`）。
 4. 轉接板不是原本那兩塊時，改 udev 規則裡的序號（`USER_MANUAL_zh-TW.md` 4.3 節）。
-5. Wi-Fi：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得重新編譯 `rtl8xxxu`，或改用系統內建支援的網卡或網路線。
+5. Wi-Fi：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得重新編譯 `rtl8xxxu`（TP-Link）或 `mt76x2u`（NetGear），或改用系統內建支援的網卡或網路線。
 6. 重開機，用第 5 節的指令檢查。

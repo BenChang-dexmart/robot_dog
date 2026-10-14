@@ -1,0 +1,44 @@
+# 2026-10-14 AAEON BOXER-8652AI-B1: boot timeline of the driver network wait vs the Wi-Fi adapter
+# Category: hardware, read-only (journalctl / ip / lsusb over ssh aaeon@192.168.11.56, 13:22-13:30 CST).
+# No CAN frame sent, no service touched. No persistent journal on this IPC: only the current boot is readable.
+# The deployed start_robot.sh at boot was the old version (30 s wait, any non-lo UP interface).
+
+## Clock: no RTC time at boot, timesyncd restores the last recorded time; wall-clock stamps of this boot are
+## ~38 min behind real time until NTP syncs over Wi-Fi (uptime -s later printed 2026-10-14 10:27:03).
+[   11.524161] systemd-timesyncd[589]: System clock time unset or jumped backwards, restoring from recorded timestamp: Wed 2026-10-14 09:48:54 CST
+
+## Driver network wait (old script) gives up before any Wi-Fi device exists
+[   47.362195] start_robot.sh[1293]: dexmart-robot: no network address after 30 s, starting anyway (other computers will not see the nodes until: sudo systemctl restart dexmart-robot)
+[   48.699589] start_robot.sh[1293]: [INFO] [dexmart_motor_driver-1]: process started with pid [3032]
+
+## The external USB hub and the Wi-Fi adapter enumerate only at 132 s, with no earlier trace in this boot
+## (no earlier "usb 2-1.4" / "usb 1-2.4" line, no disconnect): most likely plugged in by hand at that moment.
+[  132.200514] kernel: usb 2-1.4: new SuperSpeed USB device number 3 using tegra-xusb
+[  132.239907] kernel: hub 2-1.4:1.0: USB hub found
+[  132.308263] kernel: usb 1-2.4: new high-speed USB device number 5 using tegra-xusb
+[  132.528457] kernel: usb 2-1.4.4: new SuperSpeed USB device number 4 using tegra-xusb
+[  132.836310] kernel: usb 1-2.4.3: device descriptor read/64, error -32      (hub port 3, see 2026-10-14_usb_hub_port3_*)
+[  133.796665] kernel: mt76x2u 2-1.4.4:1.0: ASIC revision: 76120044
+[  134.760262] kernel: usb 1-2.4.3: device not accepting address 8, error -71
+[  135.022486] NetworkManager[610]: manager: (wlan0): new 802.11 Wi-Fi device (/org/freedesktop/NetworkManager/Devices/10)
+[  143.790064] NetworkManager[610]: device (wlan0): Activation: starting connection 'Dexmart' (072c944d-fe8f-41cb-93b6-c7cbf204ca4b)
+[  143.830183] wpa_supplicant[682]: wlan0: SME: Trying to authenticate with c2:82:e2:21:59:0d (SSID='Dexmart' freq=5180 MHz)
+(wall clock) Oct 14 09:51:09 NetworkManager[610]: device (wlan0): state change: secondaries -> activated
+
+## => Wi-Fi was usable ~11 s after the adapter appeared; the delay came from the late enumeration, not from Wi-Fi itself.
+## Later manual restarts all logged: "dexmart-robot: network address on wlan0 after 0 s" (11:33, 12:03, 12:14, 12:19, 12:28, 12:35).
+
+## Interfaces now (ip -br -4 addr): docker0 is DOWN with an address, wlan0 is UP
+lo               UNKNOWN        127.0.0.1/8
+docker0          DOWN           172.17.0.1/16
+wlan0            UP             192.168.11.56/24
+## nmcli: wlan0:wifi:connected  docker0:bridge:connected (externally)  l4tbr0:bridge:unmanaged  ether0/ether1: unavailable
+
+## USB (lsusb): the Wi-Fi adapter on this IPC today is a NetGear A6210 (MT7612U, mt76x2u, dual band; associated at 5180 MHz),
+## not the TP-Link TL-WN823N (rtl8xxxu, 2.4 GHz) named in USER_MANUAL 4.5. rtl8xxxu is still loaded by modules-load (0 users).
+Bus 002 Device 004: ID 0846:9053 NetGear, Inc. A6210
+Bus 002 Device 003: ID 05e3:0626 Genesys Logic, Inc. USB3.1 Hub
+Bus 001 Device 005: ID 05e3:0610 Genesys Logic, Inc. Hub
+Bus 001 Device 010: ID 1483:1110 SOULDE Studio USB2CAN
+Bus 001 Device 015: ID 1483:1110 SOULDE Studio USB2CAN
+Bus 001 Device 004: ID 0403:6015 Future Technology Devices International, Ltd Bridge(I2C/SPI/UART/FIFO)
