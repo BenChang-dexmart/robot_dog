@@ -1,0 +1,51 @@
+# 2026-10-14 16:41 CST, AAEON BOXER-8652AI-B1: first boot after installing 7b14341 (hardware, read-only check)
+# Conditions: the operator powered the IPC on (operator report); no reboot by Claude, no CAN frames, no service restarts.
+#   The boot time below is the timesyncd stale stamp (no RTC); uptime 42.6 s at 16:41:12 laptop time, so the boot was about 16:40:30.
+#   The first attempts at 16:32-16:38 found no host at 192.168.11.56 and no /motor_status (the IPC was not on the network then).
+# Captured by Claude: ssh (journalctl -b -o short-monotonic, systemctl, ip, INSTALL_REPORT/INSTALL_TESTS.log), md5 of the 181
+#   shipped files against the laptop tree (shipped paths unchanged since 7b14341), and ros2 topic echo/hz from the laptop (Lyrical, domain 78).
+# Result: all four services active, NRestarts 0; wlan0 associated at 25.1 s, start_robot.sh network address after 10 s (27.4 s),
+#   motor and IMU drivers ready at 29.6 s; md5 all match; /motor_status 50.1 Hz, FD_ONLY, no slot requested or enabled;
+#   install tests (--full-tests): 771 passed, 12 skipped. Hub now enumerates at 1-2.1 (boards 1-2.1.1, 1-2.1.2).
+## script output, verbatim
+laptop 2026-10-14 16:41:12
+uptime 42.59 s; boot 2026-10-14 15:07:58
+dexmart-robot: active NRestarts=0
+dexmart-can: active NRestarts=0
+dexmart-usb2can@0: active NRestarts=0
+dexmart-usb2can@1: active NRestarts=0
+## journal dexmart-robot (monotonic)
+[   15.942499] BOXER-8652AI-B1 systemd[1]: Started DEXMART robot dog ROS 2 drivers (motor, optional HI14 IMU).
+[   27.391334] BOXER-8652AI-B1 start_robot.sh[1170]: dexmart-robot: network address on wlan0 after 10 s
+[   28.635553] BOXER-8652AI-B1 start_robot.sh[1170]: [INFO] [dexmart_motor_driver-1]: process started with pid [2452]
+[   28.635892] BOXER-8652AI-B1 start_robot.sh[1170]: [INFO] [dexmart_imu_driver-2]: process started with pid [2454]
+[   29.606564] BOXER-8652AI-B1 start_robot.sh[1170]: [dexmart_motor_driver-1] [INFO] [1791961707.107449680] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12, slots=12, control_rate=50 Hz
+[   29.606848] BOXER-8652AI-B1 start_robot.sh[1170]: [dexmart_imu_driver-2] [INFO] [1791961707.107534896] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=socketcan, interface=can0, node_id=8, frame_id=imu_link; receive-only
+## journal boards / wifi
+[   12.326076] BOXER-8652AI-B1 kernel: cdc_acm 1-2.1.1:1.0: ttyACM0: USB ACM device
+[   12.334074] BOXER-8652AI-B1 kernel: cdc_acm 1-2.1.2:1.0: ttyACM1: USB ACM device
+[   25.080152] BOXER-8652AI-B1 kernel: wlan0: associated
+[   25.219571] BOXER-8652AI-B1 NetworkManager[665]: <info>  [1791961702.7207] dhcp4 (wlan0): activation: beginning transaction (timeout in 45 seconds)
+wlan0            UP             192.168.11.56/24 fe80::62eb:ca37:bb4:ef89/64 
+vcan01           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan11           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan02           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan12           UNKNOWN        <NOARP,UP,LOWER_UP> 
+can0             UP             <NOARP,UP,LOWER_UP,ECHO> 
+## install
+RESULT: PASS
+target: ipc   version: 7b14341-20261014   date: 2026-10-14 15:34:21   host: BOXER-8652AI-B1   user: aaeon
+771 passed, 12 skipped in 41.24s
+MOTOR_TX_POLICY=FD_ONLY
+ROS_DOMAIN_ID=78
+/home/aaeon/dexmart-ipc-7b14341-20261014.run
+/home/aaeon/dexmart-ipc-7b14341-20261014.run.sha256
+/home/aaeon/install_7b14341-20261014.log
+/home/aaeon/robot_dog.prev-20261014-153356
+## md5 of 181 shipped files vs laptop tree (= 7b14341 for shipped paths); mismatches:
+md5 exit=0
+## /motor_status from the laptop
+tx_policy FD_ONLY | bus FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12 | slots 12 | requested_enable any False | enabled any False
+average rate: 50.125
+average rate: 50.042
+laptop 2026-10-14 16:41:29
