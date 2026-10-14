@@ -27,12 +27,27 @@ else
 fi
 # DDS does not rescan interfaces, and network-online.target is reached before the Ethernet link has carrier:
 # wait for an IPv4 address first, or the nodes stay invisible to other computers until the service is restarted.
+# Only a UP interface counts (ip state UP = carrier). Bridges (docker0, br-*, virbr0, l4tbr0 = AAEON USB bridge), veths,
+# CAN, vcan, tunnels and lo never count. DEXMART_NET_IF names the one interface to wait for, whatever its name.
+net_pick() {
+  local name state addr
+  while read -r name state addr; do
+    name="${name%%@*}"   # veth and VLAN names print as name@peer
+    [ "$state" = UP ] && [ -n "$addr" ] || continue
+    if [ -n "${DEXMART_NET_IF:-}" ]; then
+      [ "$name" = "$DEXMART_NET_IF" ] && { echo "$name"; return 0; }
+      continue
+    fi
+    case "$name" in lo|docker*|br-*|veth*|virbr*|l4tbr*|vcan*|can*|tun*|wg*) continue ;; esac
+    echo "$name"; return 0
+  done < <(ip -br -4 addr)
+  return 1
+}
 if [ "$ROS_AUTOMATIC_DISCOVERY_RANGE" != LOCALHOST ]; then
-  net_wait_s="${DEXMART_NET_WAIT_S:-30}"; net_t=0
-  case "$net_wait_s" in ''|*[!0-9]*) net_wait_s=30 ;; esac
+  net_wait_s="${DEXMART_NET_WAIT_S:-120}"; net_t=0
+  case "$net_wait_s" in ''|*[!0-9]*) net_wait_s=120 ;; esac
   while :; do
-    net_if=$(ip -br -4 addr | awk '$1 != "lo" && $2 == "UP" && NF >= 3 {print $1; exit}')
-    if [ -n "$net_if" ]; then echo "dexmart-robot: network address on $net_if after $net_t s"; break; fi
+    if net_if=$(net_pick); then echo "dexmart-robot: network address on $net_if after $net_t s"; break; fi
     if [ "$net_t" -ge "$net_wait_s" ]; then echo "dexmart-robot: no network address after $net_t s, starting anyway (other computers will not see the nodes until: sudo systemctl restart dexmart-robot)"; break; fi
     sleep 1; net_t=$((net_t + 1))
   done

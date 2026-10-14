@@ -203,3 +203,85 @@ def test_motor_can_interfaces_and_singular_both_set_exit_2(tmp_path: Path) -> No
     res = run_script(tmp_path, MOTOR_CAN_INTERFACES=VCAN_BUSES, MOTOR_CAN_INTERFACE="can_motor")
     assert res.returncode == 2
     assert "not both" in res.stdout
+
+
+# docker0 and the L4T bridge l4tbr0 can get an address before the Wi-Fi adapter does
+DOCKER_UP = "lo UNKNOWN 127.0.0.1/8\ndocker0 UP 172.17.0.1/16"
+WIFI_UP = DOCKER_UP + "\nwlan0 UP 192.168.1.20/24"
+
+
+def test_bridge_address_does_not_end_the_wait(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="10",
+        FAKE_IP_EARLY=DOCKER_UP, FAKE_IP_EARLY_CALLS="2", FAKE_IP_LATE=WIFI_UP,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: network address on wlan0 after 2 s" in res.stdout
+    assert _ip_calls(tmp_path) == 3
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+def test_bridge_address_alone_times_out(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="2",
+        FAKE_IP_EARLY=DOCKER_UP, FAKE_IP_LATE=DOCKER_UP,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: no network address after 2 s, starting anyway" in res.stdout
+    assert "network address on" not in res.stdout
+    assert _ip_calls(tmp_path) == 3
+
+
+def test_default_wait_is_120_s(tmp_path: Path) -> None:
+    # sleep is a no-op here, so the 121 polls of the default 120 s wait run at once
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "sleep").write_text("#!/bin/bash\nexit 0\n")
+    (fake_bin / "sleep").chmod(0o755)
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", FAKE_IP_LATE=DOCKER_UP)
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: no network address after 120 s, starting anyway" in res.stdout
+    assert _ip_calls(tmp_path) == 121
+
+
+def test_net_if_ignores_other_interfaces(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_IF="wlan0", DEXMART_NET_WAIT_S="2",
+        FAKE_IP_EARLY=ADDR, FAKE_IP_LATE=ADDR,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: no network address after 2 s, starting anyway" in res.stdout
+    assert "network address on" not in res.stdout
+
+
+def test_net_if_waits_for_the_named_interface(tmp_path: Path) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_IF="wlan0", DEXMART_NET_WAIT_S="10",
+        FAKE_IP_EARLY=ADDR, FAKE_IP_EARLY_CALLS="2", FAKE_IP_LATE=WIFI_UP,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: network address on wlan0 after 2 s" in res.stdout
+    assert _ip_calls(tmp_path) == 3
+    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+
+
+@pytest.mark.parametrize("line", [
+    "docker0 UP 172.17.0.1/16",
+    "br-1a2b3c4d5e6f UP 172.18.0.1/16",
+    "veth9f8e7d6@if5 UP 10.88.0.1/16",
+    "virbr0 UP 192.168.122.1/24",
+    "l4tbr0 UP 192.168.55.1/24",
+    "vcan01 UP 10.1.1.1/24",
+    "can_motor UP 10.2.2.1/24",
+    "tun0 UP 10.8.0.2/24",
+    "wg0 UP 10.9.0.2/24",
+    "eth1 DOWN 192.168.2.5/24",  # no carrier: ip state DOWN
+])
+def test_virtual_bridge_can_and_no_carrier_never_count(tmp_path: Path, line: str) -> None:
+    res = run_script(
+        tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="0",
+        FAKE_IP_LATE=f"lo UNKNOWN 127.0.0.1/8\n{line}",
+    )
+    assert res.returncode == 0, res.stderr
+    assert "dexmart-robot: no network address after 0 s, starting anyway" in res.stdout
+    assert "network address on" not in res.stdout
