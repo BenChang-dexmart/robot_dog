@@ -33,6 +33,7 @@
 | `dexmart-windows-<版本>/` | 同一個電腦安裝包，加上 `1_setup.bat`、`2_start_gui.bat`、`3_start_gui_mock.bat`、`README_zh-TW.txt` | Windows 11 電腦 |
 | `*.MANIFEST.txt` | 安裝包內全部套件與版本 | 參考用 |
 | `*.run.sha256` | 檢查檔案有沒有損壞：`sha256sum -c <檔名>.run.sha256` | 參考用 |
+| `VERIFICATION_zh-TW.txt` | 本版安裝包交付前的驗證結果（實機、離線分開列） | 參考用 |
 | 本說明書 | 安裝後也在 `~/robot_dog/docs/manual/` | |
 | 維修用工具 | 舊版 ROS GUI（`can_control/ros2/gui.py`）、`can_control/mit_panel.py`、`can_control/node6_cli.py`。**一般操作只用新 GUI**；這些只給維修人員排查用，不在本說明書的操作步驟內 | 安裝包內（`~/robot_dog/can_control/`） |
 
@@ -402,7 +403,7 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 - 多匯流排設定（`MOTOR_CAN_INTERFACES`）時，有 `motor_id` 而 `bus` 是 `null` 的 slot，driver 會拒絕啟動，journal 出現 `has motor_id … but no bus`。
 - 單一匯流排設定（`MOTOR_CAN_INTERFACE`）時，`bus` 為 `null` 可以使用，所有關節走同一條匯流排。
 
-馬達的 CAN ID 要和這個檔案裡該關節的 `motor_id` 相同。ID 不同時，用另外提供的 Dexmart HMI（`mit_hmi`）改馬達的 ID，或把 `motor_id` 改成馬達實際的 ID（全部匯流排的 `motor_id` 不可重複），然後重啟 driver。Dexmart HMI 的連線方式與限制見 `MOTOR_5_6_SETUP_zh-TW.md` 第 2 節。
+馬達的 CAN ID 要和這個檔案裡該關節的 `motor_id` 相同。ID 不同時，把 `motor_id` 改成馬達實際的 ID（全部匯流排的 `motor_id` 不可重複），然後重啟 driver。本交付沒有附修改馬達 ID 的工具。
 
 重要：
 - **IPC 上的那一份才是 driver 實際使用的。** 電腦上的那一份只用來顯示。兩份要保持相同。
@@ -463,8 +464,8 @@ sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟
 | 項目 | 狀態 |
 |---|---|
 | IPC 上 driver 建置、IMU 50 Hz、馬達回授（`FD_ONLY`） | 實機，2026-10-08，AAEON 那一台 |
-| 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過 |
-| IPC 安裝包 | 實機，2026-10-13：安裝包 `4c0a127` 在交付的 IPC 上執行，`RESULT: PASS`（安裝程式內的離線測試 645 項通過、11 項略過）。2026-10-14 的程式修改是複製檔案後在 IPC 上手動建置。2026-10-14 重建的兩個安裝包（IPC、電腦）只做了建包與內容比對（包內原始碼和 IPC 上的相同），沒有在 IPC 或電腦上執行安裝 |
+| 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過。本版安裝包在沙箱的結果見 `VERIFICATION_zh-TW.txt` |
+| IPC 安裝包 | 實機，2026-10-13：安裝包 `4c0a127` 在交付的 IPC 上執行，`RESULT: PASS`（安裝程式內的離線測試 645 項通過、11 項略過）。本版安裝包（2026-10-14）在交付的 IPC 上的安裝結果，見交付資料夾的 `VERIFICATION_zh-TW.txt` |安裝 |
 | 精簡後的 GUI（關節／IMU／進階） | 離線：模擬機器狗 |
 | 線上安裝，Ubuntu 24.04（Jazzy） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`；和 Humble 的模擬 driver 互通（topic、急停、Enable／Disable）。未在實體電腦安裝 |
 | 線上安裝，Ubuntu 26.04（Lyrical） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`。GUI 套件用 apt（`python3-pyside6.*`、`python3-vtk9`）。未在實體電腦用安裝包安裝 |
