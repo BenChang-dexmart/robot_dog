@@ -1,0 +1,28 @@
+# 2026-10-14 15:33-15:35 CST, AAEON BOXER-8652AI-B1: install of the frozen bundle dexmart-ipc-7b14341-20261014.run (hardware)
+# Conditions: before the install /motor_status read from the laptop showed tx_policy FD_ONLY, 12 slots, no slot with
+#   requested_enable or enabled (nothing held torque); Claude then stopped dexmart-robot (sudo -n systemctl stop).
+#   Bundle sha256 0abb520b6f114930dcd61dcfad5181dac4861cd327ce727a5ea9ef5c150e85da, copied with scp, checked on the IPC.
+#   Installer run by Claude over SSH: bash dexmart-ipc-7b14341-20261014.run --yes --full-tests (offline mode, Humble).
+# Result: installer exit 0, RESULT: PASS. RESULT is FAIL when any offline test fails (deploy/bundle/install.sh), so the full
+#   offline suite passed on the IPC (mock tests, not a hardware check). The pass count was NOT read back: the operator
+#   powered the IPC off at about 15:36 (operator report), before ~/robot_dog/INSTALL_TESTS.log was read.
+# Not done (IPC off): the reboot check (services, network wait, /motor_status rate), the md5 comparison of the shipped files
+#   with git 7b14341, and deleting ~/robot_dog.prev-* and the .run from the IPC home. The installer does not start
+#   dexmart-robot; it starts at the next boot.
+## laptop-side output (scratchpad ipc_install.sh), verbatim
+15:33:36
+dexmart-ipc-7b14341-20261014.run: OK
+driver: inactive
+15:33:50
+installer_exit=0
+
+RESULT: PASS    report: /home/aaeon/robot_dog/INSTALL_REPORT.txt
+Next: check /etc/dexmart/robot.env (gs_usb adapter names are set by dexmart-can-setup from bus traffic), then reboot.
+MOTOR_TX_POLICY in /etc/dexmart/robot.env: FD_ONLY
+dexmart-robot was not started by this installer (it is enabled and starts at the next boot).
+USB2CAN boards already plugged in were bridged to vcan with TX enabled (deploy/ipc/install.sh).
+RESULT: PASS
+Dexmart install report
+target: ipc   version: 7b14341-20261014   date: 2026-10-14 15:34:21   host: BOXER-8652AI-B1   user: aaeon
+mode: offline   ros: humble
+15:35:06
