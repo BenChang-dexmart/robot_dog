@@ -23,6 +23,13 @@ def app():
     return make_app()
 
 
+@pytest.fixture(autouse=True)
+def _no_modal_warning(monkeypatch):
+    """Window close may show a modal warning (unconfirmed Disable); it would block an offline run. Tests that expect
+    it patch it themselves."""
+    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: None)
+
+
 def broken_views():
     raise RuntimeError("vtkEGLRenderWindow has no usable OpenGL")
 
@@ -132,6 +139,21 @@ def _hold(app, win):
     win.controller.confirm_enable("FR_calf_joint")
     pump(app, 0.2)
     assert win.controller.held == ("FR_calf_joint",)
+
+
+def test_live_dialog_states_the_release_rules_and_the_coordinate_frame(app):
+    from PySide6.QtWidgets import QLabel
+    from can_control.hmi.app import LiveEntryDialog
+
+    def texts(dlg):
+        return " ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
+
+    raw = LiveEntryDialog("FR_calf_joint", "", "", "", None)
+    assert "一次只有一顆" not in texts(raw) and "斷線都會釋放" not in texts(raw)
+    assert "連線中斷時 driver 保持原位" in texts(raw) and "原始座標＋拖曳變化量（未標定" in texts(raw)
+    assert "進階頁 Kp 為 0 或太低時 driver 會放掉力矩" in texts(raw)
+    cal = LiveEntryDialog("FR_calf_joint", "", "", "", None, calibrated=True)
+    assert "關節座標 q（driver 已套用方向與零點）" in texts(cal) and "原始座標" not in texts(cal)
 
 
 def test_esc_releases_from_inside_the_modal_live_dialog(app, degraded):
@@ -588,7 +610,9 @@ def test_view_overlays_are_condensed_but_keep_warnings(app, tmp_path):
         caution = [b for b in av.badges if b[1] == "caution"]
         assert len(caution) == 1 and av.badges[0][0].startswith("預覽")   # mode badge first
         text, kind, tip = caution[0]
-        assert kind == "caution" and "未標定" in text and "暫定" in text and "PROVISIONAL" in tip
+        sel_calibrated = win.mv(win.selected).frame_active   # the badge follows the selected joint (driver frame)
+        assert kind == "caution" and ("關節座標 q" if sel_calibrated else "未標定") in text and "暫定" in text
+        assert "PROVISIONAL" in tip
         notes = [n[0] for n in av.notes]
         assert any(n.startswith("RR_hip 無資料") for n in notes)    # a joint with a motor: explicit
         summary = [n for n in av.notes if "無馬達／無 slot" in n[0]]
@@ -730,3 +754,131 @@ def test_calibrated_joint_range_comes_from_the_measured_limits_not_the_urdf(app,
     assert win.preview_range("RR_hip_joint") == (win.urdf.joints["RR_hip_joint"].lower,
                                                  win.urdf.joints["RR_hip_joint"].upper)
     src.timer.start()
+
+
+J, H = "FR_calf_joint", "FR_hip_joint"
+
+
+class IgnoringDisable(CountingSim):
+    """The driver accepts a Disable but never applies it: requested_enable stays True (link or driver fault)."""
+
+    ignore_disable = True
+
+    def send_enable(self, joint, on, cb):
+        if not on and self.ignore_disable:
+            self.sends["enable"] += 1
+            cb(True, "Disable requested")
+            return True
+        return super().send_enable(joint, on, cb)
+
+
+def _window(app, tmp_path, src):
+    src.command_timeout_s = 30.0      # a loaded CI machine can stall Qt past the sim's 0.35 s command timeout
+    win = MainWindow(src, oplog=OpLog(tmp_path, source="MOCK"), view_factory=broken_views)
+    win.resize(1280, 720)
+    win.show()
+    pump(app, 0.3)
+    return win
+
+
+def _hold_one(app, win, joint=J):
+    assert win.controller.enter_live("sync") is None
+    assert win.controller.confirm_enable(joint) is None
+    for _ in range(40):
+        pump(app, 0.1)
+        if win.controller.held == (joint,):
+            break
+    assert win.controller.held == (joint,)
+
+
+def test_release_the_driver_does_not_confirm_is_shown_in_the_banner_and_reply_bar(app, tmp_path):
+    # audit 2026-10-14 A: a Disable that is not confirmed stays visible; the banner is not hidden
+    src = IgnoringDisable()
+    win = _window(app, tmp_path, src)
+    try:
+        _hold_one(app, win)
+        win.release("釋放（Esc）")
+        pump(app, 1.5)
+        assert not win.live_banner.isHidden()
+        assert win.live_banner.msg.text().startswith("放掉尚未確認：FR_calf。driver 可能仍在出力，用實體急停")
+        assert "放掉尚未被 driver 確認" in win.reply.message.text()
+    finally:
+        win.close()
+
+
+def test_viewer_gui_sends_nothing_on_preview_or_close(app, tmp_path):
+    # audit 2026-10-14 C: this GUI powers nothing; the driver's enabled joint is only reported by the banner
+    src = CountingSim()
+    win = _window(app, tmp_path, src)
+    src.state["FR_calf"]["enabled"] = True
+    pump(app, 0.5)
+    assert win.controller.driver_only_enabled and not win.controller.held
+    win.mode_clicked("preview")
+    assert src.sends["enable"] == 0
+    win.close()
+    assert src.sends["enable"] == 0
+
+
+def test_esc_still_disables_what_the_driver_enables_for_a_viewer(app, tmp_path):
+    src = CountingSim()
+    win = _window(app, tmp_path, src)
+    try:
+        src.state["FR_calf"]["enabled"] = True
+        pump(app, 0.5)
+        win.on_esc("釋放（Esc）")
+        assert src.sends["enable"] == 1
+    finally:
+        win.close()
+
+
+def test_close_waits_for_the_release_and_warns_when_the_driver_does_not_confirm(app, tmp_path, monkeypatch):
+    # audit 2026-10-14 B: close waits (tick keeps resending), then a modal warning, then closes
+    src = IgnoringDisable()
+    win = _window(app, tmp_path, src)
+    _hold_one(app, win)
+    win.release_wait_s = 0.3
+    warned = []
+    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: warned.append(list(joints)))
+    t0 = time.monotonic()
+    win.close()
+    assert 0.25 <= time.monotonic() - t0 < 5.0
+    assert warned == [["FR_calf"]]
+
+
+def test_close_after_a_confirmed_release_does_not_warn(app, tmp_path, monkeypatch):
+    src = CountingSim()
+    win = _window(app, tmp_path, src)
+    _hold_one(app, win)
+    win.release_wait_s = 0.3
+    warned = []
+    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: warned.append(joints))
+    win.close()
+    assert win.controller.held == () and src.sends["enable"] >= 2 and warned == []
+
+
+def test_paused_hold_says_the_driver_holds_the_last_position(app, counted):
+    # audit 2026-10-14 G: a paused hold is not 「出力中・20 Hz 保持」
+    win, _ = counted
+    _hold_one(app, win)
+    win.controller.joint(J).paused = True
+    win.refresh()
+    assert win.inspector.out_state._text == "已暫停重送（driver 保持最後位置）"
+
+
+def test_link_loss_sets_the_displayed_target_to_the_frozen_position(app, tmp_path):
+    # audit 2026-10-14 J: the target shown for a held joint follows the goal that link loss freezes
+    src = CountingSim()
+    win = _window(app, tmp_path, src)
+    try:
+        _hold_one(app, win)
+        win.target[J] = -0.9                            # far: still ramping when the link drops
+        win.send_target()
+        pump(app, 0.3)
+        src.paused = True
+        pump(app, 0.8)
+        assert win.controller.link_lost
+        h, a = win.controller.joint(J), win.controller.anchors.map[J]
+        assert win.target[J] == pytest.approx(a[0] + (h.goal - a[1]))
+        assert abs(win.target[J] + 0.9) > 0.05
+    finally:
+        win.close()

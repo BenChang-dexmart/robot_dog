@@ -351,3 +351,21 @@ def test_release_status_unconfirmed_bus_outranks_a_sent_bus():
     assert world.rt.release_status("FR_calf") == "unconfirmed"
     assert world.rt.release_status("RR_calf") == "sent"
     assert world.rt.release_status() == "unconfirmed"
+
+
+def test_release_status_of_one_joint_is_not_the_worst_of_its_bus():
+    """Review 2026-10-13: with a joint name, the owning bus must answer for that joint only."""
+    t = 100.0
+    rt = MultiBusMotorRuntime(_configs(bus_front="front", bus_rear="front"), buses={"front": "can0", "rear": "can1"},
+                              backend="socketcan", tx_policy="MOTION", clock=lambda: t)
+    bus = rt.buses["front"]
+    bus._transport = FakeTransport()
+    bus._transmit_ready = True
+    bus._fd_ready = True
+    bus._bus_healthy = True
+    bus.set_bus_health(**VIRTUAL_UP)
+    bus.receive_frame(_frame(6), received_at=t)
+    rt.enable_motor("FR_calf")   # armed: a virtual-bus release is then pending until feedback confirms it
+    rt.disable_motor("FR_calf")
+    assert rt.release_status("FR_calf") == "unconfirmed"
+    assert rt.release_status("RR_calf") == "sent"

@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -336,4 +337,7 @@ def load_motor_configs(path: str | Path) -> list[MotorConfig]:
 def save_motor_configs(path: str | Path, configs: Iterable[MotorConfig]) -> None:
     normalized = validate_motor_configs(configs)
     payload = [asdict(config) for config in normalized]
-    Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    target = Path(os.path.realpath(path))   # the driver's config is a symlink (colcon --symlink-install): replace the real file, keep the link
+    tmp = target.with_name(target.name + ".tmp")   # same directory: os.replace stays atomic (fence_stamp.write_stamp)
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, target)

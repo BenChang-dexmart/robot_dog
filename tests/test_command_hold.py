@@ -264,3 +264,34 @@ def test_send_exception_fails_closed():
     hold.start("j", {"joint_name": "j"})
     assert not hold.is_holding("j")
     assert stopped and "boom" in stopped[0][1]
+
+
+def test_late_reject_of_an_old_request_does_not_release_a_restarted_hold():
+    """Review 2026-10-13: a reply to the request sent before stop()+start() must not release the new hold."""
+    replies = []
+    stopped = []
+    hold = CommandHold(lambda fields, on_result: replies.append(on_result) or True,
+                       on_stopped=lambda joint, reason: stopped.append(joint))
+    hold.start("j", {"joint_name": "j"})
+    hold.stop("j")
+    hold.start("j", {"joint_name": "j"})
+    replies[0](False, "old")
+    assert stopped == []
+    assert hold.is_holding("j")
+    assert hold.awaiting_reply("j")
+
+
+def test_late_reject_after_a_reply_timeout_resend_does_not_release_the_hold():
+    t = {"now": 0.0}
+    replies = []
+    stopped = []
+    hold = CommandHold(lambda fields, on_result: replies.append(on_result) or True,
+                       on_stopped=lambda joint, reason: stopped.append(joint), clock=lambda: t["now"])
+    hold.start("j", {"joint_name": "j"})
+    t["now"] += 1.0
+    hold.tick()                                  # reply timeout: request 2 is in flight
+    replies[0](False, "late")
+    assert stopped == []
+    assert hold.is_holding("j")
+    replies[1](True, "ok")                       # the current reply is still honoured
+    assert not hold.awaiting_reply("j")

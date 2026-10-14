@@ -25,7 +25,8 @@ def generate_launch_description():
         DeclareLaunchArgument("imu_backend", default_value=backend,
                               description="IMU driver backend (defaults to backend); e.g. mock with a single CAN adapter"),
         DeclareLaunchArgument("start_gui", default_value="false",
-                              description="Start the ROS-aware PySide6 GUI when true"),
+                              description="Start the ROS-aware PySide6 GUI when true. Needs PySide6, which the IPC bundle "
+                                          "does not install: use it only on a computer with the PC bundle"),
         DeclareLaunchArgument("motor_can_interface", default_value="",
                               description="Motor CAN interface for backend=socketcan, e.g. can0; blank = none. "
                                           "Confirm the name on the target host"),

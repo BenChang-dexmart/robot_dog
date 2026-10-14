@@ -16,8 +16,12 @@ Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions
 - a send is a synchronized ramp: one progress fraction for all joints, duration set by the slowest one,
   per-joint speed <= min(15 deg/s, max_velocity), goals clamped to the driver's raw limits, soft Kp/Kd;
 - Esc freezes every goal at the last SENT command (p_cmd) and keeps holding; F12 = software E-stop plus a
-  Disable per joint; stale status, feedback loss, a rejection, a frozen GUI, page change and window close
-  release everything with an explicit Disable (suspended-leg stage; Gate C2 saw no FD for 19 s).
+  Disable per joint; feedback loss, a rejection, a frozen GUI, page change and window close release everything
+  with an explicit Disable (suspended-leg stage; Gate C2 saw no FD for 19 s). Stale status is a link loss, as in
+  live mode (operator 2026-10-13, ``link_lost``): no Disable, no targets, the ramp stops, the driver holds, and it
+  resumes when /motor_status is fresh again. Every Disable is re-sent every 0.5 s until a fresh /motor_status shows
+  requested_enable False (the hold driver does not drop a lost Disable). Known difference from live mode: a refused
+  /motor/set_command releases everything here, live mode keeps holding while requested_enable is True.
 Coordinates: q is the URDF joint angle; p = zero_offset + direction * q is the coordinate /motor_status reports
 and /motor/set_command accepts, valid only while the driver frame is inactive (MOCK). With MotorStatus.frame_active
 (MotorView.frame_active) the driver already reports/accepts joint q: to_p/to_q are the identity, never convert twice.
@@ -31,8 +35,8 @@ import time
 from collections.abc import Callable
 
 from ..ros2.command_hold import CommandHold
-from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, OUTSIDE_OK_RAD, POSITION, STATUS_STALE_S,
-                   STIFFNESS, TICK_S, TRANSPORT_FAILED, SendFn)
+from .live import (ENABLE_REPLY_TIMEOUT_S, FOLLOW_MAX_RAD_S, GUI_STALE_S, OUTSIDE_OK_RAD, POSITION, RELEASE_RESEND_S,
+                   STATUS_STALE_S, STIFFNESS, TICK_S, TRANSPORT_FAILED, SendFn)
 from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa: F401  (why_not_member re-exported)
 
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
@@ -91,6 +95,8 @@ class PoseController:
         self.stopped = False                         # Esc since the last send
         self.rejected: dict[str, str] = {}           # kept after the automatic release; cleared on the next entry
         self.last_release = ""
+        self.link_lost = False                       # /motor_status stale while in pose mode: targets stop, no Disable
+        self._release_pending: dict[str, float] = {}   # joint -> clock of its last Disable, until the status confirms
         self.gui_heartbeat: float | None = None
         self.gui_stale_s = GUI_STALE_S
         self._pending_t = 0.0
@@ -219,6 +225,8 @@ class PoseController:
                 return reason
             self.members = tuple(self.candidates())
             self.pending = set(self.members)
+            for joint in self.members:
+                self._release_pending.pop(joint, None)   # a new Enable cancels that joint's pending Disable
             self._pending_t = self.clock()
             self.stopped = False
             gen = self._gen
@@ -340,9 +348,10 @@ class PoseController:
     # ---- 20 Hz -----------------------------------------------------------------------------------
     def tick(self) -> None:
         with self._lock:
+            now = self.clock()
+            self._tick_releases(now)
             if not self.active:
                 return
-            now = self.clock()
             busy = bool(self.p_cmd or self.pending)
             if busy and self.gui_heartbeat is not None and now - self.gui_heartbeat > self.gui_stale_s:
                 self.release_all(f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應")
@@ -351,8 +360,14 @@ class PoseController:
                 self.release_all(f"Enable 超過 {ENABLE_REPLY_TIMEOUT_S:.0f} 秒沒有回覆")
                 return
             if not self.status_fresh():
-                self.release_all("/motor_status 超過 0.5 秒沒有更新")
-                return
+                if not self.link_lost:
+                    self.link_lost = True
+                    self._event("link_lost", origin="GUI", success=True,
+                                message="/motor_status 超過 0.5 秒沒有更新：不送放掉，driver 保持原位")
+                return                                 # no targets, no Disable: the driver holds (2026-10-13)
+            if self.link_lost:
+                self.link_lost = False
+                self._event("link_restored", origin="GUI", success=True, message="/motor_status 恢復")
             if busy and (why := self._why_no_tx()) is not None:
                 self.release_all(why)
                 return
@@ -364,7 +379,8 @@ class PoseController:
                 if (why := why_not_member(mv)) is not None:   # e.g. calibration or limits gone mid-move
                     self.release_all(f"{slot_joint(joint)} 不再符合參與條件（{why}）：全部放力")
                     return
-            if self.s < 1.0:
+            # no ramp while a joint's last /motor/set_command has no reply (as LiveController): the driver never gets a jump
+            if self.s < 1.0 and not any(self.hold.awaiting_reply(slot_joint(j)) for j in self.held):
                 self.s = min(1.0, self.s + TICK_S / self.duration)   # per tick: a stalled tick never jumps
             for joint in self.held:
                 a, b = self.start[joint], self.goal[joint]
@@ -374,6 +390,18 @@ class PoseController:
                 self.velocity[joint] = math.copysign(min(abs(v), self.vmax.get(joint, abs(v))), v)
                 self.hold.update(slot_joint(joint), self._fields(joint))
         self.hold.tick()
+
+    def _tick_releases(self, now: float) -> None:
+        """Re-send each Disable not yet confirmed by a fresh /motor_status (requested_enable False) every RELEASE_RESEND_S.
+        Runs in every mode, also during link loss (call under the lock)."""
+        fresh = self.status_fresh()
+        for joint in list(self._release_pending):
+            mv = self.mv(joint) if fresh else None
+            if mv is not None and not mv.requested_enable:
+                del self._release_pending[joint]
+            elif now - self._release_pending[joint] >= RELEASE_RESEND_S:
+                self._release_pending[joint] = now
+                self._resend_disable(joint)
 
     def _fields(self, joint: str) -> dict:
         kp, kd = STIFFNESS["soft"]
@@ -400,6 +428,7 @@ class PoseController:
         self.members = ()
         self.pending.clear()
         self.enabled.clear()
+        self.link_lost = False
         self.p_cmd.clear()
         self.start.clear()
         self.goal.clear()
@@ -439,6 +468,7 @@ class PoseController:
 
     def _disable(self, joint: str, reason: str) -> None:
         self._event("disable", joint=joint, service="/motor/enable", origin="GUI", success=True, message=reason)
+        self._release_pending[joint] = self.clock()
 
         def done(ok: bool, message: str) -> None:
             self._event("reply", joint=joint, service="/motor/enable(false)", success=ok, message=message,
@@ -447,6 +477,15 @@ class PoseController:
         if not self._try_send(self._send_enable, slot_joint(joint), False, done):
             self._event("reply", joint=joint, service="/motor/enable(false)", success=False, origin="GUI",
                         message="service 不可用：Disable 沒有送出，請用實體急停或終端機確認" + self.last_send_error)
+
+    def _resend_disable(self, joint: str) -> None:
+        """A re-send of a pending Disable: logs only a driver refusal (no event per re-send, as LiveController)."""
+        def done(ok: bool, message: str) -> None:
+            if not ok:
+                self._event("reply", joint=joint, service="/motor/enable(false)", success=False, message=message,
+                            origin="driver")
+
+        self._try_send(self._send_enable, slot_joint(joint), False, done)
 
     def _try_send(self, fn: SendFn, *args) -> bool:
         try:

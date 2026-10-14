@@ -46,7 +46,8 @@ class CommandHold:
         self._clock = clock
         self._lock = threading.RLock()
         self._fields: dict[str, dict[str, Any]] = {}
-        self._inflight: dict[str, float] = {}
+        self._inflight: dict[str, tuple[float, int]] = {}   # joint -> (sent time, request token)
+        self._seq = 0
 
     def start(self, joint: str, fields: dict) -> None:
         """Begin (or replace) the held command for ``joint`` and send it now."""
@@ -101,16 +102,20 @@ class CommandHold:
             if fields is None:
                 return
             now = self._clock()
-            sent_at = self._inflight.get(joint)
-            if sent_at is not None and now - sent_at < self._reply_timeout_s:
+            pending = self._inflight.get(joint)
+            if pending is not None and now - pending[0] < self._reply_timeout_s:
                 return  # previous request still pending; never queue behind it
-            self._inflight[joint] = now
+            self._seq += 1
+            token = self._seq
+            self._inflight[joint] = (now, token)
             fields = dict(fields)
 
         def on_result(success: bool, message: str) -> None:
             with self._lock:
-                # A stop()/restart between send and reply must not be undone.
-                if joint not in self._fields:
+                # A stop()/restart between send and reply must not be undone, and neither may a late reply to an
+                # older request (before a restart or a reply-timeout resend) release the current hold.
+                current = self._inflight.get(joint)
+                if joint not in self._fields or current is None or current[1] != token:
                     return
                 self._inflight.pop(joint, None)
             if not success:

@@ -5,7 +5,7 @@ import math
 import pytest
 
 from can_control.hmi.live import FOLLOW_MAX_RAD_S, POSITION, RAW_MIT, TICK_S, TRANSPORT_FAILED, LiveController
-from can_control.hmi.model import DriverStatus, MotorView
+from can_control.hmi.model import DISABLED_MODE, DriverStatus, MotorView
 
 
 class Clock:
@@ -19,21 +19,22 @@ class Clock:
 J, H = "FR_calf_joint", "FR_hip_joint"
 
 
-def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False, requested=False):
+def motor(slot, name, p=-0.4, fresh=True, max_velocity=1.0, member=False, requested=False, mode=DISABLED_MODE):
     """``member``: commissioned and calibrated (model.why_not_member is None), so it may hold next to other joints."""
     return MotorView(slot_index=slot, joint_name=name, motor_id=slot, enabled_in_config=slot == 6 or member,
                      state="ONLINE", online=fresh, feedback_valid=fresh, feedback_stale=False, feedback_age=0.02,
                      requested_enable=requested, fault=False, error_code=0, error_text="", position=p if fresh else None,
                      min_position=-1.02, max_position=0.29, max_velocity=max_velocity, max_kp=20.0, max_kd=2.0,
                      max_torque=3.0, mapping_confirmed=member, calibrated=member, direction=1 if member else None,
-                     zero_offset=0.0 if member else None)
+                     zero_offset=0.0 if member else None, mode=mode)
 
 
 class Rig:
     """Controller + fake driver. ``auto`` replies synchronously; otherwise replies wait in ``waiting``."""
 
-    def __init__(self, auto=True, enable_ok=True, command_ok=True, members=False):
+    def __init__(self, auto=True, enable_ok=True, command_ok=True, members=False, staged=True):
         self.clock = Clock()
+        self.staged = staged              # the driver has staged a command for a held joint (status mode != DISABLED)
         self.members = members            # both joints commissioned: they may hold together
         self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
         self.auto, self.enable_ok, self.command_ok = auto, enable_ok, command_ok
@@ -81,8 +82,11 @@ class Rig:
         def requested(j):
             return j in self.c.held if self.requested_override is None else self.requested_override
 
-        status.motors = {J: motor(6, "FR_calf", p, fresh, member=self.members, requested=requested(J), **kw),
-                         H: motor(4, "FR_hip", hip_p, hip_fresh, member=self.members, requested=requested(H))}
+        def mode(j):
+            return POSITION if self.staged and j in self.c.held else DISABLED_MODE
+
+        status.motors = {J: motor(6, "FR_calf", p, fresh, member=self.members, requested=requested(J), mode=mode(J), **kw),
+                         H: motor(4, "FR_hip", hip_p, hip_fresh, member=self.members, requested=requested(H), mode=mode(H))}
         self.c.observe(status)
 
     def step(self, n=1):
@@ -753,3 +757,66 @@ def test_enable_transport_failure_releases_every_held_joint():
     r.up = False                                        # the Enable request for B cannot even be issued
     assert r.c.confirm_enable(H).startswith("service 不可用")
     assert r.c.held == ()
+
+
+def test_release_not_confirmed_is_reported_only_after_a_second_without_confirmation():
+    # audit 2026-10-14 A: a Disable that cannot reach the driver must stay visible (banner), not look like a release
+    r = Rig().live_and_hold()
+    r.up = False                                        # the Disable cannot be issued
+    r.c.release_all()
+    assert r.c.release_unconfirmed == ()                # first second: normal confirmation delay
+    r.clock.t += 1.2
+    r.c.tick()                                          # status stale: no confirmation can arrive
+    assert r.c.release_unconfirmed == (J,)
+    r.up = True
+    r.feed()                                            # fresh status: requested_enable False confirms the release
+    r.c.tick()
+    assert r.c.release_unconfirmed == ()
+
+
+def test_a_restarted_gui_cannot_power_a_second_joint_the_driver_still_enables():
+    # audit 2026-10-14 H: an uncalibrated joint the driver reports requested_enable counts as "other" joint
+    r = Rig(members=True)
+    assert r.c.enter_live("sync") is None
+    r.feed()
+    r.c.status.motors[H] = motor(4, "FR_hip", 0.1, member=False, requested=True)
+    why = r.c.why_not(J)
+    assert why is not None and "FR_hip" in why
+    assert r.c.confirm_enable(J) == why
+    assert r.enables == []
+
+
+def test_estop_also_disables_a_joint_the_driver_enables_without_a_gui_hold():
+    # audit 2026-10-14 I: estop uses the same resend set as release_all
+    r = Rig()
+    r.requested_override = True
+    r.feed()
+    r.c.estop()
+    assert ("FR_calf", False) in r.enables
+
+
+def test_link_loss_freezes_the_goal_so_nothing_resumes_when_the_link_returns():
+    # audit 2026-10-14 J: the joint stays where it is; a restored link must not resume the old target
+    r = Rig().live_and_hold()
+    assert r.c.commit(J, 0.3, final=True) is None       # q 0.3 = p -0.1 (anchor q 0 <-> p -0.4)
+    r.step(2)
+    before = r.c.joint(J).p_cmd
+    assert before > -0.4 and r.c.joint(J).goal == pytest.approx(-0.1)
+    r.clock.t += 0.6
+    r.c.tick()
+    assert r.c.link_lost and r.c.joint(J).goal == pytest.approx(before)
+    r.feed()                                            # status fresh again
+    r.step(5)
+    assert r.c.joint(J).p_cmd == pytest.approx(before)
+
+
+def test_refused_first_command_is_released_when_the_driver_never_staged_it():
+    # audit 2026-10-14 G: the driver has no staged position (mode DISABLED): nothing to hold, so release
+    r = Rig(staged=False, members=True)
+    r.requested_override = True                         # driver reports requested_enable True
+    r.feed()
+    r.c.hold._send = lambda fields, cb: (r.commands.append(fields), cb(False, "position safety limit exceeded"), True)[2]
+    assert r.c.enter_live("sync") is None
+    assert r.c.confirm_enable(J) is None
+    assert r.c.held == () and ("FR_calf", False) in r.enables
+    assert not any(e["event"] == "hold_paused" for e in r.events)

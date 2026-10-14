@@ -95,6 +95,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 如果 `~/robot_dog` 已經存在：
 - 舊的資料夾會改名成 `~/robot_dog.prev-<日期時間>` 保留。
 - 舊的 `config/motors.json`（各關節的限位、方向、零點）會**保留沿用**。安裝包內的版本另存為 `config/motors.json.bundle-<版本>`。要出力前請比對兩份。
+- 舊的 `/etc/udev/rules.d/81-dexmart-usb2can.rules`（轉接板序號）手動改過的話會**保留沿用**，安裝包的版本另存為同資料夾的 `81-dexmart-usb2can.rules.bundle`。沒改過的（與上次安裝存的 `.bundle` 相同）會換成新版。安裝時印出 `NOTE: existing ... KEPT` 就是保留了舊檔，請比對兩份的序號。
 - 舊的 `/etc/dexmart/robot.env` 也會**保留沿用**，安裝不會覆蓋它。所以 `MOTOR_TX_POLICY` 可能不是 `RX_ONLY`。安裝後請用 `grep MOTOR_TX_POLICY /etc/dexmart/robot.env` 看一次。
 - 保留的 `config/motors.json` 如果沒有 `bus` 欄位，在多匯流排設定下 driver 會拒絕啟動。檢查方法見 [第 7 節](#7-關節設定檔-configmotorsjson)。
 
@@ -200,9 +201,9 @@ IMU_CAN_INTERFACE=
 |---|---|
 | `--list` | 只列出安裝包內的套件清單 |
 | `--yes` | 不詢問，直接安裝系統套件 |
-| `--dest <資料夾>` | 改裝到別的位置（預設 `~/robot_dog`） |
+| `--dest <資料夾>` | （電腦）改裝到別的位置（預設 `~/robot_dog`）。IPC 固定裝在 `~/robot_dog`，加這個選項會直接停止 |
 | `--full-tests` | 結束時跑完整離線測試（15–30 分鐘） |
-| `--skip-tests` | 結束時不跑測試 |
+| `--skip-tests` | 結束時不跑測試。IPC 上仍會跑幾秒的送訊防護測試（`tests/test_tx_policy_fence.py`）；driver 要有這個測試的通過紀錄才肯連實體 CAN |
 | `--no-autostart` | （IPC）不設定開機自動啟動 |
 | `--online` | （電腦）在 Ubuntu 22.04 上也改用線上安裝 |
 
@@ -295,7 +296,7 @@ sudo systemctl restart dexmart-robot
 注意：
 - 目標超過限位時，只會走到限位邊界。
 - 「按住 1 秒：整腿出力」會同時讓一條腿的多顆馬達出力。每顆都單獨測試過之前不要使用。
-- 出力中如果 GUI 與 driver 之間的通訊中斷，driver 預設**不會放掉力矩**，有出力的關節會保持僵硬、不會掉。要放掉只能按實體急停、關機，或重新連上後按 Esc（見第 8 節第 2 點）。
+- 出力中如果 GUI 與 driver 之間的通訊中斷，driver 預設**不會放掉力矩**，有出力的關節會保持在最後的位置。要放掉只能按實體急停、關機，或重新連上後按 Esc（見第 8 節第 2 點）。
 
 ### 5.4 停止
 
@@ -307,7 +308,7 @@ sudo systemctl restart dexmart-robot
 
 ![軟體急停](img/04_estop.png)
 
-**軟體急停不是實體急停。** 它依賴電腦、網路、IPC 都正常運作。現場必須另外有能直接切斷馬達電源的實體急停，並且操作者伸手可及。Wi-Fi 也不是急停：無線連線斷掉時 driver 會放掉力矩，但不能靠無線操作來代替實體急停。
+**軟體急停不是實體急停。** 它依賴電腦、網路、IPC 都正常運作。現場必須另外有能直接切斷馬達電源的實體急停，並且操作者伸手可及。Wi-Fi 也不是急停：無線連線斷掉時 driver 預設**保持出力、不放掉力矩**（見第 8 節第 2 點），所以更需要實體急停。
 
 ### 5.5 IMU 頁
 
@@ -391,7 +392,9 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 
 1. **實體急停**要在操作者手邊，測試前先確認它有作用。
 2. **放掉力矩時關節會掉。** 下列動作都會放掉力矩：按 Esc、軟體急停、停止或重啟 driver、安全輪詢。做這些動作前，確認腿是懸空的或有支撐。
-   **筆電或 GUI 斷線（通訊中斷）時，driver 預設不放力**：有出力的腿會保持僵硬，腿不會自己掉下來，但也不會自己放掉。要放掉只能按實體急停、關機，或重新連上 GUI 後按 Esc。
+   **筆電或 GUI 斷線（通訊中斷）時，driver 預設不放力**：有出力的腿會保持在最後送出的位置，不會自己放掉。要放掉只能按實體急停、關機，或重新連上 GUI 後按 Esc。
+   保持只適用位置控制（關節頁的即時與姿勢模式；進階 MIT 頁 Kp 大於 0 時）。保持期間速度與前饋力矩（τ_ff）為 0，靠前饋力矩撐住的關節會下沉。進階 MIT 頁 Kp 為 0 時，斷線超過 0.35 秒 driver 會放掉力矩，關節會掉。
+   要改回「斷線 0.35 秒就放掉」：把 IPC 上 `~/robot_dog/ros2_ws/src/dexmart_bringup/config/system.yaml` 的 `command_timeout_action` 改成 `release`，再重啟 driver。
 3. **一次一顆。** 每顆馬達單獨測試過之前，不要讓多顆同時出力。
 4. **第一次出力用小角度**（5° 以內），確認方向正確再加大。
 5. **人和物品離開關節的運動範圍。**
@@ -405,7 +408,8 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 | 看得到 IMU，看不到關節角度 | `RX_ONLY` 下沒有運轉的馬達不會回報。這是正常的 |
 | IMU 頁沒有資料 | 交付的 IPC 上 `IMU_CAN_INTERFACE` 留空，IMU driver 不啟動，這是現況。IMU 方案未決定，見 4.3 |
 | 按出力後被拒絕 | 看下方命令回覆的文字。常見原因：模式不是 `MOTION`、關節設定不完整、軟體急停鎖住中 |
-| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值（結束碼 2）；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …` 是在等待介面，不是失敗 |
+| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值（結束碼 2）；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …` 是在等待介面，不是失敗。log 出現 `socketcan backend refused`（沒有送訊防護測試的通過紀錄，或程式改過）：在 IPC 執行 `cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，通過後 `sudo systemctl restart dexmart-robot` |
+| 命令回覆顯示 `motor fault is latched` | 這顆馬達回報過故障，driver 會鎖住它直到 driver 重啟。先排除原因（電壓、溫度、接線），把腿支撐好，再 `sudo systemctl restart dexmart-robot`。重啟會放掉所有關節的力矩 |
 | log 出現 `waiting for CAN interface vcan11, vcan12`（名字依實際缺的介面） | 有一塊轉接板沒有被偵測到，而 driver 要等所有匯流排都在才會連線，所以四條腿都連不上。(1) `ls -l /dev/dexmart_usb2can*` 看哪一塊缺。(2) 轉接板是否插好、USB 線是否正常。(3) `systemctl status dexmart-usb2can@1` 與 `journalctl -u dexmart-usb2can@1 -n 20` 看原因（`@1` 換成缺的板號）。(4) 序號是否和規則檔相符（見 4.3） |
 | 一整條腿 OFFLINE，另一條腿的 `vcan` 有流量 | 這條腿的線接到了另一塊轉接板的通道。依 4.3 的對應表檢查接線。馬達如果回應在另一條匯流排上，它會被當成未分配的馬達，不會出現在這條腿的 slot |
 | 轉接板的服務在執行，但 `vcan` 沒有流量 | 先看 `ip -details link show vcan01`（或其他 `vcan`）是否存在；再看 `journalctl -u dexmart-usb2can@N -n 20` |

@@ -98,6 +98,7 @@ def test_sweep_records_computes_and_writes_after_approval(win):
     hip = next(x for x in json.loads(cfg.read_text(encoding="utf-8")) if x["joint_name"] == "RR_hip")
     assert hip["direction"] == -1 and hip["zero_offset"] == pytest.approx(0.1) and hip["enabled_in_config"]
     assert list(cfg.parent.glob("motors.json.bak-*")) and "重啟 driver" in p.sw_done.text()
+    assert "這個檔在這台電腦上" in p.sw_done.text()
     assert list((cfg.parent / "logs").glob("sweep_RR_hip_*.json"))
     assert not p.sw_apply.isVisible() and w.sweep_slots is None        # one approval writes once
     assert src.calls == []                                             # the page never sends
@@ -228,3 +229,15 @@ def test_malformed_stand_zero_refuses_the_sweep(win):
     assert not w.sweep_result.ok and any("stand_zero.json" in e for e in w.sweep_result.errors)
     assert w.sweep_slots is None and not w.calib_page.sw_apply.isVisible()
     assert cfg.read_text(encoding="utf-8") == before and src.calls == []
+
+
+def test_stand_zero_outside_the_swept_travel_is_refused_and_inside_the_tolerance_is_not():
+    """A stale recorded zero (motor replaced, Set Zero sent) must not silently widen the limits into an unswept range."""
+    from can_control.hmi.sweep import STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD, analyse
+    pts = [(0.0, 0.0), (0.5, 1.0), (1.0, -1.0), (1.5, 0.1)]          # travel [-1.0, 1.0] rad
+    far = analyse(pts, first_sign=1, zero_offset=1.0 + STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD + 0.05)
+    assert not far.ok and any("stand_zero.json 的零點" in e and "不在這次掃過的行程" in e for e in far.errors), far.errors
+    assert not analyse(pts, first_sign=1, zero_offset=-1.0 - STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD - 0.05).ok
+    near = analyse(pts, first_sign=1, zero_offset=1.0 + STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD - 0.05)
+    assert near.ok and near.errors == [] and near.max_position == pytest.approx(1.0 + STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD - 0.05)
+    assert analyse(pts, first_sign=1, zero_offset=-1.0 - STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD + 0.05).ok

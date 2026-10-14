@@ -51,7 +51,8 @@ from .command_hold import CommandHold
 
 # A held command is re-sent well inside the driver's command_timeout_sec (0.35 s). The driver's default
 # command_timeout_action "hold" keeps a joint under torque after a stale command, so this GUI releases a joint
-# itself with /motor/enable false (bridge.release_joint) when it stops commanding it.
+# itself with /motor/enable false (bridge.release_joint) when it stops commanding it because of a GUI-side failure
+# (service unavailable). A driver rejection only stops the re-sending (see _hold_stopped).
 HOLD_RESEND_PERIOD_S = 0.05
 # A one-shot Apply (no hold) is released after the old driver timeout, as the driver did before "hold" became the default.
 ONE_SHOT_RELEASE_S = 0.35
@@ -425,12 +426,20 @@ class RosGuiBridge(Node):
                 response = done_future.result()
                 on_result(bool(response.success), str(response.message))
             except Exception as exc:
-                on_result(False, str(exc))
+                on_result(False, f"send failed: {exc}")   # a transport failure, not a driver refusal (see _hold_stopped)
 
         future.add_done_callback(finish)
         return True
 
     def _hold_stopped(self, joint: str, reason: str) -> None:
+        gui_side = reason == "service unavailable" or reason.startswith("send failed")  # CommandHold's own texts
+        if not gui_side:
+            # The driver refused the command: stop re-sending only. No Disable, so a loaded joint is not dropped.
+            self.signals.service_result.emit(
+                "hold", False,
+                f"{joint}: GUI stopped re-sending — {reason}; the driver keeps holding the last position until Disable (command_timeout_action=hold)",
+            )
+            return
         self.signals.service_result.emit("hold", False, f"{joint}: hold released — {reason}")
         self.release_joint(joint)
 

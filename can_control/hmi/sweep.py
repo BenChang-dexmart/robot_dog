@@ -33,6 +33,8 @@ PLATEAU_S = 3.0
 PLATEAU_SPREAD_RAD = math.radians(0.5)
 MIN_TRAVEL_RAD = math.radians(20.0)
 MAX_GAP_S = 2.0                         # /motor_status arrives several times a second: a longer gap = feedback lost
+# design tolerance, not a measured value: a recorded stand zero this far outside the swept travel is refused (stale file)
+STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD = 0.2
 MARGIN_RAD = 0.01                       # ~0.6 deg inside the swept ends (operator 2026-10-06; was 0.05)
 NEAR_P_MAX_RAD = 0.3                    # as calibrate.NEAR_P_MAX_RAD: the drive may wrap near +-p_max (UNKNOWN)
 # filled only where the slot has null (operator 2026-10-05: copy slot 6, same motor type); shown before approval
@@ -113,6 +115,9 @@ def analyse(samples: Sequence[tuple[float, float]], *, first_sign: int = 1, p_ma
         r.errors.append(f"回授中斷 {gap:.1f} 秒（超過 {MAX_GAP_S:g} 秒）：方向或站姿可能沒記到，重掃")
     lo, hi = min(p for _, p in pts), max(p for _, p in pts)
     r.travel = (lo, hi)
+    if zero_offset is not None and not lo - STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD <= zero_offset <= hi + STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD:
+        r.errors.append(f"stand_zero.json 的零點 {zero_offset:.4f} rad 不在這次掃過的行程 [{lo:.4f}, {hi:.4f}] rad 內："
+                        "馬達換過或設過零點的話，先更新或刪掉 config/stand_zero.json 裡這個關節再重掃")
     p0 = pts[0][1]
     first = next((p for _, p in pts if abs(p - p0) > START_RAD), None)
     if first is None:

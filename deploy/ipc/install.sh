@@ -17,7 +17,18 @@ install -m 0755 -o root -g root "$HERE/can_setup.sh" /usr/local/sbin/dexmart-can
 install -m 0644 "$HERE/dexmart-can.service" /etc/systemd/system/
 for_user "$HERE/dexmart-robot.service" | install -m 0644 /dev/stdin /etc/systemd/system/dexmart-robot.service
 for_user "$HERE/dexmart-usb2can@.service" | install -m 0644 /dev/stdin /etc/systemd/system/dexmart-usb2can@.service   # template: udev starts the instances, never enabled
-install -m 0644 "$HERE/81-dexmart-usb2can.rules" /etc/udev/rules.d/81-dexmart-usb2can.rules
+RULES=/etc/udev/rules.d/81-dexmart-usb2can.rules
+PREV="$RULES.bundle"   # the bundle version saved by the previous install (udev reads only *.rules, so this name is inert)
+if [ ! -f "$RULES" ]; then
+  install -m 0644 "$HERE/81-dexmart-usb2can.rules" "$RULES"
+elif cmp -s "$RULES" "$HERE/81-dexmart-usb2can.rules"; then
+  :   # identical to the bundle: nothing to decide
+elif [ -f "$PREV" ] && cmp -s "$RULES" "$PREV"; then
+  install -m 0644 "$HERE/81-dexmart-usb2can.rules" "$RULES"   # never edited since the last install: take the new serials
+else   # never overwrite edited serials (a replaced adapter); also no record of the last install to compare with
+  echo "NOTE: existing $RULES KEPT (edited, or from an install that did not record its version); the new version is at $PREV. Compare the serial numbers with diff and copy it over if the old file was never edited."
+fi
+install -m 0644 "$HERE/81-dexmart-usb2can.rules" "$PREV"   # the bundle version of this install, for the next one
 usermod -aG dialout "$U"   # serial access for the USB2CAN ports (takes effect at the next login)
 loginctl enable-linger "$U"
 systemctl daemon-reload

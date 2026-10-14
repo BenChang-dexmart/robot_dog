@@ -245,6 +245,7 @@ RUNTIME_ZH = {
     "Position target initialized from current mock feedback.": "位置目標已設為目前的模擬回饋位置。",
     "Direct ID editing is locked in REAL CAN; use detected-ID manual mapping.": "實機 CAN 模式已鎖定直接編輯 ID；請使用已偵測 ID 手動對應。",
     "Motor ID updated in mock configuration only.": "馬達 ID 僅更新於模擬設定。",
+    "MOCK mode does not write config/motors.json.": "模擬模式不會寫入 config/motors.json。",
     "Enable is locked in M2 REAL CAN. No enable or movement frame can be sent.": "M2 實機 CAN 已鎖定啟用功能，不會傳送啟用或動作 frame。",
     "Requested Enable updated in mock state; no CAN frame sent.": "模擬狀態已更新為要求啟用；未傳送 CAN frame。",
     "No configured supported motor ID is available for FD-only Disable.": "沒有已設定且支援的馬達 ID 可供 FD 停用。",
@@ -1909,6 +1910,9 @@ class MITControlPanel(QMainWindow):
         self.refresh_view()
 
     def _save_config(self) -> None:
+        if self.backend_type is BackendType.MOCK:
+            self._show_event("MOCK mode does not write config/motors.json.")
+            return
         try:
             save_motor_configs(
                 self.config_path,

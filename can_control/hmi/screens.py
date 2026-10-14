@@ -32,14 +32,16 @@ class CommissionedSim(SimSource):
 
     EXTRA = {"RR_hip": (1, -0.40), "RR_thigh": (-1, -0.29), "FR_hip": (1, -0.07)}
 
-    def __init__(self) -> None:
-        super().__init__()
-        six = next(s for s in self.slots if s["slot_index"] == 6)
-        for slot in self.slots:
+    def _load_slots(self) -> list[dict]:
+        slots = super()._load_slots()
+        six = next(s for s in slots if s["slot_index"] == 6)
+        for slot in slots:
             if slot["joint_name"] in self.EXTRA:
+                direction, zero_offset = self.EXTRA[slot["joint_name"]]
                 slot.update({k: six[k] for k in ("min_position", "max_position", "max_velocity", "max_torque",
-                                                 "max_kp", "max_kd")}, enabled_in_config=True, mapping_confirmed=True)
-        self.calibration.update(self.EXTRA)
+                                                 "max_kp", "max_kd")}, enabled_in_config=True, mapping_confirmed=True,
+                            direction=direction, zero_offset=zero_offset)
+        return slots
 
 
 class RosLabelledSim(SimSource):

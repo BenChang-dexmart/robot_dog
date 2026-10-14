@@ -19,6 +19,7 @@ SLOTS = {
     "FR_thigh_joint": dict(slot=5, mid=None, enabled=False, limits=None, cal=None, p=None),
 }
 MEMBERS = ["FR_calf_joint", "RR_hip_joint"]
+MAX_STEP = math.radians(10.0)   # driver max_position_step_rad
 
 
 class Clock:
@@ -52,8 +53,12 @@ class Rig:
         self.policy = MOTION_POLICY if label == "ROS" else "RX_ONLY"
         self.enables, self.commands, self.estops, self.events, self.waiting = [], [], [], [], []
         self.auto, self.enable_ok, self.reject = auto, enable_ok, reject
+        self.service_up, self.track_requested, self.requested = True, False, set()   # requested: slot names
         self.measured = {j: d["p"] for j, d in SLOTS.items()}
         self.lost: set[str] = set()
+        self.accepted: dict[str, float] = {}   # the driver's last accepted target per joint (step check)
+        self.refused: list[dict] = []          # commands the driver refused for a step over max_position_step_rad
+        self.link_up = True                    # False: commands and replies are lost (a link stall)
         self.single = LiveController(self._enable, self._command, self._estop, self.events.append, clock=self.clock)
         self.c = PoseController(self._enable, self._command, self._estop, self.events.append, source_label=label,
                                 single=self.single, allow_ros=allow_ros, clock=self.clock)
@@ -64,14 +69,29 @@ class Rig:
 
     def _enable(self, joint, on, cb):
         self.enables.append((joint, on))
-        self._reply(cb, self.enable_ok or not on, "Enable requested" if self.enable_ok or not on else
-                    "motor slot is disabled in config")
+        if not self.service_up:
+            return False
+        ok = self.enable_ok or not on
+        if ok:
+            (self.requested.add if on else self.requested.discard)(joint)
+        self._reply(cb, ok, "Enable requested" if ok else "motor slot is disabled in config")
         return True
 
     def _command(self, fields, cb):
         self.commands.append(fields)
-        bad = fields["joint_name"] == self.reject
-        self._reply(cb, not bad, "position safety limit exceeded" if bad else "Command validated")
+        if not self.link_up:                        # link stall: the driver never gets it, no reply comes back
+            return True
+        joint, pos = fields["joint_name"], fields["position"]
+        last = self.accepted.get(joint)
+        step_bad = last is not None and abs(pos - last) > MAX_STEP   # the driver checks at receipt, reply or not
+        if step_bad:
+            self.refused.append(fields)
+        bad = joint == self.reject or step_bad
+        if not bad:
+            self.accepted[joint] = pos
+        msg = ("position step exceeds max_position_step_rad" if step_bad else
+               "position safety limit exceeded" if bad else "Command validated")
+        self._reply(cb, not bad, msg)
         return True
 
     def _estop(self, stop, cb):
@@ -84,6 +104,9 @@ class Rig:
                          tx_authorized=self.tx_ok, operstate="MOCK", bus_state="MOCK", bitrate=None, estop=estop,
                          scheduler=True, rx_rate=0.0, tx_rate=0.0, rx_total=0, tx_total=0)
         s.motors = {j: motor(j, d, self.measured[j], j not in self.lost) for j, d in SLOTS.items()}
+        if self.track_requested:   # the driver's requested_enable follows the Enable/Disable that got through
+            for j, mv in s.motors.items():
+                mv.requested_enable = j.removesuffix("_joint") in self.requested
         self.c.observe(s)
         self.single.observe(s)
 
@@ -260,12 +283,68 @@ def test_f12_estop_then_disable_every_joint():
     assert len(r.commands) == n and not r.c.active
 
 
-def test_stale_status_releases_all_with_disable():
+def test_stale_status_while_holding_sends_nothing_and_freezes_the_ramp():
+    """Link loss (operator 2026-10-13, as live mode): no Disable, no targets, the ramp stops; it resumes on recovery."""
     r = Rig().hold_all()
+    assert r.c.send_pose(targets()) is None
+    r.step(3)
+    n_enable, n_cmd, s = len(r.enables), len(r.commands), r.c.s
     r.clock.t += 0.6
     r.c.tick()
-    assert sorted(j for j, on in r.enables if on is False) == ["FR_calf", "RR_hip"]
-    assert not r.c.active and r.c.last_release.startswith("/motor_status")
+    r.c.tick()
+    assert r.c.active and r.c.link_lost
+    assert len(r.enables) == n_enable and len(r.commands) == n_cmd and r.c.s == s
+    assert [e["event"] for e in r.events].count("link_lost") == 1
+    r.feed()
+    r.c.tick()
+    assert r.c.active and not r.c.link_lost and r.c.s > s and len(r.commands) > n_cmd
+
+
+def test_stalled_replies_do_not_let_the_ramp_run_ahead():
+    """Commands and replies stop, the status goes stale, both come back: the ramp waits for the reply (as live mode),
+    so the first command after the stall is not a step over max_position_step_rad from the last accepted one (the
+    driver would refuse it and release every joint)."""
+    r = Rig().hold_all()
+    assert r.c.send_pose(targets(fr_calf_deg=40, rr_hip_deg=-30)) is None
+    r.step(2)
+    r.link_up = False                               # the link stalls; the status stays fresh for 2 s
+    r.step(40)
+    assert r.c.active and not r.c.link_lost
+    r.clock.t += 0.6
+    r.c.tick()                                      # now the status is stale as well
+    assert r.c.link_lost
+    r.feed()
+    r.link_up = True
+    r.step(5)
+    assert r.refused == []
+    assert r.c.active and not r.c.link_lost and r.c.rejected == {} and r.c.last_release == ""
+    assert sorted(r.c.held) == sorted(MEMBERS)
+    assert not any(on is False for _, on in r.enables)
+
+
+def test_release_is_resent_until_the_driver_confirms_requested_enable_false():
+    r = Rig().hold_all()
+    r.track_requested = True
+    r.feed()
+    r.service_up = False                      # the Disable service is not there: nothing gets out
+    r.c.release_all("結束")
+    before = len(r.enables)
+    for _ in range(3):
+        r.clock.t += 0.5
+        r.feed()
+        r.c.tick()
+    assert [e for e in r.enables[before:] if e == ("FR_calf", False)] == [("FR_calf", False)] * 3
+    assert [e for e in r.enables[before:] if e == ("RR_hip", False)] == [("RR_hip", False)] * 3
+    r.service_up = True                       # the next re-send gets through; the status confirms it
+    for _ in range(2):
+        r.clock.t += 0.5
+        r.feed()
+        r.c.tick()
+    settled = len(r.enables)
+    r.clock.t += 0.5
+    r.feed()
+    r.c.tick()
+    assert len(r.enables) == settled and not r.c._release_pending
 
 
 def test_feedback_loss_on_one_member_releases_all():

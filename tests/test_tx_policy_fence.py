@@ -185,7 +185,7 @@ def test_staged_position_step_is_bounded():
         world.rt.apply_command("FR_calf", _hold(p0 - 0.2))
     world.rt.apply_command("FR_calf", _hold(p0))
     world.rt.apply_command("FR_calf", _hold(p0 - 0.17))                   # 9.7 deg: accepted
-    with pytest.raises(MotorRuntimeError, match="max_position_step_rad"):  # 11.5 deg from the staged target
+    with pytest.raises(MotorRuntimeError, match="max_position_step_rad"):  # 21.2 deg from the feedback: the staged target was never sent
         world.rt.apply_command("FR_calf", _hold(p0 - 0.17 - 0.2))
     assert world.rt.manager.records[6].command.position == pytest.approx(p0 - 0.17)
 
@@ -215,6 +215,8 @@ def test_gui_ramp_passes_the_step_limit():
     for jump in [0.75] * 10 + [0.75 * 6] + [0.75] * 4:
         p -= jump * 3.14159265 / 180
         world.rt.apply_command("FR_calf", _hold(p))
+        world.step(0.02)        # the 50 Hz scheduler sends each target: the limit is measured from the last SENT p
+        world.feedback()
 
 
 @pytest.mark.parametrize("side", ["max", "min"])

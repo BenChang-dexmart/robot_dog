@@ -29,7 +29,7 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+    QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QMessageBox)
 
 from can_control.motor_model import load_motor_configs
 
@@ -37,10 +37,10 @@ from . import mock_source, theme
 from .calibrate import (DERIVED_DIRECTIONS, MARGIN_DEG, MIN_DIRECTION_DELTA_RAD, SHORT_TRAVEL_RAD, CalibrationSession,
                         format_report, is_bench_source)
 from .charts import StripChart
-from .live import STIFFNESS, LiveController
+from .live import STIFFNESS, TICK_S, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
 from .oplog import OpLog
-from .pose import PoseController, why_not_member
+from .pose import ROS_CAUTION, PoseController, why_not_member
 from .sweep import MAX_GAP_S, SweepResult, analyse, apply_slot, load_stand_zero, proposed_slot, raw_p
 from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
 from .sim_source import BaseSource, NullSource, SimSource
@@ -51,6 +51,7 @@ from .widgets import (Banner, Chip, HoldButton, JointSlider, Readout, Segmented,
 
 NON_MOVING = ("RX_ONLY", "FD_ONLY")   # any other reported policy string is shown as a warning chip
 IMU_STALE_S = 0.5
+RELEASE_WAIT_S = 2.0   # window close: wait this long for the driver to confirm the Disables before the warning
 ZERO_NOTE = "零點來自 stand_zero.json，未量站姿"   # hand sweep: the recorded stand zero replaced the plateau
 QUICK_VIEWS = {"oblique": "斜前方", "side": "正側面", "front": "正前方", "top": "上方俯視"}
 # IMU x forward / y left / z up (REP-103, PROVISIONAL) in the URDF world: front is -Y, right is -X (FR_hip at x<0, y<0)
@@ -302,7 +303,8 @@ class NavRail(QFrame):
 class LiveEntryDialog(QDialog):
     """Hold 1 s to enter live mode. 'Cancel' is a button only: Esc stays the global release."""
 
-    def __init__(self, joint: str | None, actual: str, target: str, gap_note: str, parent=None) -> None:
+    def __init__(self, joint: str | None, actual: str, target: str, gap_note: str, parent=None, *,
+                 calibrated: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("進入即時模式")
         self.setModal(True)
@@ -321,7 +323,8 @@ class LiveEntryDialog(QDialog):
         lay.addLayout(head)
         lay.addWidget(label("即時模式下，每顆關節第一次出力前還要再按住 1 秒確認（會送 /motor/enable）。之後拖移或按"
                             "「送出」會送命令；馬達以每秒最多 15° 跟上（待確認），放開滑鼠停在當下目標並繼續出力。"
-                            "一次只有一顆出力。", "secondary", wrap=True))
+                            "已標定且 config 啟用的關節可以同時出力（例如整腿）；未標定的關節一次只能一顆；進階頁一次只能一顆。",
+                            "secondary", wrap=True))
         if joint:
             row = QHBoxLayout()
             name = QLabel(short(joint))
@@ -340,9 +343,11 @@ class LiveEntryDialog(QDialog):
             lay.addWidget(label(gap_note, "reason", wrap=True))
         lay.addWidget(rule())
         for key, value in (("硬度", "軟：Kp 2.9／Kd 1（中、硬 TBD）"),
-                           ("座標", "原始座標＋拖曳變化量（未標定，方向未套用）"),
+                           ("座標", "關節座標 q（driver 已套用方向與零點）" if calibrated else
+                            "原始座標＋拖曳變化量（未標定，方向未套用）"),
                            ("跟隨", "每秒最多 15°（待確認），不超過 driver 的 max_velocity"),
-                           ("停止", "Esc 釋放（送 Disable）、F12 軟體急停；換頁、關窗、斷線都會釋放")):
+                           ("停止", "Esc 釋放（送 Disable）、F12 軟體急停；換頁、關窗會釋放；連線中斷時 driver 保持原位、不放力；"
+                            "進階頁 Kp 為 0 或太低時 driver 會放掉力矩，只能用實體急停、斷電，或重新連上後按 Esc")):
             row = QHBoxLayout()
             k = label(key, "caption")
             k.setFixedWidth(40)
@@ -537,9 +542,16 @@ POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各�
              "送出姿勢：全部同時出發、同時到達；每顆每秒最多 min(15°, driver max_velocity)，目標夾進 driver 原始限位。\n"
              "拖移、載入姿勢、重置都只改預覽；只有「送出姿勢」會送命令。\n"
              "Esc＝停住：凍結在最後送出的位置，繼續出力。F12＝軟體急停＋每顆 Disable：放力，腿會掉。")
-MEMBER_HELP = ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
-               "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n"
-               "MOCK 的標定是虛構值；接 ROS 時姿勢模式關閉（Gate C2 還沒在實機解決）。")
+def member_help(source_label: str, allow_ros: bool) -> str:
+    """The membership help of the pose panel; the calibration note follows the source (no MOCK text on ROS)."""
+    if source_label == "MOCK":
+        cal = "MOCK 的標定是虛構值。"
+    elif allow_ros:
+        cal = ROS_CAUTION + "。"
+    else:
+        cal = "接 ROS 時姿勢模式要由操作員用 --allow-pose-ros 開啟（Gate C2 還沒在實機解決）。"
+    return ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
+            "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n" + cal)
 
 
 class PoseStrip(QFrame):
@@ -636,7 +648,7 @@ class SavePoseDialog(QDialog):
 class PosePanel(QWidget):
     """Right panel while pose mode is active: loaded pose, output block (actions first), the 12-joint list."""
 
-    def __init__(self, joints: list[str], parent=None) -> None:
+    def __init__(self, joints: list[str], source_label: str, allow_ros: bool, parent=None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
@@ -675,7 +687,7 @@ class PosePanel(QWidget):
         tab, tl = section_card()
         th = QHBoxLayout()
         th.addWidget(label("關節", "eyebrow"))
-        th.addWidget(info_tip(MEMBER_HELP))
+        th.addWidget(info_tip(member_help(source_label, allow_ros)))
         th.addStretch(1)
         self.count = label("", "caption")
         th.addWidget(self.count)
@@ -1208,7 +1220,7 @@ class CalibPage(QWidget):
         bl.addLayout(head)
         bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋＝URDF 正方向，也就是 3D 視圖裡角度變大時模型轉的那邊；不確定就先在 3D 視圖確認）。　2. 按「開始記錄」，手掃：先往那邊到底停"
                            "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」（stand_zero.json 有這個關節的站姿零點時不必停，直接按「完成」）。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
-                           "寫入後要重啟 driver 才會生效。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
+                           "寫入後要重啟 driver 才會生效；寫入的是這台電腦上的 config/motors.json，driver 在 IPC 時要先複製過去（見說明書第 7 節）。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
         self.sw_now = label("", "caption", wrap=True)
         bl.addWidget(self.sw_now)
         self.sw_reason = label("", "reason", wrap=True)
@@ -1283,6 +1295,7 @@ class MainWindow(QMainWindow):
         if source.label == "ROS":
             source.observer = self._observe   # freshness judged on the executor thread, not on Qt
         self.event_signal.connect(self._on_event)
+        self.release_wait_s = RELEASE_WAIT_S
         source.status.connect(self._on_status)
         source.imu.connect(self._on_imu)
         source.imu_data.connect(self._on_imu_data)
@@ -1475,7 +1488,7 @@ class MainWindow(QMainWindow):
         ins.confirm.confirmed.connect(lambda: self.selected and self.controller.confirm_enable(self.selected))
         ins.confirm_leg.confirmed.connect(lambda: self.selected and self.controller.confirm_enable_leg(self.selected))
         ins.send.clicked.connect(self.send_target)
-        self.pose_panel = PosePanel(self.joints)
+        self.pose_panel = PosePanel(self.joints, self.pose.source_label, self.pose.allow_ros)
         pp = self.pose_panel
         pp.confirm.confirmed.connect(self.pose.confirm_enable)
         pp.send.clicked.connect(self.send_pose)
@@ -1586,7 +1599,8 @@ class MainWindow(QMainWindow):
             self.log_banner.msg.setText(f"操作日誌寫入失敗，累計 {self.log_failed} 筆沒寫入（GUI 照常運作；"
                                         f"重開 GUI 才清除）：{self.oplog.error}")
         self.log_rows.appendleft((time.strftime("%H:%M:%S"), ev))
-        if ev["event"] in ("reply", "refused", "estop", "release", "source_error", "stop", "pose_saved", "calib_saved"):
+        if ev["event"] in ("reply", "refused", "estop", "release", "release_unconfirmed", "source_error", "stop",
+                           "pose_saved", "calib_saved"):
             self.reply.show_event(ev)
         if self.page == "log":
             self._refresh_log()
@@ -1723,13 +1737,15 @@ class MainWindow(QMainWindow):
         a.spins["position"].setEnabled(ok)
         if ok:
             a.spins["position"].setValue(mv.position)
-            a.pos_note.setText(f"位置預設＝目前原始 p（{num(mv.position, 4)} rad）")
+            a.pos_note.setText(f"位置預設＝目前關節座標 q（driver 已套用方向與零點，{num(mv.position, 4)} rad）" if mv.frame_active
+                               else f"位置預設＝目前原始 p（{num(mv.position, 4)} rad）")
         else:
             a.pos_note.setText("沒有新鮮回授：位置欄停用，不給預設值（不會用 0.000）。先到診斷頁開安全輪詢。")
 
     def mode_clicked(self, key: str) -> None:
         if key == "pose":
             if not self.pose.active and self.pose.enter() is None:   # sends nothing; refusals go to the reply bar
+                self.loaded_pose = None           # the targets are overwritten below: the loaded file is gone
                 for j in self.pose.candidates():   # §18.4 step 1: target preview = actual, so a send never jumps
                     if (a := self.pose.actual_q(j)) is not None:
                         self.target[j] = a
@@ -1739,7 +1755,10 @@ class MainWindow(QMainWindow):
             self.refresh()   # already live: never reopen the entry dialog over a holding joint
             return
         if key == "preview":
-            self.release("結束姿勢模式（預覽）" if self.pose.active else "回到預覽")
+            if self._powering():   # a viewer GUI sends nothing (operator 2026-10-14); the banner names the driver's joints
+                self.release("結束姿勢模式（預覽）" if self.pose.active else "回到預覽")
+            else:
+                self.refresh()
             return
         reason = self.controller.why_not_live()
         if reason:
@@ -1750,8 +1769,10 @@ class MainWindow(QMainWindow):
         joint = self.selected if self.page == "pose" else self.adv_page.combo.currentData()
         act = self.actual(joint) if joint else None
         tgt = self.target.get(joint) if joint else None
+        mv = self.mv(joint)
         dlg = LiveEntryDialog(joint, "—" if act is None else deg(act), "—" if tgt is None else deg(tgt),
-                              "" if act is not None else "這顆目前沒有新鮮回授：出力前先到診斷頁開安全輪詢。", self)
+                              "" if act is not None else "這顆目前沒有新鮮回授：出力前先到診斷頁開安全輪詢。", self,
+                              calibrated=mv is not None and mv.frame_active)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.controller.page = self.page
             if self.controller.enter_live(dlg.gap_mode) is None and dlg.gap_mode == "sync":
@@ -1877,6 +1898,7 @@ class MainWindow(QMainWindow):
         if key == "pose":
             c.new_page_entry()
             self.target = {j: 0.0 for j in self.joints}   # page entry: target = actual (anchor q=0 <-> p)
+            self.loaded_pose = None
         if key == "advanced":
             self._adv_load_position()
         if key == "log":
@@ -1995,8 +2017,20 @@ class MainWindow(QMainWindow):
         top.system.setVisible(any(ok.values()))
         # the driver enables these, this GUI does not hold them (e.g. after a restart); pose mode holds its own joints
         only = () if self.pose.active else c.driver_only_enabled
-        self.live_banner.setVisible(c.live or bool(only))
-        if c.link_lost:   # /motor_status stale: targets stop, the driver holds, the GUI sends no Disable
+        unconfirmed = c.release_unconfirmed   # a Disable not confirmed for 1 s: the driver may still power the joint
+        self.live_banner.setVisible(c.live or bool(only) or self.pose.link_lost or bool(unconfirmed))
+        if c.link_lost:   # the goals froze at the last commanded position: the target shown follows them (2026-10-14)
+            for j in c.held:
+                a, h = c.anchors.map.get(j), c.joint(j)
+                if a is not None and h is not None:
+                    self.target[j] = a[0] + (h.goal - a[1])
+        if unconfirmed:
+            self.live_banner.msg.setText(f"放掉尚未確認：{'、'.join(slot_joint(j) for j in unconfirmed)}。"
+                                         "driver 可能仍在出力，用實體急停")
+        elif self.pose.link_lost:   # /motor_status stale: targets stop, the driver holds, the GUI sends no Disable
+            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。Esc＝停住（不放力）；"
+                                         "F12＝放力（送 Disable，連線中斷時可能送不到）。筆電連不上時用實體急停")
+        elif c.link_lost:
             self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。Esc 仍會送放掉；筆電連不上時用實體急停")
         elif only:
             self.live_banner.msg.setText(f"driver 仍在出力但這個 GUI 沒有在控制：{'、'.join(slot_joint(j) for j in only)}。"
@@ -2104,16 +2138,22 @@ class MainWindow(QMainWindow):
         if pz.active:
             badges = [(f"姿勢・出力 {len(pz.held)} 顆・拖移只改預覽" if pz.held else "姿勢模式・拖移只改預覽", "warning",
                        "姿勢模式只有右側「送出姿勢」會送命令；拖移、載入、重置都只改預覽。")]
+            cal_note = "（MOCK 標定是虛構值）" if self.source.label == "MOCK" else ""
             badges.append((f"標定 {self.source.label}・暫定姿態", "caution",
-                           "參與的關節：URDF 角＝標定後的回授（MOCK 標定是虛構值）。\n"
+                           f"參與的關節：URDF 角＝標定後的回授{cal_note}。\n"
                            "其他關節：原始座標＋拖曳變化量。暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
         else:
             badges = ([(f"出力中 {'、'.join(slot_joint(j) for j in c.held)}・拖移會送命令", "warning")] if c.held else
                       [("即時・尚未出力", "warning", "拖移前先在右側按住 1 秒確認，讓一顆出力。")] if c.live else
                       [("預覽・不送命令", "neutral")])
-            badges.append(("原始座標未標定・暫定姿態", "caution",
-                           "原始座標，未標定：關節角＝原始回授 p（direction／zero_offset 未套用，方向可能相反）。\n"
-                           "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
+            if self.mv(sel) is not None and self.mv(sel).frame_active:   # the selected joint: driver already applied q
+                badges.append(("關節座標 q・暫定姿態", "caution",
+                               "關節座標 q（driver 已套用方向與零點）：關節角＝driver 回報的 q。\n"
+                               "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
+            else:
+                badges.append(("原始座標未標定・暫定姿態", "caution",
+                               "原始座標，未標定：關節角＝原始回授 p（direction／zero_offset 未套用，方向可能相反）。\n"
+                               "暫定姿態 PROVISIONAL：對應與機身姿態都未驗證。"))
         lp = self.loaded_pose
         if lp is not None and not lp.urdf_matches:
             notes.append(("姿勢檔的 URDF 與目前不同（sha256）", "caution"))
@@ -2152,8 +2192,10 @@ class MainWindow(QMainWindow):
         hj = c.joint(sel)
         held = hj is not None
         gate = self.pose.why_unavailable() or self.pose.caution()
-        ins.pose_note.setText(gate or "")
-        ins.pose_note.setVisible(bool(gate))
+        released = f"上次姿勢模式放力：{self.pose.last_release}" if self.pose.last_release and not self.pose.active else None
+        note = "\n".join(x for x in (gate, released) if x)
+        ins.pose_note.setText(note)
+        ins.pose_note.setVisible(bool(note))
         if sel is None:
             return
         mv = self.mv(sel)
@@ -2192,7 +2234,7 @@ class MainWindow(QMainWindow):
         leg_held = bool(leg) and all(j in c.held for j in leg)
         leg_reason = c.why_not_leg(sel) if c.live and not leg_held else None
         if held:
-            ins.out_state.set("出力中・20 Hz 保持", "warning", "warn")
+            ins.out_state.set("已暫停重送（driver 保持最後位置）" if hj.paused else "出力中・20 Hz 保持", "warning", "warn")
         elif c.pending == sel:
             ins.out_state.set("等待 driver 回覆…", "neutral")
         elif sel in c.rejected:
@@ -2319,6 +2361,7 @@ class MainWindow(QMainWindow):
         hj = c.joint(sel)
         f = hj.last_fields if hj else None
         tgt = self.controller.anchors.raw(sel, self.target[sel]) if sel else None
+        d.pos.title = "位置 關節 q" if mv is not None and mv.frame_active else "位置 原始 p"
         d.pos.add(now, {"actual": mv.position if ok else None, "command": f["position"] if f else None,
                         "target": tgt})
         d.vel.add(now, {"actual": mv.velocity if ok else None, "command": f["velocity"] if f else None})
@@ -2791,7 +2834,8 @@ class MainWindow(QMainWindow):
             where = f"紀錄 {record}"
         except OSError as exc:
             where = f"紀錄沒有存成（{type(exc).__name__}: {exc}）"
-        self.sweep_done = (f"已寫入 {path}（備份 {backup.name}）。driver 只在啟動時讀設定：重啟 driver 才會生效。{where}")
+        self.sweep_done = (f"已寫入 {path}（備份 {backup.name}）。driver 只在啟動時讀設定：重啟 driver 才會生效。"
+                           f"這個檔在這台電腦上；driver 在 IPC 時，要先把它複製到 IPC 的 config/motors.json 再重啟 driver（見說明書第 7 節）。{where}")
         self._sweep_event("sweep_apply", True, f"{name} 寫入 config：{self.sweep_done}")
         self.sweep_result = self.sweep_slots = None   # one approval writes once
         self.calib_p_max = None
@@ -2952,11 +2996,33 @@ class MainWindow(QMainWindow):
             return super().closeEvent(e)
         self._closed = True
         QApplication.instance().removeEventFilter(self.keys)
-        self.controller.release_all("關閉視窗")
-        self.pose.release_all("關閉視窗")
+        if self._powering():   # a viewer GUI sends nothing on close (operator 2026-10-14)
+            self.controller.release_all("關閉視窗")
+            self.pose.release_all("關閉視窗")
+        if left := self._wait_releases():
+            self._warn_release_unconfirmed(left)
         self.timer.stop()
         self.source.shutdown()
         super().closeEvent(e)
+
+    def _powering(self) -> bool:
+        """This GUI powers or is powering a joint (the same condition as set_page): only then does it release."""
+        c = self.controller
+        return bool(c.live or c.held or c.pending or c.enabled or self.pose.active)
+
+    def _wait_releases(self) -> list[str]:
+        """Close: a Disable is confirmed only by a fresh /motor_status (requested_enable False); the tick resends it.
+        Waits up to release_wait_s and returns the slot names still unconfirmed."""
+        end = time.monotonic() + self.release_wait_s
+        while True:
+            left = [*self.controller.release_pending, *list(self.pose._release_pending)]
+            if not left or time.monotonic() >= end:
+                return [slot_joint(j) for j in dict.fromkeys(left)]
+            QApplication.processEvents()   # the sim ticks on a Qt timer in this thread; the ROS executor ticks itself
+            time.sleep(TICK_S)
+
+    def _warn_release_unconfirmed(self, joints: list[str]) -> None:
+        QMessageBox.warning(self, "放掉沒有被確認", f"放掉沒有被 driver 確認：{'、'.join(joints)} 可能仍在出力。請按實體急停。")
 
 
 # ---- entry -----------------------------------------------------------------------------------------

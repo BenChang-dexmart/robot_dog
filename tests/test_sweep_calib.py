@@ -211,10 +211,13 @@ def test_recorded_stand_zero_replaces_the_final_plateau():
 
 def test_recorded_stand_zero_outside_the_swept_range_widens_the_limits():
     samples = sweep((0, 0.0), (2, 1.0), (4, -1.0), (6, 0.1))
+    # inside STAND_ZERO_OUTSIDE_SWEEP_TOL_RAD (0.2) of the swept travel: widened; farther: refused (stale file zero)
+    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=1.1)
+    assert r.ok and r.zero_offset == 1.1 and r.max_position == 1.1 and r.min_position == pytest.approx(-0.99)
+    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=-1.1)
+    assert r.ok and r.min_position == -1.1 and r.max_position == pytest.approx(0.99)
     r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=1.5)
-    assert r.ok and r.zero_offset == 1.5 and r.max_position == 1.5 and r.min_position == pytest.approx(-0.99)
-    r = analyse(samples, first_sign=1, p_max=12.5, zero_offset=-1.2)
-    assert r.ok and r.min_position == -1.2 and r.max_position == pytest.approx(0.99)
+    assert not r.ok and any("stand_zero.json" in e for e in r.errors), r.errors
 
 
 def test_recorded_stand_zero_in_the_clamped_off_zone_near_p_max_is_refused():

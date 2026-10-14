@@ -10,7 +10,7 @@
     control_rate_hz: 50.0
     feedback_timeout_sec: 0.35
     command_timeout_sec: 0.35
-    # "hold": a stale POSITION/RAW_MIT command holds the last position with torque until commands resume; "release": FD after command_timeout_sec.
+    # "hold": a stale POSITION/RAW_MIT command holds the last position with torque until commands resume (only with kp of at least one LSB and a position already sent; the hold frame has v=0 and torque_ff=0; VELOCITY or kp=0 is released with FD); "release": FD after command_timeout_sec.
     command_timeout_action: hold
     # FC re-sent to an enabled motor with no staged command once its feedback is older than 0.1 s
     # (MOTION policy only; 0 disables). Drive response to a repeated FC: UNVERIFIED on hardware.

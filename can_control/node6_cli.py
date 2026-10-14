@@ -26,7 +26,8 @@ from .sdo_preflight import SDOPreflightError, run_preflight
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="node6-cli",
-        description="Node 6 MIT diagnostics. The monitor never transmits CAN frames.",
+        description="Node 6 MIT diagnostics. The monitor never transmits CAN frames. "
+                    "Needs a physical CAN interface with a bitrate; it refuses vcan/vxcan interfaces (no bitrate), including the USB2CAN bridges on the IPC.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -51,7 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--timeout-seconds", type=_positive_float, default=1.0)
 
     special = commands.add_parser("special", help="submit exactly one guarded Node 6 mode command")
-    special.add_argument("action", choices=("enable", "disable"))
+    special.add_argument("action", choices=("enable", "disable"),
+                         help="enable sends Enter Motor Mode and exits: the motor stays in motor mode until special disable is sent")
     special.add_argument("--channel", required=True)
     special.add_argument("--confirm-bitrate", required=True, type=_parse_int)
     special.add_argument("--confirm-node-id", required=True, type=_parse_int)
@@ -141,6 +143,10 @@ def _send_special(args: argparse.Namespace) -> int:
     if args.action == "enable":
         print(
             "Enable may reuse a retained motor command. Confirmed target behavior and a secured fixture are required.",
+            file=sys.stderr,
+        )
+        print(
+            "This command exits without sending Exit Motor Mode: the motor stays in motor mode, and special disable must follow.",
             file=sys.stderr,
         )
     else:

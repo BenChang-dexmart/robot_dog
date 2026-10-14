@@ -276,7 +276,7 @@ class MultiBusMotorRuntime:
         """Worst release outcome over the joint's bus (or every bus when no joint is given, E-stop reaches all of them)."""
 
         names = [self._bus_of_joint(joint_name)] if joint_name else list(self.buses)
-        return max((self.buses[n].release_status() for n in names), key=self._RELEASE_RANK.index, default="sent")
+        return max((self.buses[n].release_status(joint_name) for n in names), key=self._RELEASE_RANK.index, default="sent")
 
     # ---------------------------------------------------------------- fan-out
     def emergency_stop(self) -> None:

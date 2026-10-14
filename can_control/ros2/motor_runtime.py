@@ -463,16 +463,20 @@ class MitMotorRuntime:
 
         Reference: the previous staged POSITION/RAW_MIT target, else (first command after Enable, or after VELOCITY)
         the latest feedback. A program client must ramp like the GUI does (15 deg/s at 20 Hz = 0.75 deg/step).
-        Checked once at staging, never in the 50 Hz cycle: a refusal leaves the previous target to time out.
+        Checked once at staging, never in the 50 Hz cycle: a refusal keeps the previous target sent until it goes
+        stale, then command_timeout_action decides (default hold).
         """
 
         if command.mode not in {ControlMode.POSITION, ControlMode.RAW_MIT} or command.position is None:
             return
         previous = record.command
-        if previous.mode in {ControlMode.POSITION, ControlMode.RAW_MIT} and previous.position is not None:
+        if self.backend == "mock" and previous.mode in {ControlMode.POSITION, ControlMode.RAW_MIT} and previous.position is not None:
+            # the mock backend never runs the scheduler, so nothing is ever "sent": the staged target is the reference (review 2026-10-14)
+            reference = previous.position
+        elif previous.mode in {ControlMode.POSITION, ControlMode.RAW_MIT} and record.config.slot_index in self._position_sent:
             # what the drive last received, not the staged target: several stagings between two scheduler ticks
-            # must not walk the target away step by step (review 2026-10-08)
-            reference = self._last_sent_position.get(record.config.slot_index, previous.position)
+            # must not walk the target away step by step (review 2026-10-08); a never-sent target is no reference
+            reference = self._last_sent_position[record.config.slot_index]
         else:
             reference = record.state.position_rad
         if reference is None or not math.isfinite(reference):
@@ -730,10 +734,11 @@ class MitMotorRuntime:
                     continue
                 stale = timestamp - updated > self.command_timeout_s
                 # Hold only a stiff POSITION/RAW_MIT target that the drive has already received a position for.
+                # kp below one 12-bit LSB (DEFAULT_LIMITS.kp range / 4095, as in mit_codec) packs as 0: no stiffness, release
                 if stale and not (
                     self.command_timeout_action == "hold"
                     and command.mode in {ControlMode.POSITION, ControlMode.RAW_MIT}
-                    and command.kp > 0
+                    and command.kp >= (DEFAULT_LIMITS.kp[1] - DEFAULT_LIMITS.kp[0]) / 4095
                     and config.slot_index in self._position_sent
                 ):
                     self._disable_record_locked(record)
@@ -924,6 +929,8 @@ class MitMotorRuntime:
                     break
                 with self._lock:
                     if stop.is_set() or not self._transmit_ready or not self._safe_poll_active:
+                        if stop is self._safe_poll_stop:   # a bus drop ends this run: clear it or polling never resumes
+                            self._safe_poll_active = False
                         return
                     record = self.manager.get_motor_by_id(motor_id)
                     # An enabled motor (or one with a staged command) is never polled: the FD would release it.

@@ -392,7 +392,7 @@ class MotorDriverNode(Node):
                 self.runtime.apply_command(command_msg.joint_name, command)
             except (MotorRuntimeError, ValueError, TypeError) as exc:
                 self._command_rejections += 1
-                self.get_logger().warning(f"Rejected /motor_commands entry: {exc}")
+                self.get_logger().warning(f"Rejected /motor_commands entry: {exc}", throttle_duration_sec=1.0)
 
     def _set_command(self, request: SetMotorCommand.Request, response: SetMotorCommand.Response):
         try:
@@ -478,7 +478,8 @@ class MotorDriverNode(Node):
             self.runtime.start_motor_discovery()
             response.success = True
             response.message = (
-                "FD-only discovery started for IDs 0x01-0x0F; no Enable, Zero or MIT motion is sent."
+                "MOCK backend: no CAN frame was sent; discovery is a SocketCAN-only FD scan." if self.backend == "mock"
+                else "FD-only discovery started for IDs 0x01-0x0F; no Enable, Zero or MIT motion is sent."
             )
         except MotorRuntimeError as exc:
             response.success = False
@@ -490,7 +491,10 @@ class MotorDriverNode(Node):
         try:
             if request.enable:
                 self.runtime.start_safe_feedback_poll(rate_hz=5.0)
-                response.message = "Safe disabled polling active at 5 Hz per known motor; FD only."
+                response.message = (
+                    "MOCK backend: no CAN frame was sent; safe polling is a SocketCAN-only FD poll." if self.backend == "mock"
+                    else "Safe disabled polling active at 5 Hz per known motor; FD only."
+                )
             else:
                 self.runtime.stop_safe_feedback_poll()
                 response.message = "Safe disabled polling stopped."

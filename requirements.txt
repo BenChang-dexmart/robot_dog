@@ -1,3 +1,5 @@
+# Development machines only. Customer machines install from the offline bundle (deploy/bundle), which pins the
+# tested versions (deploy/bundle/pip-pc.txt); do not use this file there.
 python-can[gs-usb]>=4.6,<5
 PySide6>=6.9,<7
 pytest>=7   # tests/conftest.py uses pytest.StashKey (Ubuntu 22.04 apt has 6.2.5)

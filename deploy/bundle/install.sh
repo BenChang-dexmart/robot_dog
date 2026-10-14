@@ -16,7 +16,7 @@ Dexmart installer: target $TARGET, version $VERSION
   --online         (pc) download ROS 2 and Python packages from the internet; forced on Ubuntu 22.04 too (uses the network)
   --dest DIR       install the software to DIR (default: $HOME/robot_dog)
   --full-tests     run the whole offline test suite at the end (15-30 min) instead of the quick check
-  --skip-tests     run no tests at the end
+  --skip-tests     run no tests at the end (pc); the ipc always runs the TX fence tests, because they write the fence stamp the driver needs
   --no-autostart   (ipc) do not install the boot services (deploy/ipc/install.sh)
   --list           print the package list of this bundle and exit
 E
@@ -147,7 +147,8 @@ if [ "$YES" -ne 1 ]; then
 fi
 # shellcheck disable=SC2086
 sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APTO[@]}" -q -y --no-remove --no-install-recommends install $PKGS
-if [ "$MODE" = online ]; then trap - EXIT; fi
+if [ "$MODE" = offline ]; then sudo rm -rf "$L"; fi   # while sudo is still cached: the EXIT trap must not ask for a password after RESULT
+trap - EXIT
 
 if [ "$MODE" = offline ]; then
 step "2/7 Python packages (pip --user, from the bundle only)"
@@ -324,18 +325,21 @@ grep -E '^(ok|FAIL) ' "$REPORT"
 step "7/7 offline tests (mock, no CAN)"
 TEST_RESULT="skipped (--skip-tests)"
 # quick: the TX fence tests (they also write the fence stamp a real-CAN launch needs) and, on the PC, one GUI file.
+# none on the ipc: the fence tests still run (the driver refuses real CAN without a current fence stamp).
 case "$TESTS:$TARGET" in
   full:*) TEST_FILES="tests" ;;
   quick:pc) TEST_FILES="tests/test_tx_policy_fence.py tests/test_hmi_nav.py" ;;
-  quick:*) TEST_FILES="tests/test_tx_policy_fence.py" ;;
+  quick:*|none:ipc) TEST_FILES="tests/test_tx_policy_fence.py" ;;
+  none:*) TEST_FILES="" ;;
 esac
-if [ "$TESTS" != none ]; then
+if [ -n "$TEST_FILES" ]; then
   TEST_RESULT=""
+  LABEL="$TESTS"; [ "$TESTS" != none ] || LABEL="fence only, --skip-tests"
   # shellcheck disable=SC2086
   if (cd "$DEST" && QT_QPA_PLATFORM=offscreen PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /usr/bin/python3 -m pytest $TEST_FILES -q -p no:cacheprovider) > "$DEST/INSTALL_TESTS.log" 2>&1; then
-    TEST_RESULT="PASS ($TESTS: $TEST_FILES): $(tail -n 1 "$DEST/INSTALL_TESTS.log")"
+    TEST_RESULT="PASS ($LABEL: $TEST_FILES): $(tail -n 1 "$DEST/INSTALL_TESTS.log")"
   else
-    TEST_RESULT="FAIL ($TESTS: $TEST_FILES): $(tail -n 1 "$DEST/INSTALL_TESTS.log") (see $DEST/INSTALL_TESTS.log)"
+    TEST_RESULT="FAIL ($LABEL: $TEST_FILES): $(tail -n 1 "$DEST/INSTALL_TESTS.log") (see $DEST/INSTALL_TESTS.log)"
     CHECK=FAIL
   fi
 fi

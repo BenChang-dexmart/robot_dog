@@ -18,14 +18,16 @@ replay that sequence with a fake transport and a simulated clock (mock/offline, 
 from __future__ import annotations
 
 from dataclasses import replace
+import math
+import threading
 
 import pytest
 
 from can_control.mit_codec import MITCommand, pack_control
 from can_control.motor_model import ControlMode, MotorCommand
-from can_control.ros2.motor_runtime import MotorRuntimeError
+from can_control.ros2.motor_runtime import MitMotorRuntime, MotorRuntimeError
 
-from test_enable_keepalive import FD, World  # tests/ is on sys.path under pytest
+from test_enable_keepalive import FD, World, _configs  # tests/ is on sys.path under pytest
 
 HOLD = MotorCommand(mode=ControlMode.RAW_MIT, position=0.1, velocity=0.0, kp=2.9, kd=1.0, torque_ff=0.0)
 
@@ -494,3 +496,52 @@ def test_stagings_after_a_velocity_frame_cannot_walk_the_target_away():
     world.rt.apply_command("FR_calf", replace(POSITION, position=0.157))   # 9 deg from the feedback (0.0)
     with pytest.raises(MotorRuntimeError, match="position step"):          # 12.3 deg from the last sent p, 9 from the staged one
         world.rt.apply_command("FR_calf", replace(POSITION, position=0.314))
+
+
+def test_stagings_after_enable_cannot_walk_the_target_away():
+    """Review 2026-10-13: Enable pops the last sent p; the first staged target must not become the step reference."""
+    world = World()
+    world.enable()
+    world.rt.apply_command("FR_calf", replace(POSITION, position=-0.157))  # 9 deg from the feedback (0.0), nothing sent yet
+    with pytest.raises(MotorRuntimeError, match="position step"):          # 18 deg from the feedback (range is -1.02..0.29)
+        world.rt.apply_command("FR_calf", replace(POSITION, position=-0.314))
+
+
+def test_mock_backend_ramp_is_accepted_and_one_big_jump_is_refused():
+    """Review 2026-10-14: the mock backend never runs the scheduler; the staged target counts as sent (step reference)."""
+    now = [100.0]
+    rt = MitMotorRuntime(_configs(), backend="mock", clock=lambda: now[0])
+    rt.mock_feedback_tick(now=now[0])
+    rt.enable_motor("FR_calf")
+    target = rt.manager.get_motor(6).state.position_rad
+    for _ in range(40):                                 # 40 x 0.75 deg = 30 deg
+        target += math.radians(0.75)
+        rt.apply_command("FR_calf", replace(HOLD, position=target))
+    with pytest.raises(MotorRuntimeError, match="position step"):
+        rt.apply_command("FR_calf", replace(HOLD, position=target - math.radians(12.0)))
+
+
+def test_kp_below_one_lsb_is_released_not_held():
+    """Review 2026-10-13: kp under one 12-bit LSB (500/4095) packs as 0, so it must not be held with no stiffness."""
+    world = _held_world(replace(POSITION, kp=0.05))
+    _stall(world, 0.6)
+    assert FD in world.payloads()
+    assert world.requested() is False
+
+
+def test_kp_of_one_and_a_half_lsb_is_still_held():
+    world = _held_world(replace(POSITION, kp=0.18))
+    _stall(world, 0.6)
+    assert FD not in world.payloads()
+    assert world.requested() is True
+
+
+def test_safe_poll_loop_clears_its_flag_when_the_bus_drops_out():
+    """Review 2026-10-13: the loop returned on a dropped bus and left _safe_poll_active True (discovery then refused)."""
+    world = World()
+    world.rt._running.set()
+    stop = world.rt._safe_poll_stop = threading.Event()
+    world.rt._safe_poll_active = True
+    world.rt._transmit_ready = False
+    world.rt._safe_poll_loop((6,), 5.0, stop)
+    assert world.rt.safe_poll_active is False

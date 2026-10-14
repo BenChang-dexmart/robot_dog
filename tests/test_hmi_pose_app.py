@@ -27,6 +27,13 @@ def app():
     return make_app()
 
 
+@pytest.fixture(autouse=True)
+def _no_modal_warning(monkeypatch):
+    """Window close may show a modal warning (unconfirmed Disable); it would block an offline run. Tests that expect
+    it patch it themselves."""
+    monkeypatch.setattr(MainWindow, "_warn_release_unconfirmed", lambda self, joints: None)
+
+
 def broken_views():
     raise RuntimeError("no 3D in this test")
 
@@ -235,12 +242,43 @@ def test_page_change_and_close_release_pose_mode(app, win, tmp_path):
     assert not src2.state["FR_calf"]["enabled"]
 
 
-def test_stale_status_releases_pose_mode(app, win):
+def test_stale_status_pauses_pose_mode_without_a_disable(app, win):
+    """Link loss (operator 2026-10-13): pose mode stays, no Disable is sent, the joints keep their last position."""
     w, src = win
     _hold(app, w)
+    n = src.sends["enable"]
     src.paused = True
     pump(app, 0.8)
-    assert not w.pose.active and not src.state["FR_calf"]["enabled"]
+    assert w.pose.active and w.pose.link_lost and src.sends["enable"] == n and src.state["FR_calf"]["enabled"]
+
+
+def test_link_lost_banner_shows_in_pose_mode(app, win):
+    """The banner covers pose mode too: driver keeps holding, no release was sent (operator 2026-10-13)."""
+    w, src = win
+    _hold(app, w)
+    n = src.sends["enable"]
+    src.paused = True
+    pump(app, 0.8)
+    assert w.pose.link_lost and not w.live_banner.isHidden()
+    assert "連線中斷：driver 保持原位，沒有送放掉" in w.live_banner.msg.text()
+    # audit 2026-10-14 K: in pose mode Esc stops (keeps holding), F12 releases; the live-mode wording is wrong here
+    assert "Esc＝停住" in w.live_banner.msg.text() and "F12＝放力" in w.live_banner.msg.text()
+    assert "Esc 仍會送放掉" not in w.live_banner.msg.text()
+    assert src.sends["enable"] == n
+
+
+def test_loaded_pose_label_is_dropped_when_the_targets_are_overwritten(app, win, tmp_path):
+    w, src = win
+    w.set_target(J, math.radians(20))
+    assert w._save_pose("站立") is None
+    w.load_pose_file(tmp_path / "poses" / "站立.json")
+    assert w.loaded_pose is not None
+    w.mode_clicked("pose")                    # entering pose mode sets the targets to the actual angles
+    assert w.loaded_pose is None
+    w.load_pose_file(tmp_path / "poses" / "站立.json")
+    w.set_page("log")
+    w.set_page("pose")                        # returning to the pose page sets the targets to 0
+    assert w.loaded_pose is None
 
 
 # ---- preview never sends ------------------------------------------------------------------------------------

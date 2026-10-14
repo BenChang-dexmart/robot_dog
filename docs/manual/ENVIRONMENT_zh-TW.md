@@ -74,8 +74,8 @@ IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
 | IPC 的位址變了（重新取得位址、換網卡） | `sudo systemctl restart dexmart-robot`。不重啟的話電腦看不到任何資料 |
 | 同一個網路上有兩隻機器狗 | 每一隻用不同的 `ROS_DOMAIN_ID`（IPC 改 `robot.env`，電腦改啟動參數），否則兩隻的資料會混在一起 |
 | 換一塊轉接板 | 改 udev 規則裡的序號，步驟見 `USER_MANUAL_zh-TW.md` 4.3 節 |
-| 換一顆馬達或改接線 | 改 `motors.json`（`motor_id`、`bus`），新馬達要重新手掃校準，見 `MOTOR_5_6_SETUP_zh-TW.md` |
-| 在 IPC 上重新安裝 | 原有的 `robot.env` 和 `motors.json` 會保留。安裝包帶的新預設另存成 `config/motors.json.bundle-<版本>` |
+| 換一顆馬達或改接線 | 改 `motors.json`（`motor_id`、`bus`），新馬達要重新手掃校準，見 `MOTOR_5_6_SETUP_zh-TW.md`。手掃前先把這個關節從 `config/stand_zero.json` 刪掉（那是舊馬達的站姿讀數） |
+| 在 IPC 上重新安裝 | 原有的 `robot.env`、`motors.json` 和改過序號的 udev 規則會保留。安裝包帶的新預設另存成 `config/motors.json.bundle-<版本>` |
 | 在全新的 IPC 上安裝 | `robot.env` 是預設值（`can_motor`、`can_imu`），要照第 1 節的表改成 `vcan` 那一組，並改 udev 規則裡的序號 |
 | 換一台電腦 | 在新電腦上執行電腦安裝包即可，不用改 IPC |
 
@@ -95,7 +95,7 @@ journalctl -u dexmart-robot -n 30 --no-pager                            # driver
 
 ```bash
 ping -c 3 <IPC 位址>                          # 網路通不通
-~/robot_dog/deploy/pc/dexmart_gui.sh          # 開 GUI；左下角顯示連線狀態
+~/robot_dog/deploy/pc/dexmart_gui.sh          # 開 GUI；上方狀態列顯示連線狀態
 ```
 
 `ping` 通但 GUI 沒有資料時，依序檢查：兩邊的 `ROS_DOMAIN_ID`、兩邊是不是同一個頻段、IPC 的位址是不是開機後才變過（重啟 driver）、網路有沒有擋多播（換專用路由器）。
@@ -145,7 +145,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 | `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等網路位址出現（最多 30 秒），再啟動 ROS 2 的 launch |
 | `dexmart-usb2can@.service` | `/etc/systemd/system/` | 轉接板橋接。插上轉接板時由 udev 規則啟動 `@0` 或 `@1`，不需要手動啟用 |
 | `81-dexmart-usb2can.rules` | `/etc/udev/rules.d/` | 依序號認轉接板，建立 `/dev/dexmart_usb2can0`、`/dev/dexmart_usb2can1` |
-| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`，設定 gs_usb 轉接頭（IMU 用）。沒插 gs_usb 轉接頭時它會失敗並反覆重試，不影響馬達 |
+| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`，設定 gs_usb 轉接頭（IMU 用）。`robot.env` 的 `MOTOR_CAN_INTERFACE`、`IMU_CAN_INTERFACE` 都空白時它直接結束；有設定而沒插 gs_usb 轉接頭時才會失敗並反覆重試。兩種情況都不影響馬達 |
 | `robot.env` | `/etc/dexmart/` | 上面各服務共用的設定 |
 
 這些檔案的來源都在 `~/robot_dog/deploy/ipc/`，由 `sudo ~/robot_dog/deploy/ipc/install.sh` 安裝。

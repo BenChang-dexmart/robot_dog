@@ -215,3 +215,56 @@ def test_nan_position_is_refused():
     r.p[HIP] = float("nan")
     r.feed()
     assert r.c.range_reason(HIP) is not None
+
+
+def test_link_loss_during_the_chain_cancels_only_the_pending_enable_and_keeps_the_powered_joints():
+    # audit 2026-10-14 D: the Enable reply timeout happens while the status is stale: no release of the powered hip
+    r = live(Rig(auto=False))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # hip held; thigh Enable requested, no reply
+    assert r.c.held == (HIP,) and r.ons() == ["RR_hip", "RR_thigh"]
+    r.clock.t += 2.5                                     # > 2 s, and no feed: /motor_status is stale
+    r.c.tick()
+    assert r.c.pending is None and r.c.link_lost
+    assert r.c.held == (HIP,) and r.c.live
+    assert ("RR_thigh", False) in r.enables and ("RR_hip", False) not in r.enables
+    r.feed()                                             # link back: the chain must not resume
+    r.c.tick()
+    assert r.ons() == ["RR_hip", "RR_thigh"] and r.c.held == (HIP,)
+
+
+def test_enable_reply_timeout_with_fresh_status_during_the_chain_still_releases_the_leg():
+    r = live(Rig(auto=False))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)
+    for _ in range(41):                                  # > 2 s with fresh status
+        r.clock.t += TICK_S
+        r.feed()
+        r.c.tick()
+    assert r.c.held == () and ("RR_hip", False) in r.enables
+
+
+def test_a_refused_enable_in_the_chain_releases_only_the_leg_not_the_other_joints():
+    # audit 2026-10-14 E: CALF holds from a single enable; the leg chain (HIP, THIGH) is refused at THIGH
+    r = live(Rig(refuse={"RR_thigh"}))                    # the Rig matches slot names
+    assert r.c.confirm_enable(CALF) is None
+    r.enables.clear()
+    assert r.c.confirm_enable_leg(HIP) is None
+    assert r.ons() == ["RR_hip", "RR_thigh"]
+    assert r.c.held == (CALF,)
+    assert "RR_hip" in r.offs() and "RR_calf" not in r.offs()
+
+
+def test_release_one_joint_during_the_chain_ends_it_and_cancels_the_pending_enable():
+    # audit 2026-10-14 F: 「放這顆」 on the hip while the thigh Enable is pending
+    r = live(Rig(auto=False))
+    r.c.confirm_enable_leg(HIP)
+    cb, ok, msg = r.waiting.pop(0)
+    cb(ok, msg)                                          # thigh Enable pending
+    assert r.c.release_joint(HIP) is None
+    assert r.c.pending is None and ("RR_thigh", False) in r.enables
+    tcb, tok, tmsg = r.waiting.pop(0)                    # the thigh Enable reply arrives late
+    tcb(tok, tmsg)
+    assert r.c.held == () and "RR_calf" not in r.ons()
