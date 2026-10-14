@@ -86,3 +86,19 @@
   - ID 11：`07-23/24/25`＝32/0/600，也就是 ±3.2 rad、±65.0 rad/s、±60.0 Nm。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id11_113940.jsonl`。
   - ID 12：`07-23/24/25`＝32/0/600，與 `config/motors.json` slot 12 的 `mit_*` 一致。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id12_113940.jsonl`。
   - 同一次稍早的第一輪（11:38，馬達未上電）三顆都 SDO 逾時、`can0` 進入 ERROR-PASSIVE，殘缺紀錄是 `docs/evidence/2026-10-08_preflight_id*_113846.jsonl`。
+- **2026-10-14 09:53，驅動器序號 `3082h`:00（硬體讀值；AAEON＋兩塊 SOULDE 板，操作員在 AAEON 上用 `cansend` 只送 SDO 讀取，Claude 解碼）：** 物件出處 [CANopen v8 §4 p.14]（SDO 章節的範例；OMSX 物件字典章節沒有列這個物件）。十顆都回 16 bytes：13 個 ASCII 字元、一個空白、兩個 `00`。序號的欄位意義（年週、型號、流水號）原廠文件沒有說明，`UNKNOWN`，不推論。證據 `docs/evidence/2026-10-14_sdo_3082h_drive_serial_10motors_aaeon.candump.log`（只有回覆幀）。
+
+  | Node ID | 匯流排 | 驅動器序號 |
+  |---|---|---|
+  | 1 | `vcan12` | `2545OMS2A0007` |
+  | 2 | `vcan12` | `2549OMS2A0023` |
+  | 3 | `vcan12` | `2605OMS2B0035` |
+  | 4 | `vcan01` | `2545OMS2A0019` |
+  | 7 | `vcan11` | `2545OMS2A0017` |
+  | 8 | `vcan11` | `2545OMS2A0015` |
+  | 9 | `vcan11` | `2545OMS2A0012` |
+  | 10 | `vcan02` | `2545OMS2A0018` |
+  | 11 | `vcan02` | `2545OMS2A0013` |
+  | 12 | `vcan02` | `2549OMS2A0025` |
+
+  桌上測試用的 ID 6（接備用板 `397E35543035`）這次沒有讀，序號 `UNKNOWN`。

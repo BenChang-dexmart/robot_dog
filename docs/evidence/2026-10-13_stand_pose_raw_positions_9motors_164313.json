@@ -1,0 +1,7 @@
+{
+  "what": "raw drive position p of each motor with the robot posed by the operator as the standing pose (operator 2026-10-13: use as the URDF zero); second reading, replaces 2026-10-13_stand_pose_raw_positions_9motors.json as the zero source",
+  "source": "hardware: /motor_status over ROS 2 from the AAEON driver (FD_ONLY, safe polling, motors not producing torque), 6 s",
+  "time": "164313",
+  "messages": 0,
+  "motors": []
+}

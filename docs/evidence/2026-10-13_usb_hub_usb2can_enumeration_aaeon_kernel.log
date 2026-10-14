@@ -1,0 +1,242 @@
+# AAEON BOXER-8652AI-B1 kernel USB log, boot of 2026-10-13 (journalctl -k -b, filtered usb|cdc_acm|hub), read over SSH by Claude at 18:10, read-only.
+# Hardware. Board serials: 394F354B3035 front, 397E354C3035 rear, 397E35543035 spare. Which physical plug caused each line is the operator's account in docs/HANDOFF.md, not in this file.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: VDD_AV10_HUB: supplied by VDD_5V0_SYS
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver usbfs
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver hub
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new device driver usb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: ehci_hcd: USB 2.0 'Enhanced' Host Controller (EHCI) Driver
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: ohci_hcd: USB 1.1 'Open' Host Controller (OHCI) Driver
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver uas
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver usb-storage
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver usbhid
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbhid: USB HID core driver
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver snd-usb-audio
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: Adding to iommu group 2
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: Firmware timestamp: 2023-02-10 03:48:10 UTC
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: xHCI Host Controller
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: new USB bus registered, assigned bus number 1
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: hcc params 0x0180ff05 hci version 0x120 quirks 0x0000000000010810
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: irq 123, io mem 0x03610000
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: xHCI Host Controller
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: new USB bus registered, assigned bus number 2
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: Host supports USB 3.1 Enhanced SuperSpeed
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-0:1.0: USB hub found
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-0:1.0: 4 ports detected
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 2-0:1.0: USB hub found
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 2-0:1.0: 4 ports detected
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2: new high-speed USB device number 2 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-2:1.0: USB hub found
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-2:1.0: 4 ports detected
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 2-1: new SuperSpeed Plus Gen 2x1 USB device number 2 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 2-1:1.0: USB hub found
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 2-1:1.0: 4 ports detected
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-3: new high-speed USB device number 3 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-3:1.0: USB hub found
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: hub 1-3:1.0: 4 ports detected
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-3.3: new full-speed USB device number 4 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: new full-speed USB device number 5 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device descriptor read/64, error -32
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device descriptor read/64, error -32
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: new full-speed USB device number 6 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device descriptor read/64, error -32
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device descriptor read/64, error -32
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2-port2: attempt power cycle
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: tegra-xudc 3550000.usb: Adding to iommu group 4
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: new full-speed USB device number 7 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: Device not responding to setup address.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: Device not responding to setup address.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device not accepting address 7, error -71
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: new full-speed USB device number 8 using tegra-xusb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: Device not responding to setup address.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: Device not responding to setup address.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2.2: device not accepting address 8, error -71
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usb 1-2-port2: unable to enumerate USB device
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: gs_usb: loading out-of-tree module taints kernel.
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: gs_usb: module verification failed: signature and/or required key missing - tainting kernel
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver gs_usb
+Feb 20 21:24:02 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver rtl8xxxu
+Feb 20 21:24:04 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver ftdi_sio
+Feb 20 21:24:04 BOXER-8652AI-B1 kernel: usbserial: USB Serial support registered for FTDI USB Serial Device
+Feb 20 21:24:04 BOXER-8652AI-B1 kernel: ftdi_sio 1-3.3:1.0: FTDI USB Serial Device converter detected
+Feb 20 21:24:04 BOXER-8652AI-B1 kernel: usb 1-3.3: Detected FT-X
+Feb 20 21:24:04 BOXER-8652AI-B1 kernel: usb 1-3.3: FTDI USB Serial Device converter now attached to ttyUSB0
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: usb0: HOST MAC f6:60:44:e1:8f:28
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: usb0: MAC f6:60:44:e1:8f:29
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: usb1: HOST MAC f6:60:44:e1:8f:2a
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: usb1: MAC f6:60:44:e1:8f:2b
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: tegra-xudc 3550000.usb: EP 0 (type: ctrl, dir: out) enabled
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: l4tbr0: port 1(usb0) entered blocking state
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: l4tbr0: port 1(usb0) entered disabled state
+Oct 13 14:49:28 BOXER-8652AI-B1 kernel: device usb0 entered promiscuous mode
+Oct 13 14:49:29 BOXER-8652AI-B1 kernel: l4tbr0: port 2(usb1) entered blocking state
+Oct 13 14:49:29 BOXER-8652AI-B1 kernel: l4tbr0: port 2(usb1) entered disabled state
+Oct 13 14:49:29 BOXER-8652AI-B1 kernel: device usb1 entered promiscuous mode
+Oct 13 14:52:07 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 9 using tegra-xusb
+Oct 13 14:52:07 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 14:52:07 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 14:52:07 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 10 using tegra-xusb
+Oct 13 14:52:07 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 14:52:08 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 14:52:08 BOXER-8652AI-B1 kernel: usb 1-2-port4: attempt power cycle
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 11 using tegra-xusb
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: device not accepting address 11, error -71
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 12 using tegra-xusb
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2.4: device not accepting address 12, error -71
+Oct 13 14:52:10 BOXER-8652AI-B1 kernel: usb 1-2-port4: unable to enumerate USB device
+Oct 13 14:54:05 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 13 using tegra-xusb
+Oct 13 14:54:05 BOXER-8652AI-B1 kernel: usb 1-2.3: device descriptor read/64, error -32
+Oct 13 14:54:05 BOXER-8652AI-B1 kernel: usb 1-2.3: device descriptor read/64, error -32
+Oct 13 14:54:05 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 14 using tegra-xusb
+Oct 13 14:54:05 BOXER-8652AI-B1 kernel: usb 1-2.3: device descriptor read/64, error -32
+Oct 13 14:54:06 BOXER-8652AI-B1 kernel: usb 1-2.3: device descriptor read/64, error -32
+Oct 13 14:54:06 BOXER-8652AI-B1 kernel: usb 1-2-port3: attempt power cycle
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 15 using tegra-xusb
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: Device not responding to setup address.
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: Device not responding to setup address.
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: device not accepting address 15, error -71
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 16 using tegra-xusb
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: Device not responding to setup address.
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: Device not responding to setup address.
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2.3: device not accepting address 16, error -71
+Oct 13 14:54:08 BOXER-8652AI-B1 kernel: usb 1-2-port3: unable to enumerate USB device
+Oct 13 14:54:09 BOXER-8652AI-B1 kernel: usb 2-1.2: new SuperSpeed USB device number 3 using tegra-xusb
+Oct 13 14:54:09 BOXER-8652AI-B1 kernel: usb 2-1.2: reset SuperSpeed USB device number 3 using tegra-xusb
+Oct 13 14:54:10 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver mt76x2u
+Oct 13 15:25:45 BOXER-8652AI-B1 kernel: usb 1-2.1: new full-speed USB device number 17 using tegra-xusb
+Oct 13 15:25:45 BOXER-8652AI-B1 kernel: cdc_acm 1-2.1:1.0: ttyACM0: USB ACM device
+Oct 13 15:25:45 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver cdc_acm
+Oct 13 15:25:45 BOXER-8652AI-B1 kernel: cdc_acm: USB Abstract Control Model driver for USB modems and ISDN adapters
+Oct 13 15:25:53 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 18 using tegra-xusb
+Oct 13 15:25:53 BOXER-8652AI-B1 kernel: cdc_acm 1-2.3:1.0: ttyACM1: USB ACM device
+Oct 13 17:50:19 BOXER-8652AI-B1 kernel: usb 1-2.4: new high-speed USB device number 19 using tegra-xusb
+Oct 13 17:50:19 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: USB hub found
+Oct 13 17:50:19 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: 4 ports detected
+Oct 13 17:50:20 BOXER-8652AI-B1 kernel: usb 1-2.4.2: new full-speed USB device number 20 using tegra-xusb
+Oct 13 17:50:20 BOXER-8652AI-B1 kernel: cdc_acm 1-2.4.2:1.0: ttyACM2: USB ACM device
+Oct 13 17:58:23 BOXER-8652AI-B1 kernel: usb 1-2.4: USB disconnect, device number 19
+Oct 13 17:58:23 BOXER-8652AI-B1 kernel: usb 1-2.4.2: USB disconnect, device number 20
+Oct 13 18:03:01 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 21 using tegra-xusb
+Oct 13 18:03:01 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 18:03:01 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 18:03:01 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 22 using tegra-xusb
+Oct 13 18:03:02 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 18:03:02 BOXER-8652AI-B1 kernel: usb 1-2.4: device descriptor read/64, error -32
+Oct 13 18:03:02 BOXER-8652AI-B1 kernel: usb 1-2-port4: attempt power cycle
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 23 using tegra-xusb
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: device not accepting address 23, error -71
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: new full-speed USB device number 24 using tegra-xusb
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 18:03:04 BOXER-8652AI-B1 kernel: usb 1-2.4: Device not responding to setup address.
+Oct 13 18:03:05 BOXER-8652AI-B1 kernel: usb 1-2.4: device not accepting address 24, error -71
+Oct 13 18:03:05 BOXER-8652AI-B1 kernel: usb 1-2-port4: unable to enumerate USB device
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: usb 2-1.4: new SuperSpeed USB device number 4 using tegra-xusb
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: hub 2-1.4:1.0: USB hub found
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: hub 2-1.4:1.0: 4 ports detected
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: usb 1-2.4: new high-speed USB device number 25 using tegra-xusb
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: USB hub found
+Oct 13 18:04:23 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: 4 ports detected
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 26 using tegra-xusb
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 27 using tegra-xusb
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:24 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:25 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: attempt power cycle
+Oct 13 18:04:25 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 28 using tegra-xusb
+Oct 13 18:04:25 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:25 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 28, error -71
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 29 using tegra-xusb
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 29, error -71
+Oct 13 18:04:26 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: unable to enumerate USB device
+Oct 13 18:04:27 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 30 using tegra-xusb
+Oct 13 18:04:27 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:27 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:27 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 31 using tegra-xusb
+Oct 13 18:04:27 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:28 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:04:28 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: attempt power cycle
+Oct 13 18:04:28 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 32 using tegra-xusb
+Oct 13 18:04:28 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 32, error -71
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 33 using tegra-xusb
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 33, error -71
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: unable to enumerate USB device
+Oct 13 18:04:29 BOXER-8652AI-B1 kernel: usb 1-2.4.4: new full-speed USB device number 34 using tegra-xusb
+Oct 13 18:04:30 BOXER-8652AI-B1 kernel: cdc_acm 1-2.4.4:1.0: ttyACM2: USB ACM device
+Oct 13 18:05:23 BOXER-8652AI-B1 kernel: usb 1-2.4: USB disconnect, device number 25
+Oct 13 18:05:23 BOXER-8652AI-B1 kernel: usb 1-2.4.4: USB disconnect, device number 34
+Oct 13 18:05:23 BOXER-8652AI-B1 kernel: usb 2-1.4: USB disconnect, device number 4
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: usb 2-1.4: new SuperSpeed USB device number 5 using tegra-xusb
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: hub 2-1.4:1.0: USB hub found
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: hub 2-1.4:1.0: 4 ports detected
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: usb 1-2.4: new high-speed USB device number 35 using tegra-xusb
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: USB hub found
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: hub 1-2.4:1.0: 4 ports detected
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 36 using tegra-xusb
+Oct 13 18:06:30 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:06:31 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:06:31 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 37 using tegra-xusb
+Oct 13 18:06:31 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+Oct 13 18:06:31 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -71
+Oct 13 18:06:31 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: attempt power cycle
+Oct 13 18:06:32 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 38 using tegra-xusb
+Oct 13 18:06:32 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:06:32 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:06:32 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 38, error -71
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 39 using tegra-xusb
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 39, error -71
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4-port3: unable to enumerate USB device
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: usb 1-2.4.4: new full-speed USB device number 40 using tegra-xusb
+Oct 13 18:06:33 BOXER-8652AI-B1 kernel: cdc_acm 1-2.4.4:1.0: ttyACM2: USB ACM device
+Oct 13 18:06:56 BOXER-8652AI-B1 kernel: usb 2-1.4: USB disconnect, device number 5
+Oct 13 18:06:57 BOXER-8652AI-B1 kernel: usb 1-2.4: USB disconnect, device number 35
+Oct 13 18:06:57 BOXER-8652AI-B1 kernel: usb 1-2.4.4: USB disconnect, device number 40
+Oct 13 18:07:02 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: WARN Event TRB for slot 7 ep 2 with no TDs queued?
+Oct 13 18:07:02 BOXER-8652AI-B1 kernel: usb 1-2.3: USB disconnect, device number 18
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: usb 2-1.3: new SuperSpeed USB device number 6 using tegra-xusb
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: hub 2-1.3:1.0: USB hub found
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: hub 2-1.3:1.0: 4 ports detected
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: usb 1-2.3: new high-speed USB device number 41 using tegra-xusb
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: hub 1-2.3:1.0: USB hub found
+Oct 13 18:07:06 BOXER-8652AI-B1 kernel: hub 1-2.3:1.0: 4 ports detected
+Oct 13 18:07:07 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 42 using tegra-xusb
+Oct 13 18:07:07 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 13 18:07:07 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 13 18:07:07 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 43 using tegra-xusb
+Oct 13 18:07:07 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 13 18:07:08 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 13 18:07:08 BOXER-8652AI-B1 kernel: usb 1-2.3-port3: attempt power cycle
+Oct 13 18:07:08 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 44 using tegra-xusb
+Oct 13 18:07:08 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 13 18:07:08 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device not accepting address 44, error -71
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 45 using tegra-xusb
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device not accepting address 45, error -71
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3-port3: unable to enumerate USB device
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: usb 1-2.3.4: new full-speed USB device number 46 using tegra-xusb
+Oct 13 18:07:09 BOXER-8652AI-B1 kernel: cdc_acm 1-2.3.4:1.0: ttyACM1: USB ACM device
+Oct 13 18:07:59 BOXER-8652AI-B1 kernel: usb 1-2.3.1: new full-speed USB device number 47 using tegra-xusb
+Oct 13 18:07:59 BOXER-8652AI-B1 kernel: cdc_acm 1-2.3.1:1.0: ttyACM2: USB ACM device
+Oct 13 18:08:01 BOXER-8652AI-B1 kernel: tegra-xusb 3610000.usb: WARN Event TRB for slot 10 ep 2 with no TDs queued?
+Oct 13 18:08:02 BOXER-8652AI-B1 kernel: usb 1-2.3.1: USB disconnect, device number 47
+Oct 13 18:09:39 BOXER-8652AI-B1 kernel: usb 2-1.3: USB disconnect, device number 6
+Oct 13 18:09:39 BOXER-8652AI-B1 kernel: usb 1-2.3: USB disconnect, device number 41
+Oct 13 18:09:39 BOXER-8652AI-B1 kernel: usb 1-2.3.4: USB disconnect, device number 46
+Oct 13 18:09:48 BOXER-8652AI-B1 kernel: usb 1-2.3: new full-speed USB device number 48 using tegra-xusb
+Oct 13 18:09:48 BOXER-8652AI-B1 kernel: cdc_acm 1-2.3:1.0: ttyACM1: USB ACM device

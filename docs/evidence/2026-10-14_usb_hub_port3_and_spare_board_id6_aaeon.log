@@ -1,0 +1,49 @@
+# 2026-10-14, hardware. AAEON BOXER-8652AI-B1 + Genesys Logic USB 3 hub (05e3:0610/0626) + spare SOULDE board 397E35543035 on hub port 4 + desk motor ID 6 on board CAN1.
+# Part 1: AAEON kernel USB log since 09:00 (journalctl -k, filtered usb|cdc_acm|hub), read over SSH by Claude.
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: usb 2-1.3: new SuperSpeed USB device number 4 using tegra-xusb
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: hub 2-1.3:1.0: USB hub found
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: hub 2-1.3:1.0: 4 ports detected
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: usb 1-2.3: new high-speed USB device number 5 using tegra-xusb
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: hub 1-2.3:1.0: USB hub found
+Oct 14 09:11:53 BOXER-8652AI-B1 kernel: hub 1-2.3:1.0: 4 ports detected
+Oct 14 09:11:54 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 6 using tegra-xusb
+Oct 14 09:11:54 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 14 09:11:54 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 14 09:11:54 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 7 using tegra-xusb
+Oct 14 09:11:54 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 14 09:11:55 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device descriptor read/64, error -32
+Oct 14 09:11:55 BOXER-8652AI-B1 kernel: usb 1-2.3-port3: attempt power cycle
+Oct 14 09:11:55 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 8 using tegra-xusb
+Oct 14 09:11:55 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device not accepting address 8, error -71
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: new low-speed USB device number 9 using tegra-xusb
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: Device not responding to setup address.
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.3: device not accepting address 9, error -71
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3-port3: unable to enumerate USB device
+Oct 14 09:11:56 BOXER-8652AI-B1 kernel: usb 1-2.3.4: new full-speed USB device number 10 using tegra-xusb
+Oct 14 09:11:57 BOXER-8652AI-B1 kernel: cdc_acm 1-2.3.4:1.0: ttyACM0: USB ACM device
+Oct 14 09:11:57 BOXER-8652AI-B1 kernel: usbcore: registered new interface driver cdc_acm
+Oct 14 09:11:57 BOXER-8652AI-B1 kernel: cdc_acm: USB Abstract Control Model driver for USB modems and ISDN adapters
+# lsusb -t
+/:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=tegra-xusb/4p, 10000M
+    |__ Port 1: Dev 2, If 0, Class=Hub, Driver=hub/4p, 10000M
+        |__ Port 2: Dev 3, If 0, Class=Vendor Specific Class, Driver=mt76x2u, 5000M
+        |__ Port 3: Dev 4, If 0, Class=Hub, Driver=hub/4p, 5000M
+/:  Bus 01.Port 1: Dev 1, Class=root_hub, Driver=tegra-xusb/4p, 480M
+    |__ Port 2: Dev 2, If 0, Class=Hub, Driver=hub/4p, 480M
+        |__ Port 3: Dev 5, If 0, Class=Hub, Driver=hub/4p, 480M
+            |__ Port 4: Dev 10, If 1, Class=CDC Data, Driver=cdc_acm, 12M
+            |__ Port 4: Dev 10, If 0, Class=Communications, Driver=cdc_acm, 12M
+    |__ Port 3: Dev 3, If 0, Class=Hub, Driver=hub/4p, 480M
+        |__ Port 3: Dev 4, If 0, Class=Vendor Specific Class, Driver=ftdi_sio, 12M
+# bridge process
+5202 /usr/bin/python3 -m can_control.usb2can_bridge --tty /dev/ttyACM0 --ch1 vcan0 --ch2 vcan1 --tx
+# Part 2: operator terminal on the AAEON (pasted by the operator; FD sent by the operator with cansend, bridge started by the operator). The second run shows each frame twice because two candump processes were running.
+ (1791940526.416094)  vcan0  006   [8]  FF FF FF FF FF FF FF FD
+ (1791940526.417284)  vcan0  016   [8]  06 72 87 7F F8 28 1F 1E
+ (1791940550.839880)  vcan0  006   [8]  FF FF FF FF FF FF FF FD
+ (1791940550.839880)  vcan0  006   [8]  FF FF FF FF FF FF FF FD
+ (1791940550.841021)  vcan0  016   [8]  06 72 87 7F F8 41 1F 1E
+ (1791940550.841021)  vcan0  016   [8]  06 72 87 7F F8 41 1F 1E
