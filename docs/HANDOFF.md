@@ -326,7 +326,18 @@
   - **安裝包重建（mock／離線，沒有在任何機器上執行安裝）：** 從 `240ab3e` 重建 `scratch/bundles/dexmart-ipc-240ab3e-20261014.run`（179 MB，523 個 deb、12 個 wheel）與 `dexmart-pc-240ab3e-20261014.run`（475 MB，571 個 deb、15 個 wheel），以及 `dexmart-windows-240ab3e-20261014/`、`dexmart-linux-240ab3e-20261014/` 交付資料夾（不進 git）。檢查：`.run` 的 sha256、包內 `SHA256SUMS`、包內原始碼和 `git archive 240ab3e` 相同、`install.sh` 和 repo 相同。安裝流程上次實機驗證是 10-13 的 `4c0a127`；之後 `install.sh` 只在 `db1617e` 改過測試選擇與 sudo 清理。IPC 上的程式是用檔案同步部署的，和包內原始碼相同，不是用這個 `.run` 安裝。
   - **清理（操作員選「直接刪除」）：** 已刪除 `~/robot_dog.stage-20261014`、`~/robot_dog/config/motors.json.bak-*`（7 份）、`/etc/dexmart/robot.env.bak-20261014-imu`、`/etc/dexmart/robot.env.bak-20261014-123505`、`/usr/local/sbin/dexmart-can-setup.bak-20261014` 與部署暫存。保留 `~/robot_dog.bak-20261014-123512.tgz`、`~/robot_dog.bak-20261014-143609.tgz`。`~/robot_dog.bak-20261013`、`~/robot_dog.prev-20261013-144629` 不在今天的清單內，留給操作員。
   - **第二台 IPC（nvidia-desktop，Orin NX）：** 今天沒有更新，也連不到（`ssh nvidia@169.254.33.163`：`Network is unreachable`）；上面是哪個版本今天沒有核對（已知最後一次安裝是 10-12 的安裝包）。若仍要交付，要用 `dexmart-ipc-240ab3e-20261014.run` 重裝。
-  - **留給操作員決定：** 交付前的安全設定（`aaeon` NOPASSWD ALL、sshd 密碼登入、`apt-daily` timer、docker 啟用中）；hub port 3 壞，交付時插哪個孔；Wi-Fi 交付時用哪顆網卡；`~/robot_dog.bak-20261013` 與 `~/robot_dog.prev-20261013-144629` 要不要刪；說明書截圖是舊版 GUI。
+  - **操作員決定（2026-10-14 下午，回覆上面的待決事項）：** (1) 交付前由操作員刪掉本地測試的設定（清單見下）。(2) hub 3 孔已用絕緣膠帶封住，只用 1、2、4 孔（1、2 孔轉接板，4 孔 Wi-Fi）。(3) IPC 只留最乾淨的軟體（已清，見下）。(4) 第二台 IPC（nvidia-desktop）是第二隻機器狗的 IPC，先不管。(5) 更新說明書與 GUI 截圖。
+  - **IPC 清理（硬體，15:02）：** 刪除 `~/robot_dog.bak-20261013`、`~/robot_dog.prev-20261013-144629`、兩個 `~/robot_dog.bak-20261014-*.tgz`、舊安裝包 `~/dexmart-ipc-4c0a127-20261013.run`、`~/install.log`、`~/sdo_serial_095328.log`、10-07 的 `dpkg_list`／`env_record`、`~/dexmart_logs/`、三個驅動編譯資料夾（`gs_usb_build`、`rtl8xxxu_build`、`mt76_build`；模組已裝在 `/lib/modules/5.15.148-tegra/updates/`）、`~/95socks-proxy.removed-2026-10-08`、`~/robot_dog/.pytest_cache`。刪除前全部打包到筆電 `scratch/ipc_home_archive_20261014/ipc_home_leftovers_20261014.tgz`（106 MB，不進 git；舊樹不含 build／install／log）。IPC 家目錄現在只剩 `robot_dog`、AAEON／NVIDIA 原廠的桌面與預設資料夾、`~/Downloads/boxer_test_tools_v2.7.2*`（AAEON 測試工具，09-30 下載）。
+  - **交付前操作員要刪的本地測試設定（刪完後 Claude 不能再用 SSH 金鑰與免密碼 sudo，所以放在最後一步）：**
+
+    ```bash
+    sudo rm /etc/sudoers.d/aaeon       # 內容 aaeon ALL=(ALL) NOPASSWD:ALL；aaeon 仍在 sudo 群組，之後 sudo 要輸入密碼
+    rm ~/.ssh/authorized_keys          # 台架筆電（TravelMate）的 SSH 金鑰，檔內只有這一把
+    rm -rf ~/.ros/log ~/.cache/pip     # 測試期間的 ROS log、pip 快取
+    rm -f ~/.bash_history              # 指令紀錄
+    ```
+
+    另外：`~/Downloads/boxer_test_tools_v2.7.2*` 要不要留由操作員決定。sshd 密碼登入與 `apt-daily` 的設定檔沒有被本專案改過；docker 是否原廠預設 `UNKNOWN`，本專案沒有用到。
   - **GUI 回零點的已知限制（worker 與 reviewer 列出，未改）：** RAW_MIT 回零點沿用操作員的 kp、kd、τ_ff，只有位置與速度走斜坡：帶負載時會停在偏離 0 的位置，關窗要等到 30 s 上限；kp 很低或為 0 時，關窗後 driver 的逾時保持可能直接放掉（實機未確認）；仍會直接放掉的失敗路徑（姿勢成員不再符合條件、姿勢模式下 TX policy 不是 `MOTION`、`_hold_stopped`）；錨點作廢後只能放掉力矩；姿勢模式出力中只能用「放掉力矩」或 F12 離開；被拒暫停後回零會重送。
   - **下一步（操作員）：** (0) 筆電上的 GUI 要重開才會跑 `aa35e44` 之後的程式。(1) 狗掛起來，`MOTION` 下逐項試回零點（上面 `UNVERIFIED` 清單）；另外確認關節停在 3D 畫面的 0，「目標＝實際」重新對齊前後各試一次（即時目標走 `anchors`，回零點走槽位自己的框架 `zero_goal`，對齊後兩者可能不同）。(2) 新的 `start_robot.sh` 還沒經過開機：下次開機後看 `journalctl -b -u dexmart-robot | grep "network address"`，筆電要直接看得到 driver。(3) IMU 插回後看 `/imu/data` 50 Hz，確認安裝方向。(4) 上面「留給操作員決定」各項。
 - **（2026-10-05 收工）下次台架：** 重開 GUI 與 driver（讀 slots 1／2／3 與新 GUI）→ 用新 GUI 試 calf＋thigh 同時出力（各 ≤5°、Esc 全放、candump 確認兩顆都有 FD）→ FD_ONLY 下用新「手掃校準」重校 3 號比對 slot 3；1 號若要 +75° 工作範圍就重掃 1 號。未 commit：GUI 改版（`can_control/hmi/`、`tests/`、規格與 REPO_MAP）、`config/motors.json` slots 1–3、HANDOFF／PROJECT_MEMORY、證據資料夾 `ros_leg123_fd_only_` `135348`／`141946`／`144345`／`145709`／`145751` 與 `ros_rr_calf_motion_152119`（15:21 起的 MOTION 執行，實際測的是 thigh 方向；都已停止寫入）。

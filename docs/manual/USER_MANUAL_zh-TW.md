@@ -48,12 +48,13 @@
 
 | 項目 | 需求 |
 |---|---|
-| 機型 | NVIDIA Jetson（已用於 AAEON BOXER-8652AI 與 Orin NX 16GB 兩台） |
+| 機型 | NVIDIA Jetson。這隻機器狗用 AAEON BOXER-8652AI；軟體也在 Orin NX 16GB 上裝過（那台是第二隻機器狗的 IPC，不在這次交付內） |
 | 系統 | L4T R36.4.4（JetPack 6.2.1）、Ubuntu 22.04、kernel `5.15.148-tegra` |
 | 磁碟 | 家目錄至少 4 GB 可用（複製安裝包之前） |
 | CAN（馬達） | SOULDE USB2CAN 轉接板 2 顆，序號已寫在 IPC 的 udev 規則裡（見 4.3）。不需要另外的 gs_usb 轉接頭 |
 | CAN（IMU） | IPC 板載 CAN 接孔 `can0`，500 kbps（見 4.3） |
 | Wi-Fi | 一顆 USB Wi-Fi 轉接器（2026-10-14 是 NetGear A6210，2.4／5 GHz；也支援 TP-Link TL-WN823N，只有 2.4 GHz），見 4.5 |
+| USB 集線器 | 兩塊轉接板和 Wi-Fi 轉接器經同一個 Genesys USB 集線器（4 孔）接到 IPC：1、2 孔插轉接板（哪塊插哪孔都可以，系統用序號認板子），4 孔插 Wi-Fi。**3 孔故障，已用絕緣膠帶封住，不要使用** |
 
 kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
@@ -63,7 +64,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 | 項目 | 需求 |
 |---|---|
-| 系統 | Ubuntu 22.04（x86_64）：離線安裝。Ubuntu 24.04、26.04：同一個安裝包，改為線上安裝（需要網路）。Windows 11：用 WSL2 裡的 Ubuntu 22.04。見 4.2 |
+| 系統 | Ubuntu 22.04（x86_64）：離線安裝。Ubuntu 24.04、26.04：同一個安裝包，改為線上安裝（需要網路）。Windows 11（22H2 以上）：用 WSL2 裡的 Ubuntu 22.04，見 4.2。Windows 10 和其他系統不支援，安裝程式會停止並說明原因 |
 | 磁碟 | 家目錄至少 5 GB 可用（複製安裝包之前） |
 | 顯示 | 最小解析度 1280×720；3D 畫面需要 OpenGL |
 
@@ -273,7 +274,7 @@ sudo systemctl restart dexmart-robot
 
 ![主畫面](img/01_main_preview.png)
 
-截圖是 2026-10-10 的模擬畫面。之後改了三個按鈕：上方「釋放 Esc」現在是「回零點 Esc」；右側「放這顆」現在是「這顆回零點」；右側多了「按住 1 秒：放掉力矩」。
+本說明書的截圖都是 2026-10-14 的模擬畫面（`MOCK`）。
 
 | 位置 | 內容 |
 |---|---|
@@ -479,7 +480,7 @@ sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟
 
 ## 11. 套件列表
 
-完整清單（含所有相依套件與版本）在隨安裝包附上的 `MANIFEST.txt`，也可以用 `bash dexmart-*.run --list` 列出。IPC 包共 506 個系統套件，電腦包共 553 個。下面是直接指定安裝的套件。
+完整清單（含所有相依套件與版本）在隨安裝包附上的 `MANIFEST.txt`，也可以用 `bash dexmart-*.run --list` 列出。2026-10-14 的 IPC 包共 523 個系統套件，電腦包共 571 個。下面是直接指定安裝的套件。
 
 ### 11.1 IPC（Ubuntu 22.04 arm64）
 

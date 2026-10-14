@@ -18,6 +18,7 @@
 | 開機自動啟動的服務 | `dexmart-robot`（driver）、`dexmart-usb2can@0`、`dexmart-usb2can@1`（轉接板橋接）、`dexmart-can`（確認 IMU 的 `can0`；用 gs_usb 轉接頭時設定轉接頭） | systemd |
 | 轉接板規則 | `/etc/udev/rules.d/81-dexmart-usb2can.rules` | 內含兩塊板的序號 |
 | Wi-Fi 轉接器 | NetGear A6210（2.4／5 GHz，2026-10-14 插著的這顆）；也裝了 TP-Link TL-WN823N（只支援 2.4 GHz）的驅動。兩個驅動都是另外編譯的模組 | 見第 3 節 |
+| USB 集線器 | Genesys USB 3 集線器（`05e3:0610`／`05e3:0626`，4 孔）：1、2 孔插兩塊轉接板（不分順序，udev 用序號認），4 孔插 Wi-Fi。3 孔故障（核心紀錄 `error -32`／`-71`、`unable to enumerate`），已用絕緣膠帶封住 | 硬體 |
 
 **`/etc/dexmart/robot.env` 交付時的內容：**
 
@@ -46,7 +47,7 @@
 
 | 項目 | 值 | 設定在哪裡 |
 |---|---|---|
-| 支援的系統 | Ubuntu 22.04（離線安裝，ROS 2 Humble）；Ubuntu 24.04（線上安裝，Jazzy）；Ubuntu 26.04（線上安裝，Lyrical）；Windows 11（WSL2 裡的 Ubuntu 22.04） | 安裝包自動判斷 |
+| 支援的系統 | Ubuntu 22.04（離線安裝，ROS 2 Humble）；Ubuntu 24.04（線上安裝，Jazzy）；Ubuntu 26.04（線上安裝，Lyrical）；Windows 11 22H2 以上（WSL2 裡的 Ubuntu 22.04）。Windows 10 不支援 | 安裝包自動判斷 |
 | 軟體位置 | `~/robot_dog` | 安裝包的 `--dest` 可改 |
 | 啟動 GUI | `~/robot_dog/deploy/pc/dexmart_gui.sh` | 桌面圖示也是執行這個檔 |
 | `ROS_DOMAIN_ID` | `78` | 啟動指令的第一個參數，例如 `dexmart_gui.sh 78` |
@@ -59,8 +60,6 @@
 | 條件 | 說明 |
 |---|---|
 | 同一個網段 | 電腦和 IPC 接同一台路由器 |
-| 同一個頻段 | 電腦和 IPC 連同一個頻段，或路由器要在兩個頻段之間轉送多播。在 Dexmart 的辦公室網路上，電腦用 5 GHz、IPC 用 2.4 GHz 時，`ping` 會通，但 GUI 找不到 driver。TP-Link TL-WN823N 只有 2.4 GHz；NetGear A6210 兩個頻段都可以（2026-10-14 連在 5 GHz） |
-| 允許多播 | 機構網路常擋多播。建議用一台小型專用路由器，放在機器狗附近 |
 | `ROS_DOMAIN_ID` 相同 | 兩邊都是 `78` |
 
 IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
