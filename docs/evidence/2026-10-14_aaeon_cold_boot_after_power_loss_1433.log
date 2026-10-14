@@ -1,0 +1,146 @@
+# 2026-10-14 14:33:49 CST, AAEON BOXER-8652AI-B1 cold boot after a power loss (hardware, read-only capture)
+# Conditions: the IPC lost power between 14:11:22 (last SSH) and 14:29 (ping failed); the operator restored power (operator report).
+#   timesyncd restored the clock from 14:12:13 (no RTC), NTP sync at 44.4 s.
+#   Software on the IPC at this boot: git 4cc6ae4 (old start_robot.sh, 30 s network wait), MOTOR_TX_POLICY=FD_ONLY.
+#   USB (from the journal below): USB2CAN boards at 1-2.4.1 and 1-2.4.2 (ttyACM0, ttyACM1), A6210 Wi-Fi (mt76x2u) at 2-1.4.4,
+#   errors on 1-2.4.3 (hub port 3; which board sits on which port was not re-checked with the operator for this boot).
+# Captured by Claude over SSH with journalctl -b -o short-monotonic and ip/systemctl (no CAN frames, no service restarts).
+# Result: boards at 13 s, bridges at 16 s, wlan0 address at 26.05 s, start_robot.sh "network address on wlan0 after 8 s",
+#   motor and IMU drivers ready at 28.6 s, dexmart-can Finished at 17.4 s with NRestarts=0. Empty hub port 3 again error -32/-71.
+#   The 10:27 boot (2026-10-14_aaeon_boot_timeline_wifi_hub_late.log) had the hub at 132 s; this boot does not reproduce it.
+## captured 2026-10-14 14:35:15 CST uptime 86.51 s; boot (uptime -s) 2026-10-14 14:33:49
+NTPSynchronized=yes
+## journal -b (monotonic), filtered
+[    4.339282] BOXER-8652AI-B1 kernel: usb 1-2: new high-speed USB device number 2 using tegra-xusb
+[    4.624472] BOXER-8652AI-B1 kernel: usb 2-1: new SuperSpeed Plus Gen 2x1 USB device number 2 using tegra-xusb
+[    5.223278] BOXER-8652AI-B1 kernel: usb 1-2.4: new high-speed USB device number 4 using tegra-xusb
+[    5.603533] BOXER-8652AI-B1 kernel: usb 2-1.4: new SuperSpeed USB device number 3 using tegra-xusb
+[    5.735277] BOXER-8652AI-B1 kernel: usb 1-2.4.1: new full-speed USB device number 6 using tegra-xusb
+[    5.951484] BOXER-8652AI-B1 kernel: usb 2-1.4.4: new SuperSpeed USB device number 4 using tegra-xusb
+[    6.075279] BOXER-8652AI-B1 kernel: usb 1-2.4.2: new full-speed USB device number 7 using tegra-xusb
+[    6.319451] BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 8 using tegra-xusb
+[    6.423493] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+[    6.639333] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+[    6.851465] BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 9 using tegra-xusb
+[    6.955493] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+[    7.171494] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device descriptor read/64, error -32
+[    7.280177] BOXER-8652AI-B1 kernel: usb 1-2.4-port3: attempt power cycle
+[    7.935465] BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 10 using tegra-xusb
+[    7.936052] BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+[    8.144226] BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+[    8.351457] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 10, error -71
+[    8.459289] BOXER-8652AI-B1 kernel: usb 1-2.4.3: new low-speed USB device number 11 using tegra-xusb
+[    8.459928] BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+[    8.667928] BOXER-8652AI-B1 kernel: usb 1-2.4.3: Device not responding to setup address.
+[    8.875282] BOXER-8652AI-B1 kernel: usb 1-2.4.3: device not accepting address 11, error -71
+[    8.875850] BOXER-8652AI-B1 kernel: usb 1-2.4-port3: unable to enumerate USB device
+[   13.010983] BOXER-8652AI-B1 kernel: cdc_acm 1-2.4.1:1.0: ttyACM0: USB ACM device
+[   13.030418] BOXER-8652AI-B1 kernel: cdc_acm 1-2.4.2:1.0: ttyACM1: USB ACM device
+[   13.034315] BOXER-8652AI-B1 kernel: usbcore: registered new interface driver cdc_acm
+[   13.034321] BOXER-8652AI-B1 kernel: cdc_acm: USB Abstract Control Model driver for USB modems and ISDN adapters
+[   13.329665] BOXER-8652AI-B1 kernel: usb 2-1.4.4: reset SuperSpeed USB device number 4 using tegra-xusb
+[   13.359339] BOXER-8652AI-B1 kernel: mt76x2u 2-1.4.4:1.0: ASIC revision: 76120044
+[   13.464689] BOXER-8652AI-B1 kernel: mt76x2u 2-1.4.4:1.0: ROM patch build: 20141115060606a
+[   13.560794] BOXER-8652AI-B1 systemd[1]: Created slice Slice /system/dexmart-usb2can.
+[   13.563530] BOXER-8652AI-B1 udevadm[323]: systemd-udev-settle.service is deprecated. Please fix dexmart-can.service not to pull it in.
+[   13.632249] BOXER-8652AI-B1 kernel: mt76x2u 2-1.4.4:1.0: Firmware Version: 0.0.00
+[   13.632259] BOXER-8652AI-B1 kernel: mt76x2u 2-1.4.4:1.0: Build: 1
+[   13.632261] BOXER-8652AI-B1 kernel: mt76x2u 2-1.4.4:1.0: Build Time: 201507311614____
+[   13.971094] BOXER-8652AI-B1 systemd-timesyncd[658]: System clock time unset or jumped backwards, restoring from recorded timestamp: Wed 2026-10-14 14:12:13 CST
+[   14.589765] BOXER-8652AI-B1 kernel: usbcore: registered new interface driver mt76x2u
+[   15.936292] BOXER-8652AI-B1 systemd[1]: Starting DEXMART USB2CAN board 0: serial -> vcan01 / vcan02 bridge, TX ENABLED (vcan -> adapter; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env). Hardwar
+[   15.938255] BOXER-8652AI-B1 systemd[1]: Starting DEXMART USB2CAN board 1: serial -> vcan11 / vcan12 bridge, TX ENABLED (vcan -> adapter; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env). Hardwar
+[   16.124626] BOXER-8652AI-B1 systemd[1]: Started DEXMART USB2CAN board 1: serial -> vcan11 / vcan12 bridge, TX ENABLED (vcan -> adapter; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env). Hardware
+[   16.141761] BOXER-8652AI-B1 systemd[1]: Started DEXMART USB2CAN board 0: serial -> vcan01 / vcan02 bridge, TX ENABLED (vcan -> adapter; the TX policy fence is in the ROS driver, MOTOR_TX_POLICY in robot.env). Hardware
+[   16.246614] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958335.2814] rfkill0: found Wi-Fi radio killswitch (at /sys/devices/platform/bus@0/3610000.usb/usb2/2-1/2-1.4/2-1.4.4/2-1.4.4:1.0/ieee80211/phy0/rfkill0) (
+[   16.347419] BOXER-8652AI-B1 python3[859]: usb2can_bridge: /dev/dexmart_usb2can1 TX enabled, ch1=vcan11 ch2=vcan12 crc=on
+[   16.348405] BOXER-8652AI-B1 python3[880]: usb2can_bridge: /dev/dexmart_usb2can0 TX enabled, ch1=vcan01 ch2=vcan02 crc=on
+[   16.420833] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958335.4556] device (wlan0): driver supports Access Point (AP) mode
+[   16.422446] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958335.4564] manager: (wlan0): new 802.11 Wi-Fi device (/org/freedesktop/NetworkManager/Devices/5)
+[   16.422575] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958335.4570] device (wlan0): state change: unmanaged -> unavailable (reason 'managed', sys-iface-state: 'external')
+[   16.885035] BOXER-8652AI-B1 systemd[1]: Started DEXMART robot dog ROS 2 drivers (motor, optional HI14 IMU).
+[   17.073294] BOXER-8652AI-B1 networkd-dispatcher[689]: ERROR:Unknown state for interface NetworkctlListState(idx=5, name='wlan0', type='wlan', operational='n/a', administrative='unmanaged'): n/a
+[   17.152131] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1853] device (wlan0): supplicant interface state: internal-starting -> disconnected
+[   17.152347] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1855] Wi-Fi P2P device controlled by interface wlan0 created
+[   17.152419] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1860] manager: (p2p-dev-wlan0): new 802.11 Wi-Fi P2P device (/org/freedesktop/NetworkManager/Devices/13)
+[   17.152490] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1863] device (p2p-dev-wlan0): state change: unmanaged -> unavailable (reason 'managed', sys-iface-state: 'external')
+[   17.152541] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1869] device (wlan0): state change: unavailable -> disconnected (reason 'supplicant-available', sys-iface-state: 'managed')
+[   17.152964] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958336.1876] device (p2p-dev-wlan0): state change: unavailable -> disconnected (reason 'none', sys-iface-state: 'managed')
+[   17.369103] BOXER-8652AI-B1 systemd[1]: Starting DEXMART CAN interfaces (bitrate and up; no frames sent)...
+[   17.423727] BOXER-8652AI-B1 dexmart-can-setup[1320]: dexmart-can: can0 (on-board) already up at 500000, left untouched
+[   17.424318] BOXER-8652AI-B1 dexmart-can-setup[1320]: dexmart-can: all wanted roles resolved, nothing left to set up
+[   17.425210] BOXER-8652AI-B1 systemd[1]: Finished DEXMART CAN interfaces (bitrate and up; no frames sent).
+[   19.256683] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   19.495619] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   19.752075] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   19.950502] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   23.085458] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   23.276621] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   23.464114] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   23.701037] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: CTRL-EVENT-REGDOM-CHANGE init=BEACON_HINT type=UNKNOWN
+[   25.245727] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2805] device (wlan0): Activation: starting connection 'Dexmart' (072c944d-fe8f-41cb-93b6-c7cbf204ca4b)
+[   25.245960] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2807] device (wlan0): state change: disconnected -> prepare (reason 'none', sys-iface-state: 'managed')
+[   25.248380] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2817] device (wlan0): state change: prepare -> config (reason 'none', sys-iface-state: 'managed')
+[   25.248564] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2824] device (wlan0): Activation: (wifi) access point 'Dexmart' has security, but secrets are required.
+[   25.248675] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2824] device (wlan0): state change: config -> need-auth (reason 'none', sys-iface-state: 'managed')
+[   25.248789] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2827] sup-iface[cf01daedb628430a,0,wlan0]: wps: type pbc start...
+[   25.249801] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2845] device (wlan0): state change: need-auth -> prepare (reason 'none', sys-iface-state: 'managed')
+[   25.250663] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2854] device (wlan0): state change: prepare -> config (reason 'none', sys-iface-state: 'managed')
+[   25.251113] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958344.2859] device (wlan0): Activation: (wifi) connection 'Dexmart' has security, and secrets exist.  No new secrets needed.
+[   25.257025] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: WPS-CANCEL
+[   25.270197] BOXER-8652AI-B1 wpa_supplicant[738]: wlan0: SME: Trying to authenticate with c2:82:e2:21:59:0d (SSID='Dexmart' freq=5180 MHz)
+[   25.273637] BOXER-8652AI-B1 kernel: wlan0: authenticate with c2:82:e2:21:59:0d
+[   25.884332] BOXER-8652AI-B1 kernel: wlan0: send auth to c2:82:e2:21:59:0d (try 1/3)
+## services
+active
+active
+active
+active
+NRestarts=0
+## links
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ether0           DOWN           
+ether1           DOWN           
+wlan0            UP             192.168.11.56/24 fe80::62eb:ca37:bb4:ef89/64 
+vcan01           UNKNOWN        
+vcan11           UNKNOWN        
+vcan02           UNKNOWN        
+vcan12           UNKNOWN        
+l4tbr0           DOWN           
+usb0             DOWN           
+usb1             DOWN           
+can0             UP             
+/dev/ttyACM0
+/dev/ttyACM1
+vcan01           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan11           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan02           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan12           UNKNOWN        <NOARP,UP,LOWER_UP> 
+can0             UP             <NOARP,UP,LOWER_UP,ECHO> 
+[   18.196401] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958337.2312] device (docker0): Activation: successful, device activated.
+[   26.021196] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958345.0559] dhcp4 (wlan0): activation: beginning transaction (timeout in 45 seconds)
+[   26.049754] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958345.0845] dhcp4 (wlan0): state changed new lease, address=192.168.11.56
+[   26.060571] BOXER-8652AI-B1 NetworkManager[680]: <info>  [1791958345.0953] device (wlan0): Activation: successful, device activated.
+[   26.300988] BOXER-8652AI-B1 start_robot.sh[1189]: dexmart-robot: network address on wlan0 after 8 s
+[   27.411702] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [launch]: All log files can be found below /home/aaeon/.ros/log/2026-10-14-14-12-26-442625-BOXER-8652AI-B1-1189
+[   27.412378] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [launch]: Default logging verbosity is set to INFO
+[   27.597134] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [dexmart_motor_driver-1]: process started with pid [2464]
+[   27.597501] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [dexmart_imu_driver-2]: process started with pid [2466]
+[   28.494857] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.528827968] [dexmart_motor_driver]: Motor CAN interface vcan01, vcan02, vcan11, vcan12 present: connecte
+[   28.498850] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.533221216] [dexmart_motor_driver]: Motor CAN bus FR healthy: vcan01 virtual CAN (no controller state), 
+[   28.503034] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.537401984] [dexmart_motor_driver]: Motor CAN bus FL healthy: vcan02 virtual CAN (no controller state), 
+[   28.506485] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.540952352] [dexmart_motor_driver]: Motor CAN bus RL healthy: vcan11 virtual CAN (no controller state), 
+[   28.509557] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.544067776] [dexmart_motor_driver]: Motor CAN bus RR healthy: vcan12 virtual CAN (no controller state), 
+[   28.574717] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.608810304] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=FR=vcan01,FL=vcan02
+[   28.589173] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_imu_driver-2] [INFO] [1791958347.623543168] [dexmart_hi14_imu_driver]: IMU CAN interface can0 present: connected
+[   28.589816] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_imu_driver-2] [INFO] [1791958347.624447168] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=socketcan, interface=can0, node_id=8, fr
+[   44.430181] BOXER-8652AI-B1 systemd-timesyncd[658]: Initial synchronization to time server 103.186.118.214:123 (1.pool.ntp.org).
+## first robot lines
+[   16.885035] BOXER-8652AI-B1 systemd[1]: Started DEXMART robot dog ROS 2 drivers (motor, optional HI14 IMU).
+[   26.300988] BOXER-8652AI-B1 start_robot.sh[1189]: dexmart-robot: network address on wlan0 after 8 s
+[   27.411702] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [launch]: All log files can be found below /home/aaeon/.ros/log/2026-10-14-14-12-26-442625-BOXER-8652AI-B1-1189
+[   27.412378] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [launch]: Default logging verbosity is set to INFO
+[   27.597134] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [dexmart_motor_driver-1]: process started with pid [2464]
+[   27.597501] BOXER-8652AI-B1 start_robot.sh[1189]: [INFO] [dexmart_imu_driver-2]: process started with pid [2466]
+[   28.494857] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.528827968] [dexmart_motor_driver]: Motor CAN interface vcan01, vcan02, vcan11, vcan12 present: connecte
+[   28.498850] BOXER-8652AI-B1 start_robot.sh[1189]: [dexmart_motor_driver-1] [INFO] [1791958347.533221216] [dexmart_motor_driver]: Motor CAN bus FR healthy: vcan01 virtual CAN (no controller state), 
