@@ -2,7 +2,9 @@
 
 A fake sysfs tree (DEXMART_SYSFS_NET), and fake `ip`, `candump`, `timeout` on PATH. The fake `ip` logs every call and
 applies `link set OLD name NEW` by renaming the fake sysfs directory. The fake `candump` prints a frame only for an
-interface whose fake sysfs directory holds a `hears_imu` marker. Nothing touches a real CAN interface.
+interface whose fake sysfs directory holds a `hears_imu` marker. On-board interfaces use three opt-in markers: `bitrate`
+(what `ip -details link show` reports), `listen_only` (the `<LISTEN-ONLY>` flag in that output) and `set_fails` (every
+`ip link set` on it fails). Nothing touches a real CAN interface.
 """
 
 from __future__ import annotations
@@ -15,8 +17,15 @@ SCRIPT = ROOT / "deploy" / "ipc" / "can_setup.sh"
 
 FAKE_IP = """#!/bin/bash
 echo "ip $*" >> "$FAKE_CAN_LOG"
+# opt-in on-board fake (`bitrate` marker): the dbitrate line comes first on purpose, a substring match would read it
+if [ "$1" = -details ] && [ "$2" = link ] && [ "$3" = show ]; then
+  [ -f "$DEXMART_SYSFS_NET/$4/listen_only" ] && printf '      can <LISTEN-ONLY> state ERROR-ACTIVE restart-ms 100\\n'   # opt-in (`listen_only` marker): the flag line comes first, as in real ip
+  [ -f "$DEXMART_SYSFS_NET/$4/bitrate" ] && printf '      dbitrate 2000000 dsample-point 0.750\\n      bitrate %s sample-point 0.875\\n' "$(cat "$DEXMART_SYSFS_NET/$4/bitrate")"
+  exit 0
+fi
 [ "$1" = link ] && [ "$2" = set ] || exit 0
 [ -d "$DEXMART_SYSFS_NET/$3" ] || exit 1
+[ -e "$DEXMART_SYSFS_NET/$3/set_fails" ] && exit 1   # opt-in (`set_fails` marker): every `ip link set` on this interface fails
 if [ "$4" = name ]; then
   [ -e "$DEXMART_SYSFS_NET/$5" ] && exit 1   # real ip: RTNETLINK "File exists"
   mv "$DEXMART_SYSFS_NET/$3" "$DEXMART_SYSFS_NET/$5" || exit 1
@@ -335,3 +344,97 @@ def test_running_motor_bus_is_kept_and_second_adapter_is_imu_with_vcans(tmp_path
     assert "ip link set can2 name can_imu" not in calls  # rename uses the temp name first
     assert (sysfs / "can_imu" / "hears_imu").exists()
     assert "ip link set can_imu type can bitrate 500000 listen-only off" in calls
+
+
+# on-board IMU bus: an existing CAN name that is not gs_usb (can0 = mttcan), the HI14 on the AAEON IPC since 2026-10-14
+
+ONBOARD_SETUP = [
+    "ip link set can0 down",
+    "ip link set can0 type can bitrate 500000 restart-ms 100 listen-only off",
+    "ip link set can0 up",
+]
+
+
+def _set_bitrate(sysfs: Path, name: str, rate: int) -> None:
+    (sysfs / name / "bitrate").write_text(f"{rate}\n")
+
+
+def _link_set(calls: list[str], name: str) -> list[str]:
+    return [c for c in calls if c.startswith(f"ip link set {name} ")]
+
+
+def test_onboard_imu_up_at_imu_rate_is_left_untouched(tmp_path: Path) -> None:
+    # already up at 500 kbit/s (a running driver may own it): nothing is set, probed or sent
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan"}, hears=set(), up={"can0"})
+    _set_bitrate(sysfs, "can0", 500000)
+    res, calls = run(tmp_path, sysfs, motor="", imu="can0", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not any(c.startswith("ip link set") for c in calls)
+    assert not any(c.startswith("candump") for c in calls)
+    assert "dexmart-can: can0 (on-board) already up at 500000, left untouched" in res.stdout
+
+
+def test_onboard_imu_down_is_set_up_at_imu_rate_without_listen_only(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan"}, hears=set())
+    res, calls = run(tmp_path, sysfs, motor="", imu="can0", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _link_set(calls, "can0") == ONBOARD_SETUP
+    assert not any("listen-only on" in c for c in calls)
+    assert "dexmart-can: can0 (on-board) up at 500000" in res.stdout
+
+
+def test_onboard_imu_up_at_other_bitrate_is_reconfigured(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan"}, hears=set(), up={"can0"})
+    _set_bitrate(sysfs, "can0", 1000000)
+    res, calls = run(tmp_path, sysfs, motor="", imu="can0", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _link_set(calls, "can0") == ONBOARD_SETUP
+    assert "dexmart-can: can0 (on-board) up at 500000" in res.stdout
+
+
+def test_onboard_ip_failure_exits_1_and_gs_usb_adapters_are_untouched(tmp_path: Path) -> None:
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan", "can1": "gs_usb"}, hears=set())
+    (sysfs / "can0" / "set_fails").write_text("")
+    res, calls = run(tmp_path, sysfs, motor="can_motor", imu="can0")
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "dexmart-can: can0 (on-board): down failed" in res.stdout
+    assert not _touches(calls, "can1")
+    assert not any(c.startswith("candump") for c in calls)
+    assert (sysfs / "can1").is_dir()
+
+
+def test_onboard_imu_with_single_gs_usb_as_motor_bus(tmp_path: Path) -> None:
+    # IMU on the on-board can0, MOTOR on the only gs_usb adapter: no IMU hearing is needed, the adapter is the motor bus
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan", "can1": "gs_usb"}, hears=set())
+    res, calls = run(tmp_path, sysfs, motor="can_motor", imu="can0")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _link_set(calls, "can0") == ONBOARD_SETUP
+    assert "dexmart-can: can0 (on-board) up at 500000" in res.stdout
+    assert "IMU not heard" not in res.stdout
+    assert "ip link set can_motor type can bitrate 1000000 listen-only off" in calls
+
+
+def test_onboard_imu_up_at_imu_rate_but_listen_only_is_reset(tmp_path: Path) -> None:
+    # up at 500 kbit/s but listen-only (no ACK, no TX): not a usable bus, so it is reset and set up without listen-only
+    sysfs = make_sysfs(tmp_path, {"can0": "mttcan"}, hears=set(), up={"can0"})
+    _set_bitrate(sysfs, "can0", 500000)
+    (sysfs / "can0" / "listen_only").write_text("")
+    res, calls = run(tmp_path, sysfs, motor="", imu="can0", motor_vcans=VCANS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert calls.count("ip -details link show can0") == 1
+    assert _link_set(calls, "can0") == ONBOARD_SETUP
+    assert "left untouched" not in res.stdout
+    assert "dexmart-can: can0 (on-board) up at 500000" in res.stdout
+
+
+def test_vcan_without_device_link_is_never_touched(tmp_path: Path) -> None:
+    # a vcan is type 280 but has no device link: it is not an on-board bus, so it is never set, probed or renamed
+    sysfs = make_sysfs(tmp_path, {}, hears=set())
+    d = sysfs / "vcan01"
+    d.mkdir()
+    (d / "type").write_text("280\n")
+    (d / "flags").write_text("0x41\n")
+    res, calls = run(tmp_path, sysfs, motor="", imu="vcan01", motor_vcans=VCANS)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "(on-board)" not in res.stdout
+    assert not _touches(calls, "vcan01")

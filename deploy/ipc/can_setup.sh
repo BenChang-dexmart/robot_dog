@@ -1,8 +1,13 @@
 #!/bin/bash
-# Name and bring up the gs_usb CAN adapters by bus role (dexmart-can.service, as root). The drivers do not wait for it;
-# on failure every adapter is left down and systemd retries every 10 s (Restart=on-failure in dexmart-can.service).
-# Either adapter may be on either bus: the adapter that hears IMU frames is the IMU bus, the other one the motor bus.
-# Sends no frames: the probe is listen-only (no ACK, no error flags on the bus), one candump frame, one bitrate.
+# Name and bring up the CAN interfaces by bus role (dexmart-can.service, as root). The drivers do not wait for it.
+# On a gs_usb failure every gs_usb adapter is left down; on an on-board failure only the IMU interface is (systemd retries
+# every 10 s, Restart=on-failure in dexmart-can.service).
+# The IMU bus may be an on-board interface (a CAN name that exists and is not gs_usb, e.g. can0 = mttcan): it is set up at
+# IMU_CAN_BITRATE (classical CAN, restart-ms 100, not listen-only), never renamed or probed, and left untouched when already
+# up at that bitrate. The on-board case sends no frames either. The motor bus is never on-board: a MOTOR_CAN_INTERFACE that
+# names an existing non-gs_usb interface gets no on-board handling (the gs_usb logic runs and fails on the name clash).
+# Either gs_usb adapter may be on either bus: the adapter that hears IMU frames is the IMU bus, the other one the motor bus.
+# Sends no frames: the gs_usb probe is listen-only (no ACK, no error flags on the bus), one candump frame, one bitrate.
 # Never try another bitrate: a bitrate sweep hung these adapters' firmware on 2026-10-12.
 # An adapter already named after a wanted role and up is a running bus: left untouched, its role counts as resolved.
 # To re-detect: stop dexmart-robot, `ip link set <name> down` for both adapters, then restart dexmart-can.
@@ -40,8 +45,27 @@ done
 # motors on the USB2CAN vcans (MOTOR_CAN_INTERFACES, set in robot.env): no gs_usb motor bus is expected.
 # Done after the KEEP pass, so a running gs_usb motor bus is still left alone.
 [ -n "${MOTOR_CAN_INTERFACES:-}" ] && MOTOR=""
+# on-board pass (IMU bus only), before the gs_usb logic: the interface is never renamed or probed.
+# A failure exits here, so no gs_usb adapter is touched.
+onboard() {   # onboard <name> <bitrate>
+  local name=$1 rate=$2 info="" cur=""
+  if is_up "$name"; then
+    info=$(ip -details link show "$name" 2>/dev/null)   # read once: the bitrate and the listen-only flag both come from it
+    cur=$(awk '{ for (i = 1; i < NF; i++) if ($i == "bitrate") { print $(i + 1); exit } }' <<< "$info")
+    if [ "$cur" = "$rate" ] && [[ $info != *LISTEN-ONLY* ]]; then echo "dexmart-can: $name (on-board) already up at $rate, left untouched"; return 0; fi
+  fi
+  ip link set "$name" down || { echo "dexmart-can: $name (on-board): down failed"; exit 1; }
+  ip link set "$name" type can bitrate "$rate" restart-ms 100 listen-only off || { echo "dexmart-can: $name (on-board): bitrate $rate failed"; exit 1; }
+  ip link set "$name" up || { echo "dexmart-can: $name (on-board): up failed"; exit 1; }
+  echo "dexmart-can: $name (on-board) up at $rate"
+}
+# a device link excludes the virtual vcan/vxcan, which are type 280 too and have no device
+if [ -n "$IMU" ] && [ -d "$SYSFS/$IMU" ] && [ -e "$SYSFS/$IMU/device" ] && [ "$(cat "$SYSFS/$IMU/type" 2>/dev/null)" = 280 ] && ! is_gs_usb "$SYSFS/$IMU"; then
+  onboard "$IMU" "$IMU_RATE"
+  IMU=""   # the IMU role is resolved by the on-board interface
+fi
 if [ -z "$MOTOR" ] && [ -z "$IMU" ]; then
-  echo "dexmart-can: all wanted roles already up, nothing done"
+  echo "dexmart-can: all wanted roles resolved, nothing left to set up"
   exit 0
 fi
 want=0; [ -n "$MOTOR" ] && want=$((want + 1)); [ -n "$IMU" ] && want=$((want + 1))

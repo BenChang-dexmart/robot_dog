@@ -51,7 +51,7 @@
 | 系統 | L4T R36.4.4（JetPack 6.2.1）、Ubuntu 22.04、kernel `5.15.148-tegra` |
 | 磁碟 | 家目錄至少 4 GB 可用（複製安裝包之前） |
 | CAN（馬達） | SOULDE USB2CAN 轉接板 2 顆，序號已寫在 IPC 的 udev 規則裡（見 4.3）。不需要另外的 gs_usb 轉接頭 |
-| CAN（IMU） | 交付的 IPC 上 IMU 未設定；IMU 的轉接頭方案未決定（見 4.3） |
+| CAN（IMU） | IPC 板載 CAN 接孔 `can0`，500 kbps（見 4.3） |
 | Wi-Fi | 一顆 USB Wi-Fi 轉接器（TP-Link TL-WN823N，只支援 2.4 GHz），見 4.5 |
 
 kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
@@ -171,7 +171,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
    ```
 6. 確認 `ls -l /dev/dexmart_usb2can*` 有對應的裝置，然後啟動 driver：`sudo systemctl start dexmart-robot`。
 
-**IMU**：交付的 IPC 上 IMU 未設定（`IMU_CAN_INTERFACE` 留空），IMU driver 不啟動。IMU 用的轉接頭方案還沒有決定，本說明書不含 IMU 的設定步驟。
+**IMU**：HI14 接在 IPC 機身上的 CAN 接孔（板載 `can0`，2026-10-14 起），以後都插這個接孔。`IMU_CAN_INTERFACE=can0`。`can0` 由 IPC 原廠開機設定（`/etc/rc.local`）設成 500 kbps；`dexmart-can` 只在它沒 up 或鮑率不對時重設成 `IMU_CAN_BITRATE`，不改名。IMU 只接收，driver 不從 `can0` 送任何訊框。
 
 **`/etc/dexmart/robot.env`**：driver 的設定。交付的 IPC 已經設定好，不用改。只有在全新的系統上重新安裝時才需要改：安裝包的預設值是 `MOTOR_CAN_INTERFACE=can_motor`、`IMU_CAN_INTERFACE=can_imu`，不符合這台 IPC（見下表）。
 
@@ -179,7 +179,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 |---|---|---|
 | `MOTOR_CAN_INTERFACES` | 空白（安裝後要填） | 多條匯流排的對應，格式 `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12`。左邊的名字要和 `config/motors.json` 的 `bus` 相同。交付的 IPC 使用這一行 |
 | `MOTOR_CAN_INTERFACE` | `can_motor`（安裝後要改成空白） | 單一匯流排時使用。**使用 `MOTOR_CAN_INTERFACES` 時這一行必須留空**；兩行都有值時 driver 不啟動 |
-| `IMU_CAN_INTERFACE` | `can_imu`（交付的 IPC 要改成空白） | IMU 的 CAN 介面。**留空時 IMU driver 不啟動**，GUI 的 IMU 頁沒有資料 |
+| `IMU_CAN_INTERFACE` | `can_imu`（交付的 IPC 要改成 `can0`） | IMU 的 CAN 介面。交付的 IPC 是板載 `can0`。**留空時 IMU driver 不啟動**，GUI 的 IMU 頁沒有資料 |
 | `MOTOR_TX_POLICY` | `RX_ONLY` | 見 [第 6 節](#6-三種送訊模式) |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦端相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | ROS 2 的搜尋範圍。電腦端的啟動程式也是 `SUBNET` |
@@ -190,7 +190,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 ```bash
 MOTOR_CAN_INTERFACE=
 MOTOR_CAN_INTERFACES=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12
-IMU_CAN_INTERFACE=
+IMU_CAN_INTERFACE=can0
 ```
 
 改完設定要重啟 driver：`sudo systemctl restart dexmart-robot`。重啟時馬達會放掉力矩，先確認沒有關節在撐重量。
@@ -253,7 +253,7 @@ sudo systemctl restart dexmart-robot
    ```
    `ROS_DOMAIN_ID` 不是 78 時把它當第一個參數，例如 `dexmart_gui.sh 42`。
 3. 視窗要 10–30 秒才出現（載入 3D 模型）。
-4. 上方的狀態列會顯示一個綜合的 chip。「系統正常・…」只有在連線、TX 模式（`RX_ONLY` 或 `FD_ONLY`）、急停、IMU 四項都正常時才會出現。交付的 IPC 沒有設定 IMU，所以看到的是「其餘正常・…」，旁邊會有「IMU 無資料」的 chip。`MOTION` 模式下 TX 項目會顯示為警示，也不會出現「系統正常」。「其餘正常」表示 GUI 已經收到 driver 的狀態，只是有項目不正常，看旁邊的 chip 找原因。
+4. 上方的狀態列會顯示一個綜合的 chip。「系統正常・…」只有在連線、TX 模式（`RX_ONLY` 或 `FD_ONLY`）、急停、IMU 四項都正常時才會出現。IMU 沒資料時看到的是「其餘正常・…」，旁邊會有「IMU 無資料」的 chip。`MOTION` 模式下 TX 項目會顯示為警示，也不會出現「系統正常」。「其餘正常」表示 GUI 已經收到 driver 的狀態，只是有項目不正常，看旁邊的 chip 找原因。
 
 先不接機器狗、只想熟悉介面（Ubuntu 的圖示是「Dexmart 操作介面（模擬）」，Windows 是 `3_start_gui_mock.bat`）：
 
@@ -316,7 +316,7 @@ sudo systemctl restart dexmart-robot
 
 顯示姿態（roll／pitch／yaw）、角速度、線加速度的數值與 10 秒曲線。畫面標示「軸向暫定」：IMU 的安裝方向尚未驗證，軸的順序與正負號是假設值。
 
-交付的 IPC 上 IMU 未設定（見 4.3），這一頁目前沒有資料。
+IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁沒有資料」檢查。
 
 ### 5.6 進階選單
 
@@ -406,7 +406,7 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 |---|---|
 | GUI 顯示沒有資料、找不到 driver | (1) 兩台是否在同一個網段：互相 `ping`。(2) `ROS_DOMAIN_ID` 是否相同。(3) driver 是否在執行：IPC 上 `systemctl status dexmart-robot`。(4) 網路是否擋多播：`ping` 通但 GUI 仍找不到時，多半是這個。改用小型專用路由器（見 4.5）。(5) IPC 的位址是開機後才拿到的：`sudo systemctl restart dexmart-robot`（會放掉力矩） |
 | 看得到 IMU，看不到關節角度 | `RX_ONLY` 下沒有運轉的馬達不會回報。這是正常的 |
-| IMU 頁沒有資料 | 交付的 IPC 上 `IMU_CAN_INTERFACE` 留空，IMU driver 不啟動，這是現況。IMU 方案未決定，見 4.3 |
+| IMU 頁沒有資料 | (1) IMU 線是否插在 IPC 板載 CAN 接孔。(2) `/etc/dexmart/robot.env` 的 `IMU_CAN_INTERFACE` 是否為 `can0`。(3) IPC 上 `ip -details link show can0`：要 UP、`bitrate 500000`。(4) `candump can0` 看得到 `188`、`288`、`388`、`488`。見 4.3 |
 | 按出力後被拒絕 | 看下方命令回覆的文字。常見原因：模式不是 `MOTION`、關節設定不完整、軟體急停鎖住中 |
 | driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值（結束碼 2）；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …` 是在等待介面，不是失敗。log 出現 `socketcan backend refused`（沒有送訊防護測試的通過紀錄，或程式改過）：在 IPC 執行 `cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，通過後 `sudo systemctl restart dexmart-robot` |
 | 命令回覆顯示 `motor fault is latched` | 這顆馬達回報過故障，driver 會鎖住它直到 driver 重啟。先排除原因（電壓、溫度、接線），把腿支撐好，再 `sudo systemctl restart dexmart-robot`。重啟會放掉所有關節的力矩 |

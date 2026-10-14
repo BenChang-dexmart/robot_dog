@@ -41,7 +41,7 @@ from .live import STIFFNESS, TICK_S, LiveController
 from .model import DISABLED_MODE, MODE_NAMES, DriverStatus, ImuDataView, ImuView, slot_joint, urdf_joint
 from .oplog import OpLog
 from .pose import ROS_CAUTION, PoseController, why_not_member
-from .sweep import MAX_GAP_S, SweepResult, analyse, apply_slot, load_stand_zero, proposed_slot, raw_p
+from .sweep import SweepResult, apply_slot, capture_p, proposed_slot, raw_p, solve
 from .poses import POSES_DIR, PoseError, list_poses, load_pose, save_pose
 from .sim_source import BaseSource, NullSource, SimSource
 from .theme import FS, SP, T
@@ -52,7 +52,6 @@ from .widgets import (Banner, Chip, HoldButton, JointSlider, Readout, Segmented,
 NON_MOVING = ("RX_ONLY", "FD_ONLY")   # any other reported policy string is shown as a warning chip
 IMU_STALE_S = 0.5
 RELEASE_WAIT_S = 2.0   # window close: wait this long for the driver to confirm the Disables before the warning
-ZERO_NOTE = "零點來自 stand_zero.json，未量站姿"   # hand sweep: the recorded stand zero replaced the plateau
 QUICK_VIEWS = {"oblique": "斜前方", "side": "正側面", "front": "正前方", "top": "上方俯視"}
 # IMU x forward / y left / z up (REP-103, PROVISIONAL) in the URDF world: front is -Y, right is -X (FR_hip at x<0, y<0)
 ROBOT_AXES = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])   # columns: x, y, z
@@ -1027,8 +1026,16 @@ def callout(kind: str) -> QLabel:
     return w
 
 
+SWEEP_NAMES = {"plus": "＋端", "minus": "−端", "zero": "零位"}
+SWEEP_CONVENTION = {   # how the inclinometer is read for 零位 (bar_angle in can_control/hmi/sweep.py)
+    "hip": "量法（髖）：從後面看，腿平面偏離垂直的角度；下端偏向機器人右側為＋（傾角儀貼在大腿側面、橫跨腿量）。",
+    "thigh": "量法（大腿）：大腿桿從正下方量；下端偏向機器人後方為＋。",
+    "calf": "量法（小腿）：小腿桿與大腿桿都從正下方量，下端偏向後方為＋；這裡填兩個讀數，程式用「小腿桿 − 大腿桿」。",
+}
+
+
 class CalibPage(QWidget):
-    """Hand-sweep calibration of one joint on top (2026-10-05); below, folded, the leg stand pose / direction /
+    """Three-capture calibration of one joint on top (2026-10-14); below, folded, the leg stand pose / direction /
     travel flow of §19. Nothing here sends a command; the only write to config/motors.json is the approved sweep."""
 
     LEGACY_OPEN = False    # the §19 flow starts folded (tests of that flow open it)
@@ -1193,8 +1200,8 @@ class CalibPage(QWidget):
         self.legacy.setVisible(on)
 
     def _build_sweep(self) -> QWidget:
-        """Hand-sweep calibration of one joint (2026-10-05): record, compute, approve, write motors.json."""
-        box, bl = card("手掃校準（一次一顆）")
+        """Three-capture calibration of one joint (2026-10-14): ＋端, −端 and 零位 each on its own button; then approve, write motors.json."""
+        box, bl = card("校準（一次一顆：＋端、−端、零位各自擷取）")
         head = QHBoxLayout()
         head.setSpacing(SP["s"])
         head.addWidget(label("關節", "section"))
@@ -1202,27 +1209,45 @@ class CalibPage(QWidget):
         self.sw_joint.setView(QListView())
         self.sw_joint.setMinimumWidth(200)
         head.addWidget(self.sw_joint)
-        head.addSpacing(SP["m"])
-        head.addWidget(label("第一次往", "section"))
-        self.sw_first = Segmented([("+", "＋"), ("-", "−")], "+")
-        self.sw_first.setToolTip("＋＝URDF 正方向：在 3D 視圖把這個關節角度調大時，模型轉的那一邊（2026-10-08 起的定義）")
-        head.addWidget(self.sw_first)
-        head.addSpacing(SP["m"])
-        self.sw_start = QPushButton("開始記錄")
-        self.sw_start.setProperty("kind", "primary")
-        self.sw_finish = QPushButton("完成")
-        for b in (self.sw_start, self.sw_finish):
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            head.addWidget(b)
         head.addStretch(1)
         self.sw_state = Chip()
         head.addWidget(self.sw_state)
         bl.addLayout(head)
-        bl.addWidget(label("1. 選關節，選第一次要往哪邊（＋＝URDF 正方向，也就是 3D 視圖裡角度變大時模型轉的那邊；不確定就先在 3D 視圖確認）。　2. 按「開始記錄」，手掃：先往那邊到底停"
-                           "一下，再到另一端停一下。　3. 擺到站姿，停 3 秒以上，按「完成」（stand_zero.json 有這個關節的站姿零點時不必停，直接按「完成」）。　4. 看「舊值 → 新值」，按住 1 秒寫入；"
-                           "寫入後要重啟 driver 才會生效；寫入的是這台電腦上的 config/motors.json，driver 在 IPC 時要先複製過去（見說明書第 7 節）。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
+        bl.addWidget(label("1. 選關節。　2. 把關節擺到＋端、停住，按「＋端」。　3. 擺到−端、停住，按「−端」。　4. 擺到任意站姿、停住，在下面填傾角儀讀數（度），按「零位」。三個都擷取後顯示結果；每一列可以單獨重按覆蓋。　5. 看「舊值 → 新值」，按住 1 秒寫入；寫入後要重啟 driver 才會生效。寫入的是這台電腦上的 config/motors.json，driver 在 IPC 時要先複製過去（見說明書第 7 節）。這一頁不送任何命令；馬達出力時不要用手掃。", "secondary", wrap=True))
         self.sw_now = label("", "caption", wrap=True)
         bl.addWidget(self.sw_now)
+        grid = QGridLayout()
+        grid.setSpacing(SP["s"])
+        self.sw_plus = QPushButton("＋端")
+        self.sw_plus.setToolTip("＋端：在 3D 視圖把這個關節角度調大時，模型轉到的那一端（2026-10-08 起的定義）")
+        self.sw_minus = QPushButton("−端")
+        self.sw_minus.setToolTip("−端：另一端（在 3D 視圖把角度調小時，模型轉到的那一端）")
+        self.sw_zero = QPushButton("零位")
+        self.sw_zero.setToolTip("零位：關節停在任意站姿；先填下面的傾角儀讀數再按")
+        self.sw_val = {}
+        for row, (key, btn) in enumerate((("plus", self.sw_plus), ("minus", self.sw_minus), ("zero", self.sw_zero))):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setMinimumWidth(96)
+            grid.addWidget(btn, row, 0)
+            self.sw_val[key] = label("—　尚未擷取", "caption")
+            grid.addWidget(self.sw_val[key], row, 1)
+        grid.setColumnStretch(1, 1)
+        bl.addLayout(grid)
+        inputs = QHBoxLayout()
+        inputs.setSpacing(SP["s"])
+        self.sw_in1_label = label("", "section")
+        self.sw_in1 = QLineEdit()
+        self.sw_in2_label = label("", "section")
+        self.sw_in2 = QLineEdit()
+        for field in (self.sw_in1, self.sw_in2):
+            field.setPlaceholderText("度")
+            field.setMaximumWidth(110)
+        for w in (self.sw_in1_label, self.sw_in1, self.sw_in2_label, self.sw_in2):
+            inputs.addWidget(w)
+        inputs.addStretch(1)
+        bl.addLayout(inputs)
+        self.sw_convention = label("", "caption", wrap=True)
+        bl.addWidget(self.sw_convention)
         self.sw_reason = label("", "reason", wrap=True)
         bl.addWidget(self.sw_reason)
         self.sw_diff = QLabel("")
@@ -1278,16 +1303,13 @@ class MainWindow(QMainWindow):
         self.calib_result = ""
         self.calib_notice: str | None = None   # set when a backend/interface change dropped earlier captures
         self.calib_saved: dict[str, Path] = {}
-        # hand-sweep calibration (2026-10-05): one joint, Qt thread only; writes motors.json only after the 1 s approval
+        # three-capture calibration (2026-10-14): one joint, Qt thread only; writes motors.json only after the 1 s approval
         self.sweep_joint: str | None = None
-        self.sweep_first = 1                   # the operator's sign of the first move
-        self.sweep_samples: list[tuple[float, float]] = []   # (status receive time, raw p)
-        self.sweep_recording = False
-        self.sweep_motor_id: int | None = None  # the motor swept: the written slot must have this motor_id
-        self.sweep_paused = ""                 # why the last status was not recorded
+        self.sweep_window: deque[tuple[float, float]] = deque(maxlen=200)   # (status receive time, raw p) of the joint
+        self.sweep_caps: dict[str, dict] = {}   # "plus" / "minus" / "zero" -> {"p", "t", "motor_id", "backend", "interface"} (+ "angle_deg", "inputs_deg")
+        self.sweep_motor_id: int | None = None  # the motor the captures belong to: the written slot must have this motor_id
         self.sweep_result: SweepResult | None = None
-        self.sweep_slots: tuple[dict, dict] | None = None   # (old, proposed) slot of the finished sweep
-        self.sweep_zero_source = "plateau"     # "stand_zero.json" when the recorded stand zero replaced the plateau
+        self.sweep_slots: tuple[dict, dict] | None = None   # (old, proposed) slot of the solved captures
         self.sweep_msg = ""
         self.sweep_done = ""
         self.sweep_config_path = mock_source.MOTORS_JSON
@@ -1530,9 +1552,9 @@ class MainWindow(QMainWindow):
         for j in self.joints:
             p.sw_joint.addItem(f"{short(j)}　{joint_zh(j)}", j)
         p.sw_joint.currentIndexChanged.connect(lambda _i: self.sweep_select(p.sw_joint.currentData()))
-        p.sw_first.changed.connect(lambda k: setattr(self, "sweep_first", 1 if k == "+" else -1))
-        p.sw_start.clicked.connect(self.sweep_start)
-        p.sw_finish.clicked.connect(self.sweep_finish)
+        p.sw_plus.clicked.connect(lambda _=False: self.sweep_capture("plus"))
+        p.sw_minus.clicked.connect(lambda _=False: self.sweep_capture("minus"))
+        p.sw_zero.clicked.connect(lambda _=False: self.sweep_capture("zero"))
         p.sw_apply.confirmed.connect(self.sweep_apply)
         self.sweep_joint = p.sw_joint.currentData()
         for kind, cells in p.rows.items():
@@ -1561,21 +1583,11 @@ class MainWindow(QMainWindow):
         if self.calib_recording and self._calib_hazard(s) is None:
             self._calib_stamp(self.calib[self.calib_leg], s)
             self.calib[self.calib_leg].observe(self._calib_views(s))
-        if self.sweep_recording and self.sweep_joint:
+        if self.sweep_joint:   # three-capture calibration: the recent raw p of the selected joint; nothing is sent
             mv = s.motors.get(self.sweep_joint)
-            why = self._sweep_hazard(s, self.sweep_joint)
-            if why is None and mv is not None and mv.motor_id != self.sweep_motor_id:
-                why = f"motor_id 從 {self.sweep_motor_id} 變成 {mv.motor_id}"
             p = raw_p(mv) if mv is not None and mv.fresh else None
-            if why is not None:   # possibly powered or another motor: the run is void (review 2026-10-05)
-                self.sweep_recording, self.sweep_samples = False, []
-                self.sweep_msg = f"手掃記錄已停止並清除：{why}。確認馬達沒有出力後重掃"
-                self._sweep_event("sweep_stop", False, self.sweep_msg)
-            elif p is not None:
-                self.sweep_samples.append((s.received, p))
-                self.sweep_paused = ""
-            else:
-                self.sweep_paused = "沒有新鮮回授（中斷超過 2 秒這次手掃就不能用）"
+            if p is not None and self._sweep_hazard(s, self.sweep_joint) is None:
+                self.sweep_window.append((s.received, p))
 
     def _on_imu(self, v: ImuView) -> None:
         if not all(math.isfinite(x) for x in v.rpy_deg):
@@ -1894,7 +1906,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentWidget(self.page_widgets[key])
         self.top.title.setText({"pose": "關節控制", "table": "關節總表", "diag": "時序與匯流排診斷",
                                 "imu": "IMU：姿態與慣性量測", "advanced": "進階：Raw MIT", "log": "操作日誌",
-                                "calib": "校準：手掃（方向・零點・限位）"}[key])
+                                "calib": "校準：三點擷取（方向・零點・限位）"}[key])
         if key == "pose":
             c.new_page_entry()
             self.target = {j: 0.0 for j in self.joints}   # page entry: target = actual (anchor q=0 <-> p)
@@ -1903,10 +1915,6 @@ class MainWindow(QMainWindow):
             self._adv_load_position()
         if key == "log":
             self._refresh_log()
-        if self.sweep_recording and key != "calib":
-            self.sweep_recording, self.sweep_samples = False, []
-            self.sweep_msg = "換頁：手掃記錄已停止，資料清除，請重掃"
-            self._sweep_event("sweep_stop", False, self.sweep_msg)
         if key == "calib":
             self.calib_p_max = None
             self.calib_proposal = None   # re-read lazily: the proposal file may have been (re)generated meanwhile
@@ -2718,9 +2726,9 @@ class MainWindow(QMainWindow):
                                 "message": f"已存校準：{out}（與 .txt）", "leg": leg, "path": str(out)})
         self.refresh()
 
-    # ---- hand-sweep calibration (2026-10-05) ----------------------------------------------------------
+    # ---- three-capture calibration of one joint (2026-10-14) -------------------------------------------------
     def _sweep_hazard(self, s: DriverStatus | None, joint: str) -> str | None:
-        """Why this joint may be powered: a hand sweep then is unsafe and the samples would be commanded motion."""
+        """Why this joint may be powered: it is then not at rest, and a capture would not be the rest position."""
         c, pz = self.controller, self.pose
         if c.held or c.pending or pz.active:
             return "GUI 正在出力或等待 Enable"
@@ -2730,20 +2738,42 @@ class MainWindow(QMainWindow):
         return None
 
     def _sweep_event(self, event: str, ok: bool, message: str) -> None:
-        self.event_signal.emit({"event": event, "service": "校準・手掃", "success": ok, "origin": "GUI",
+        self.event_signal.emit({"event": event, "service": "校準・三點擷取", "success": ok, "origin": "GUI",
                                 "message": message, "joint": slot_joint(self.sweep_joint or "")})
+
+    def _sweep_clear(self) -> None:
+        self.sweep_caps, self.sweep_motor_id = {}, None
+        self.sweep_result = self.sweep_slots = None
+        self.sweep_done = ""
 
     def sweep_select(self, joint: str | None) -> None:
         if joint == self.sweep_joint:
             return
-        if self.sweep_recording:
-            self._sweep_event("sweep_stop", False, "換關節：手掃記錄已停止，資料清除")
-        self.sweep_joint, self.sweep_recording, self.sweep_samples = joint, False, []
-        self.sweep_result = self.sweep_slots = None
-        self.sweep_msg = self.sweep_paused = ""
+        self.sweep_joint = joint
+        self.sweep_window.clear()
+        self._sweep_clear()
+        self.sweep_msg = ""
+        self.calib_page.sw_in1.clear()   # the readings typed for the previous joint
+        self.calib_page.sw_in2.clear()
         self.refresh()
 
-    def sweep_start(self) -> None:
+    def _sweep_angle_inputs(self, joint: str) -> tuple[list[float] | None, str | None]:
+        """The inclinometer readings typed for 零位 (deg): one for hip and thigh, two for calf (小腿桿, 大腿桿)."""
+        p = self.calib_page
+        fields = [p.sw_in1, p.sw_in2] if slot_joint(joint).endswith("_calf") else [p.sw_in1]
+        values = []
+        for f in fields:
+            try:
+                v = float(f.text().strip().replace("−", "-"))
+            except ValueError:
+                return None, "傾角讀數要填度數（數字）"
+            if not math.isfinite(v):
+                return None, "傾角讀數要填有限的數字"
+            values.append(v)
+        return values, None
+
+    def sweep_capture(self, key: str) -> None:
+        """Capture one end of the selected joint (key: plus, minus or zero). Still joint only; replaces that row only."""
         j = self.sweep_joint
         s = self.status if self.fresh_status() else None
         mv = s.motors.get(j) if s is not None and j else None
@@ -2752,65 +2782,71 @@ class MainWindow(QMainWindow):
                f"{slot_joint(j)} 沒有新鮮回授" if mv is None or not mv.fresh or raw_p(mv) is None else
                f"{slot_joint(j)} 沒有指派馬達 ID" if mv.motor_id is None else
                self._sweep_hazard(s, j))
-        if why:
-            self.sweep_msg = f"沒有開始：{why}"
-        else:
-            # the start position is the first sample: a feedback gap right after the start is then a sample gap
-            self.sweep_samples, self.sweep_result, self.sweep_slots = [(s.received, raw_p(mv))], None, None
-            self.sweep_recording, self.sweep_msg, self.sweep_paused, self.sweep_done = True, "", "", ""
-            self.sweep_motor_id = mv.motor_id
-            self._sweep_event("sweep_start", True,
-                              f"開始手掃記錄 {slot_joint(j)}（第一次往 {'＋' if self.sweep_first > 0 else '−'}）")
-        self.refresh()
-
-    def sweep_finish(self) -> None:
-        j = self.sweep_joint
-        if not self.sweep_recording or j is None:
-            self.sweep_msg = "還沒開始記錄"
+        extra: dict = {}
+        if why is None and key == "zero":
+            inputs, why = self._sweep_angle_inputs(j)
+            if why is None:
+                angle = inputs[0] - inputs[1] if len(inputs) == 2 else inputs[0]
+                extra = {"angle_deg": angle, "inputs_deg": inputs}
+        p = None
+        if why is None:
+            p, why = capture_p(self.sweep_window, now=self.controller.clock())
+        if why is not None:
+            self.sweep_msg = f"{SWEEP_NAMES[key]} 沒有擷取：{why}"
             self.refresh()
             return
-        self.sweep_recording = False
+        if self.sweep_motor_id is not None and mv.motor_id != self.sweep_motor_id:
+            self._sweep_clear()                      # another motor: the captures made before are not of this one
+        if any((c["backend"], c["interface"]) != (s.backend, s.interface) for c in self.sweep_caps.values()):
+            self._sweep_clear()                      # another driver backend or CAN interface: not the same bus
+        self.sweep_caps[key] = {"p": p, "t": s.received, "motor_id": mv.motor_id, "backend": s.backend,
+                                "interface": s.interface, **extra}
+        self.sweep_motor_id = mv.motor_id
+        self.sweep_msg = ""
+        self.sweep_done = ""
+        self._sweep_solve()
+        name = slot_joint(j)
+        self._sweep_event("sweep_capture", True, f"{name} {SWEEP_NAMES[key]} 擷取 p {p:+.4f} rad")
+        if self.sweep_result is not None:
+            r = self.sweep_result
+            self._sweep_event("sweep_result", r.ok, f"{name} 結果：" + (
+                f"direction {r.direction}、zero_offset {r.zero_offset}、限位 {r.min_position}／{r.max_position}"
+                if r.ok else f"不可用：{'；'.join(r.errors)}"))
+        self.refresh()
+
+    def _sweep_solve(self) -> None:
+        """The result once the three captures exist; recomputed after every capture (the approval uses it)."""
+        j, caps = self.sweep_joint, self.sweep_caps
+        self.sweep_result = self.sweep_slots = None
+        if j is None or not all(k in caps for k in ("plus", "minus", "zero")):
+            return
         name = slot_joint(j)
         try:
             p_max = {c.joint_name: c.mit_p_max for c in load_motor_configs(self.sweep_config_path)}.get(name)
-        except (OSError, ValueError):
-            p_max = None
-        stand_err, stand_zero = None, None
-        try:
-            stand_zero = load_stand_zero(self.sweep_config_path).get(name)
-        except ValueError as exc:
-            stand_err = str(exc)   # do not guess the zero: the result is refused
-        self.sweep_zero_source = "stand_zero.json" if stand_zero is not None else "plateau"
-        r = analyse(self.sweep_samples, first_sign=self.sweep_first, p_max=p_max, zero_offset=stand_zero)
-        if stand_err is not None:
-            r.errors.append(stand_err)
-        last = self.sweep_samples[-1][0] if self.sweep_samples else None
-        if last is None or self.controller.clock() - last > MAX_GAP_S:   # the end (stand) was not seen either
-            r.errors.append(f"按「完成」時回授已中斷超過 {MAX_GAP_S:g} 秒：站姿可能沒記到，重掃")
-        self.sweep_result, self.sweep_slots, self.sweep_msg = r, None, ""
-        from_file = self.sweep_zero_source == "stand_zero.json" and r.ok
-        if from_file:
-            self.sweep_msg = ZERO_NOTE
+        except (OSError, ValueError) as exc:
+            self.sweep_result = SweepResult(errors=[f"讀不到 config：{type(exc).__name__}: {exc}"])
+            return
+        if self.urdf is None:
+            self.sweep_result = SweepResult(errors=[f"URDF 讀不到，不能算零點：{self.urdf_error}"])
+            return
+        r = solve(name, p_plus=caps["plus"]["p"], p_minus=caps["minus"]["p"], p_zero=caps["zero"]["p"],
+                  zero_angle_deg=caps["zero"]["angle_deg"], p_max=p_max, model=self.urdf)
         if r.ok:
             try:
                 data = json.loads(self.sweep_config_path.read_text(encoding="utf-8"))
                 old = next(x for x in data if x.get("joint_name") == name)
                 self.sweep_slots = (old, proposed_slot(old, r))
             except StopIteration:
-                self.sweep_msg = f"config 沒有 {name} 的 slot：不能寫入"
+                r.errors.append(f"config 沒有 {name} 的 slot：不能寫入")
             except (OSError, ValueError) as exc:
-                self.sweep_msg = f"讀不到 config：{type(exc).__name__}: {exc}"
-        summary = (f"{name} 手掃結果：direction {r.direction}、zero_offset {r.zero_offset}、限位 {r.min_position}／"
-                   f"{r.max_position}（{len(self.sweep_samples)} 筆）{'（' + ZERO_NOTE + '）' if from_file else ''}") \
-            if r.ok else f"{name} 手掃不可用：{'；'.join(r.errors)}"
-        self._sweep_event("sweep_result", r.ok, summary)
-        self.refresh()
+                r.errors.append(f"讀不到 config：{type(exc).__name__}: {exc}")
+        self.sweep_result = r
 
     def sweep_apply(self) -> None:
         """The operator's 1 s approval: write the proposed slot to config/motors.json (backup, validated, atomic)."""
         j, r = self.sweep_joint, self.sweep_result
-        if self.sweep_recording or j is None or r is None or not r.ok or self.sweep_slots is None:
-            self.sweep_msg = "沒有可寫入的結果：先完成一次手掃"
+        if j is None or r is None or not r.ok or self.sweep_slots is None:
+            self.sweep_msg = "沒有可寫入的結果：先擷取＋端、−端、零位三點"
             self.refresh()
             return
         name, path = slot_joint(j), self.sweep_config_path
@@ -2826,11 +2862,8 @@ class MainWindow(QMainWindow):
             self.oplog.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             with record.open("x", encoding="utf-8") as fh:
                 fh.write(json.dumps({"joint": name, "motor_id": self.sweep_motor_id, "source": self.source.label,
-                                     "first_sign": self.sweep_first,
                                      "config": str(path), "backup": str(backup), "old": old, "new": new,
-                                     "warnings": r.warnings, "plateau": r.plateau, "travel": r.travel,
-                                     "zero_source": self.sweep_zero_source,
-                                     "samples": self.sweep_samples}, ensure_ascii=False) + "\n")
+                                     "warnings": r.warnings, "captures": self.sweep_caps}, ensure_ascii=False) + "\n")
             where = f"紀錄 {record}"
         except OSError as exc:
             where = f"紀錄沒有存成（{type(exc).__name__}: {exc}）"
@@ -2847,36 +2880,33 @@ class MainWindow(QMainWindow):
         mv = s.motors.get(j) if s is not None and j else None
         rp = raw_p(mv) if mv is not None and mv.fresh else None
         hazard = self._sweep_hazard(s, j) if j else None
-        pts = self.sweep_samples
-        r = self.sweep_result
-        if self.sweep_recording:
-            if self.sweep_paused:
-                p.sw_state.set(f"記錄暫停：{self.sweep_paused}", "caution", "warn")
-            else:
-                span = pts[-1][0] - pts[0][0] if len(pts) > 1 else 0.0
-                p.sw_state.set(f"記錄中・{len(pts)} 筆・{span:.0f} 秒", "warning", "warn")
-        elif r is not None:
-            p.sw_state.set("結果可寫入" if self.sweep_slots else "結果不可用",
-                           "neutral" if self.sweep_slots else "danger", None if self.sweep_slots else "cross")
+        caps, r = self.sweep_caps, self.sweep_result
+        if r is None:
+            p.sw_state.set(f"已擷取 {len(caps)}/3", "neutral")
+        elif self.sweep_slots is not None:
+            p.sw_state.set("結果可寫入", "neutral", None)
         else:
-            p.sw_state.set("未記錄", "neutral")
+            p.sw_state.set("結果不可用", "danger", "cross")
         now = f"目前原始 p：{deg(rp)}（{rp:+.4f} rad）" if rp is not None else "目前原始 p：—（沒有新鮮回授）"
-        if pts:
-            lo, hi = min(v for _, v in pts), max(v for _, v in pts)
-            now += f"　｜　這次記錄範圍 {deg(lo)} ～ {deg(hi)}"
         p.sw_now.setText(now)
-        p.sw_start.setEnabled(not self.sweep_recording and rp is not None and hazard is None)
-        p.sw_start.setToolTip(hazard or "")
-        p.sw_finish.setEnabled(self.sweep_recording)
-        p.sw_joint.setEnabled(not self.sweep_recording)
-        for b in p.sw_first.buttons.values():
-            b.setEnabled(not self.sweep_recording)
-        p.sw_first.buttons["+" if self.sweep_first > 0 else "-"].setChecked(True)
+        for key, btn in (("plus", p.sw_plus), ("minus", p.sw_minus), ("zero", p.sw_zero)):
+            btn.setEnabled(j is not None and rp is not None and hazard is None)
+            cap = caps.get(key)
+            text = "—　尚未擷取" if cap is None else f"✓　{cap['p']:+.4f} rad（{deg(cap['p'])}）"
+            if cap is not None and "angle_deg" in cap:
+                text += f"　｜　傾角讀數 {cap['angle_deg']:+.1f}°"
+            p.sw_val[key].setText(text)
+        kind = slot_joint(j).rsplit("_", 1)[-1] if j else ""
+        p.sw_in1_label.setText({"hip": "髖桿", "thigh": "大腿桿", "calf": "小腿桿"}.get(kind, "") + "角度（度）")
+        p.sw_in2_label.setText("大腿桿角度（度）")
+        p.sw_in2_label.setVisible(kind == "calf")
+        p.sw_in2.setVisible(kind == "calf")
+        p.sw_convention.setText(SWEEP_CONVENTION.get(kind, "") + "　機身要放平；量大腿、小腿時髖要垂直。")
         lines = [self.sweep_msg] if self.sweep_msg else []
         if r is not None:
             lines += [f"不可用：{e}" for e in r.errors] + [f"注意：{w}" for w in r.warnings]
-        if hazard and not self.sweep_recording:
-            lines.append(f"不能開始：{hazard}（馬達可能出力，不要用手掃）")
+        if hazard:
+            lines.append(f"不能擷取：{hazard}（馬達可能出力，不要用手掃）")
         p.sw_reason.setText("\n".join(lines))
         p.sw_reason.setVisible(bool(lines))
         diff = []
@@ -2892,7 +2922,7 @@ class MainWindow(QMainWindow):
         p.sw_diff.setText("\n".join(diff))
         p.sw_diff.setVisible(bool(diff))
         p.sw_apply.setVisible(self.sweep_slots is not None)
-        p.sw_apply.setEnabled(self.sweep_slots is not None and not self.sweep_recording)
+        p.sw_apply.setEnabled(self.sweep_slots is not None)
         p.sw_done.setText(self.sweep_done)
         p.sw_done.setVisible(bool(self.sweep_done))
 

@@ -25,7 +25,7 @@
 |---|---|---|
 | `MOTOR_CAN_INTERFACES` | `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12` | 四條腿各走哪個介面。左邊的名字要和 `motors.json` 的 `bus` 相同 |
 | `MOTOR_CAN_INTERFACE` | 空白 | 用上面那一行時必須空白；兩行都有值時 driver 不啟動 |
-| `IMU_CAN_INTERFACE` | 空白 | 空白時 IMU driver 不啟動。IMU 尚未設定 |
+| `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡（2026-10-14 起）。空白時 IMU driver 不啟動 |
 | `MOTOR_TX_POLICY` | `RX_ONLY` | 只接收。要讓馬達出力時由操作員改成 `MOTION`，見 `USER_MANUAL_zh-TW.md` 第 6 節 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | 在同一個網段內互相搜尋 |
@@ -74,7 +74,7 @@ IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
 | IPC 的位址變了（重新取得位址、換網卡） | `sudo systemctl restart dexmart-robot`。不重啟的話電腦看不到任何資料 |
 | 同一個網路上有兩隻機器狗 | 每一隻用不同的 `ROS_DOMAIN_ID`（IPC 改 `robot.env`，電腦改啟動參數），否則兩隻的資料會混在一起 |
 | 換一塊轉接板 | 改 udev 規則裡的序號，步驟見 `USER_MANUAL_zh-TW.md` 4.3 節 |
-| 換一顆馬達或改接線 | 改 `motors.json`（`motor_id`、`bus`），新馬達要重新手掃校準，見 `MOTOR_5_6_SETUP_zh-TW.md`。手掃前先把這個關節從 `config/stand_zero.json` 刪掉（那是舊馬達的站姿讀數） |
+| 換一顆馬達或改接線 | 改 `motors.json`（`motor_id`、`bus`），新馬達要重新做三點校準（＋端、−端、零位），見 `MOTOR_5_6_SETUP_zh-TW.md` 第 5 節 |
 | 在 IPC 上重新安裝 | 原有的 `robot.env`、`motors.json` 和改過序號的 udev 規則會保留。安裝包帶的新預設另存成 `config/motors.json.bundle-<版本>` |
 | 在全新的 IPC 上安裝 | `robot.env` 是預設值（`can_motor`、`can_imu`），要照第 1 節的表改成 `vcan` 那一組，並改 udev 規則裡的序號 |
 | 換一台電腦 | 在新電腦上執行電腦安裝包即可，不用改 IPC |
@@ -145,7 +145,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 | `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等網路位址出現（最多 30 秒），再啟動 ROS 2 的 launch |
 | `dexmart-usb2can@.service` | `/etc/systemd/system/` | 轉接板橋接。插上轉接板時由 udev 規則啟動 `@0` 或 `@1`，不需要手動啟用 |
 | `81-dexmart-usb2can.rules` | `/etc/udev/rules.d/` | 依序號認轉接板，建立 `/dev/dexmart_usb2can0`、`/dev/dexmart_usb2can1` |
-| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`，設定 gs_usb 轉接頭（IMU 用）。`robot.env` 的 `MOTOR_CAN_INTERFACE`、`IMU_CAN_INTERFACE` 都空白時它直接結束；有設定而沒插 gs_usb 轉接頭時才會失敗並反覆重試。兩種情況都不影響馬達 |
+| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`：`IMU_CAN_INTERFACE` 是板載介面（`can0`）時只確認它 up 在 IMU 鮑率；是 gs_usb 角色名時設定 gs_usb 轉接頭。設定的介面不存在時失敗並每 10 秒重試。不影響馬達 |
 | `robot.env` | `/etc/dexmart/` | 上面各服務共用的設定 |
 
 這些檔案的來源都在 `~/robot_dog/deploy/ipc/`，由 `sudo ~/robot_dog/deploy/ipc/install.sh` 安裝。
@@ -169,23 +169,21 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 
 ## 8. IMU 接線
 
-**交付的 IPC 上 IMU 沒有設定，以下是軟體支援的接法，在這台 IPC 現在的配置上沒有驗證過。**
-
 | 項目 | 內容 |
 |---|---|
 | IMU | HI14，CANopen 節點 8，只接收它送出的資料，driver 不對 IMU 送任何訊號 |
 | 鮑率 | 500 kbps。馬達的 SOULDE 轉接板固定 1 Mbps，所以 IMU 不能接在那兩塊板上 |
-| 轉接頭 | 另外一顆 gs_usb 型的 USB-CAN 轉接頭，插在 IPC 的 USB 孔 |
+| 接孔 | IPC 機身上的 CAN 接孔（板載 `can0`，mttcan）。2026-10-14 起 IMU 都插這裡，用公母頭轉接 |
+| 介面設定 | IPC 原廠的 `/etc/rc.local` 開機時把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設，不改名 |
 | 供電 | 7–48 V |
-| 上電順序 | IMU 先上電，再開 IPC 或重啟 `dexmart-can`。`dexmart-can` 靠「聽得到 IMU 資料」認出這顆轉接頭，並把介面命名為 `can_imu` |
 
-接好之後：
+設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-robot`（會放掉力矩）。
 
-1. 在 `/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can_imu`。
-2. `sudo systemctl restart dexmart-can dexmart-robot`（會放掉力矩）。
-3. `ip -br link show can_imu` 應該是 UP；GUI 的 IMU 頁應該有資料，頻率 50 Hz。
+檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 
-2026-10-08 在這台 IPC 上用兩顆 gs_usb 轉接頭（一顆馬達、一顆 IMU）實際跑過，`/imu/data` 是 50 Hz。改成 SOULDE 轉接板接馬達之後，「SOULDE 接馬達＋gs_usb 接 IMU」這個組合只做過離線測試。IMU 的安裝方向沒有驗證，GUI 標示「軸向暫定」。
+2026-10-14 在 AAEON IPC 上實測（硬體）：四個 TPDO 各 100 Hz、錯誤 0，`/imu/data` 50 Hz，`can0` 送出計數 0（`docs/evidence/2026-10-14_hi14_tpdo_on_aaeon_onboard_can0.candump.log`）。IPC 重開機後 IMU 也有資料（同日，`/imu/data` 50 Hz）。IMU 的安裝方向沒有驗證，GUI 標示「軸向暫定」。
+
+舊接法（gs_usb 轉接頭、介面命名為 `can_imu`）軟體仍支援，但交付的 IPC 不用。
 
 ## 9. 從頭重建一台 IPC
 

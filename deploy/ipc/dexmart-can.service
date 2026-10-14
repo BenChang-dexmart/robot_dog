@@ -1,6 +1,7 @@
 [Unit]
 Description=DEXMART CAN interfaces (bitrate and up; no frames sent)
 After=systemd-udev-settle.service
+After=rc-local.service
 Wants=systemd-udev-settle.service
 
 [Service]
@@ -9,7 +10,7 @@ RemainAfterExit=yes
 EnvironmentFile=/etc/dexmart/robot.env
 # root-owned copy (install.sh): aaeon must not be able to edit what root runs
 ExecStart=/usr/local/sbin/dexmart-can-setup
-# a failed setup leaves every adapter down, so a retry disturbs no running bus; late adapters or IMU are picked up
+# a failed setup leaves the interfaces it was configuring down, so a retry disturbs no running bus; late adapters or IMU are picked up
 Restart=on-failure
 RestartSec=10
 
