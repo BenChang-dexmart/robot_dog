@@ -1,6 +1,6 @@
 # DEXMART 四足機器人軟體：環境設定總表
 
-版本：2026-10-14
+版本：2026-10-16
 
 本文把「哪個設定在哪裡、交付時的值是什麼、換環境時要改什麼」集中在一處。安裝步驟與操作方式見 `USER_MANUAL_zh-TW.md`；本文只列設定。
 
@@ -15,10 +15,10 @@
 | 軟體位置 | `/home/aaeon/robot_dog` | `robot.env` 的 `DEXMART_ROOT` |
 | driver 設定檔 | `/etc/dexmart/robot.env` | 見下表 |
 | 關節設定檔 | `/home/aaeon/robot_dog/config/motors.json` | 見 `USER_MANUAL_zh-TW.md` 第 7 節 |
-| 開機自動啟動的服務 | `dexmart-robot`（driver）、`dexmart-usb2can@0`、`dexmart-usb2can@1`（轉接板橋接）、`dexmart-can`（確認 IMU 的 `can0`；用 gs_usb 轉接頭時設定轉接頭） | systemd |
+| 開機自動啟動的服務 | `dexmart-robot`（driver）、`dexmart-usb2can@0`、`dexmart-usb2can@1`（轉接板橋接）、`dexmart-can`（確認 IMU 的 `can0`） | systemd |
 | 轉接板規則 | `/etc/udev/rules.d/81-dexmart-usb2can.rules` | 內含兩塊板的序號 |
-| Wi-Fi 轉接器 | NetGear A6210（2.4／5 GHz，2026-10-14 插著的這顆）；也裝了 TP-Link TL-WN823N（只支援 2.4 GHz）的驅動。兩個驅動都是另外編譯的模組 | 見第 3 節 |
-| USB 集線器 | Genesys USB 3 集線器（`05e3:0610`／`05e3:0626`，4 孔）：1、2 孔插兩塊轉接板（不分順序，udev 用序號認），4 孔插 Wi-Fi。3 孔故障（核心紀錄 `error -32`／`-71`、`unable to enumerate`），已用絕緣膠帶封住 | 硬體 |
+| Wi-Fi 轉接器 | NetGear A6210（2.4／5 GHz），驅動是另外編譯的模組 | 見第 3 節 |
+| USB 集線器 | Genesys USB 3 集線器（`05e3:0610`／`05e3:0626`，4 孔）：1、2 孔插兩塊轉接板（不分順序，udev 用序號認），4 孔插 Wi-Fi。3 孔故障，已用絕緣膠帶封住 | 硬體 |
 
 **`/etc/dexmart/robot.env` 交付時的內容：**
 
@@ -26,7 +26,7 @@
 |---|---|---|
 | `MOTOR_CAN_INTERFACES` | `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12` | 四條腿各走哪個介面。左邊的名字要和 `motors.json` 的 `bus` 相同 |
 | `MOTOR_CAN_INTERFACE` | 空白 | 用上面那一行時必須空白；兩行都有值時 driver 不啟動 |
-| `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡（2026-10-14 起）。空白時 IMU driver 不啟動 |
+| `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡。空白時 IMU driver 不啟動 |
 | `MOTOR_TX_POLICY` | `FD_ONLY` | 只送「退出馬達模式」（FD）：GUI 能安全輪詢、看到關節角度，馬達不會出力。要讓馬達出力時由操作員改成 `MOTION`；完全不送用 `RX_ONLY`。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
 | `MOTOR_CAN_BITRATE`、`IMU_CAN_BITRATE` | `1000000`、`500000` | 馬達與 IMU 的鮑率 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦相同 |
@@ -53,7 +53,7 @@
 | `ROS_DOMAIN_ID` | `78` | 啟動指令的第一個參數，例如 `dexmart_gui.sh 78` |
 | 搜尋範圍 | `SUBNET` | 啟動程式內建，不用設 |
 
-電腦上的 ROS 2 版本可以和 IPC 不同（Humble、Jazzy、Lyrical 之間互通測過，見 `USER_MANUAL_zh-TW.md` 第 10 節）。電腦不接任何 CAN 轉接頭。
+電腦上的 ROS 2 版本可以和 IPC 不同。電腦不接任何 CAN 轉接頭。
 
 ## 3. 網路
 
@@ -102,7 +102,7 @@ ping -c 3 <IPC 位址>                          # 網路通不通
 
 ## 6. IPC 的版本與已安裝套件
 
-以下在交付的 IPC 上讀到（2026-10-13）。
+以下在交付的 IPC 上讀到。
 
 | 項目 | 版本 |
 |---|---|
@@ -112,23 +112,9 @@ ping -c 3 <IPC 位址>                          # 網路通不通
 | Python | 3.10.12 |
 | ROS 2 | Humble（`ros-humble-ros-base` 0.10.0），DDS 是 Fast DDS（`rmw_fastrtps_cpp`） |
 
-**安裝包裝上去的系統套件（apt）：** `ros-humble-ros-base`、`python3-colcon-common-extensions`、`python3-pip`、`build-essential`、`cmake`、`can-utils`，以及它們的相依套件。這台 IPC 上 `ros-humble-*` 共 191 個。
+**套件清單：** 安裝包內每一個套件的名稱與版本在交付資料夾的 `*.MANIFEST.txt`，主要套件見報告《軟體套件清單與系統架構說明》。
 
-**Python 套件（pip，裝在使用者目錄）：**
-
-| 套件 | 版本 |
-|---|---|
-| `python-can` | 4.6.1 |
-| `gs-usb` | 0.3.1 |
-| `pyusb` | 1.3.1 |
-| `pytest` | 8.4.2 |
-| `exceptiongroup` | 1.3.1 |
-| `tomli` | 2.4.1 |
-| `packaging` | 26.3 |
-| `pluggy` | 1.6.0 |
-| `typing_extensions` | 4.16.0 |
-
-**另外編譯的 kernel 模組**（在 `/lib/modules/5.15.148-tegra/updates/`，kernel 升級後會失效）：`rtl8xxxu.ko`（TP-Link Wi-Fi）、`mt76/`（NetGear Wi-Fi）、`gs_usb.ko`（gs_usb 轉接頭）。`gs_usb.ko` 的原始碼在安裝包裡，安裝時自動編譯；兩個 Wi-Fi 模組不在安裝包裡。
+**另外編譯的 kernel 模組**（在 `/lib/modules/5.15.148-tegra/updates/`，kernel 升級後會失效）：`mt76/`（Wi-Fi 轉接器）、`gs_usb.ko`。`gs_usb.ko` 的原始碼在安裝包裡，安裝時自動編譯；Wi-Fi 模組不在安裝包裡。
 
 **完整清單怎麼查：**
 
@@ -147,7 +133,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 | `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等 Wi-Fi 或有線網路拿到 IPv4 位址（最多 120 秒），再啟動 ROS 2 的 launch。`docker0`、橋接（`l4tbr0` 等）、CAN、`vcan` 不算。逾時仍會啟動，但其他電腦看不到節點，要重啟 driver。`robot.env` 可設 `DEXMART_NET_WAIT_S`（秒數）與 `DEXMART_NET_IF`（只等這個介面）。log：`network address on wlan0 after N s` 是正常；`no network address after 120 s, starting anyway` 要重啟 |
 | `dexmart-usb2can@.service` | `/etc/systemd/system/` | 轉接板橋接。插上轉接板時由 udev 規則啟動 `@0` 或 `@1`，不需要手動啟用 |
 | `81-dexmart-usb2can.rules` | `/etc/udev/rules.d/` | 依序號認轉接板，建立 `/dev/dexmart_usb2can0`、`/dev/dexmart_usb2can1` |
-| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`：`IMU_CAN_INTERFACE` 是板載介面（`can0`）時只確認它 up 在 IMU 鮑率；是 gs_usb 角色名時設定 gs_usb 轉接頭。設定的介面不存在時失敗並每 10 秒重試。不影響馬達 |
+| `dexmart-can.service` | `/etc/systemd/system/` | 執行 `/usr/local/sbin/dexmart-can-setup`：確認 `IMU_CAN_INTERFACE`（`can0`）up 在 IMU 鮑率。設定的介面不存在時失敗並每 10 秒重試。不影響馬達 |
 | `robot.env` | `/etc/dexmart/` | 上面各服務共用的設定 |
 
 這些檔案的來源都在 `~/robot_dog/deploy/ipc/`，由 `sudo ~/robot_dog/deploy/ipc/install.sh` 安裝。
@@ -175,23 +161,21 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 |---|---|
 | IMU | HI14，CANopen 節點 8，只接收它送出的資料，driver 不對 IMU 送任何訊號 |
 | 鮑率 | 500 kbps。馬達的 SOULDE 轉接板固定 1 Mbps，所以 IMU 不能接在那兩塊板上 |
-| 接孔 | IPC 機身上的 CAN 接孔（板載 `can0`，mttcan）。2026-10-14 起 IMU 都插這裡，用公母頭轉接 |
-| 介面設定 | IPC 原廠的 `/etc/rc.local` 開機時把 `can0` 設成 500 kbps（同時開了 CAN FD，資料段 2 Mbps；HI14 送的是一般 CAN 幀，IPC 只收不送，不受影響）。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設，不改名 |
+| 接孔 | IPC 機身上的 CAN 接孔（板載 `can0`，mttcan），用公母頭轉接 |
+| 介面設定 | IPC 開機時由原廠設定把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設 |
 | 供電 | 7–48 V |
 
 設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-robot`（會放掉力矩）。
 
 檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 
-2026-10-14 在 AAEON IPC 上實測（硬體）：四個 TPDO 各 100 Hz、錯誤 0，`/imu/data` 50 Hz，`can0` 送出計數 0（`docs/evidence/2026-10-14_hi14_tpdo_on_aaeon_onboard_can0.candump.log`）。IPC 重開機後 IMU 也有資料（同日，`/imu/data` 50 Hz）。IMU 的安裝方向沒有驗證，GUI 標示「軸向暫定」。
-
-舊接法（gs_usb 轉接頭、介面命名為 `can_imu`）軟體仍支援，但交付的 IPC 不用。
+安裝方向：`/imu/data` 的 x 朝狗的前方、y 朝左、z 朝上。
 
 ## 9. 從頭重建一台 IPC
 
 1. 系統：AAEON 出廠的 JetPack 6.2.1（Ubuntu 22.04，kernel `5.15.148-tegra`）。不要 `apt upgrade`。
 2. 把 `dexmart-ipc-<版本>.run` 複製到 IPC，執行 `bash dexmart-ipc-<版本>.run`。它會安裝第 6 節的套件、建置軟體、安裝第 7 節的服務。不需要網路。
-3. 照第 1 節改 `/etc/dexmart/robot.env`（範本的預設值是給 gs_usb 轉接頭用的；交付的 IPC 用板載 `can0` 與四條 `vcan`）。
+3. 照第 1 節改 `/etc/dexmart/robot.env`（範本的預設值不符合這台 IPC；交付的 IPC 用板載 `can0` 與四條 `vcan`）。
 4. 轉接板不是原本那兩塊時，改 udev 規則裡的序號（`USER_MANUAL_zh-TW.md` 4.3 節）。
-5. Wi-Fi：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得重新編譯 `rtl8xxxu`（TP-Link）或 `mt76x2u`（NetGear），或改用系統內建支援的網卡或網路線。
+5. Wi-Fi：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得重新編譯 `mt76x2u`（NetGear A6210），或改用系統內建支援的網卡或網路線。
 6. 重開機，用第 5 節的指令檢查。

@@ -1,12 +1,12 @@
 # DEXMART 四足機器人軟體：安裝與操作說明書
 
-版本：2026-10-14（安裝包版本見檔名與安裝後的 `INSTALL_REPORT.txt`）
+版本：2026-10-16
 
 各項設定的位置與交付時的值、IPC 的版本與套件清單、開機自動啟動、IMU 接線，集中寫在 `ENVIRONMENT_zh-TW.md`。
 
 本文給第一次接觸這套軟體的人看。讀完應該能做到：把軟體裝到 IPC 和電腦上、開啟操作介面、讓一個關節轉動、遇到問題知道先看哪裡。
 
-每一項的驗證狀態寫在 [第 10 節](#10-驗證狀態)。沒有在實機驗證過的項目，本文不會寫成「可以用」。
+交付前的驗證結果在交付資料夾的 `VERIFICATION_zh-TW.txt`。沒有在實機驗證過的項目，本文不會寫成「可以用」。
 
 ---
 
@@ -31,11 +31,12 @@
 | `dexmart-ipc-<版本>.run` | driver、ROS 2 Humble、USB CAN 驅動、開機自動啟動 | IPC |
 | `dexmart-linux-<版本>/` | 電腦安裝包 `dexmart-pc-<版本>.run`、`README_zh-TW.txt` | Ubuntu 電腦 |
 | `dexmart-windows-<版本>/` | 同一個電腦安裝包，加上 `1_setup.bat`、`2_start_gui.bat`、`3_start_gui_mock.bat`、`README_zh-TW.txt` | Windows 11 電腦 |
-| `*.MANIFEST.txt` | 安裝包內全部套件與版本 | 參考用 |
+| `*.MANIFEST.txt` | 安裝包內全部套件與版本（也可以用 `bash dexmart-*.run --list` 列出）。主要套件見報告《軟體套件清單與系統架構說明》 | 參考用 |
 | `*.run.sha256` | 檢查檔案有沒有損壞：`sha256sum -c <檔名>.run.sha256` | 參考用 |
 | `VERIFICATION_zh-TW.txt` | 本版安裝包交付前的驗證結果（實機、離線分開列） | 參考用 |
 | 本說明書 | 安裝後也在 `~/robot_dog/docs/manual/` | |
 | 維修用工具 | 舊版 ROS GUI（`can_control/ros2/gui.py`）、`can_control/mit_panel.py`、`can_control/node6_cli.py`。**一般操作只用新 GUI**；這些只給維修人員排查用，不在本說明書的操作步驟內 | 安裝包內（`~/robot_dog/can_control/`） |
+| Dexmart HMI（mit_hmi） | 直接連接馬達驅動器的維修工具：讀寫驅動器參數、修改馬達 ID。用法見交付資料夾最上層的 `README_zh-TW.txt` | 交付資料夾 `2_馬達工具_mit_hmi/`，在 Linux 或 Windows 電腦上執行 |
 
 需不需要網路：
 
@@ -49,12 +50,12 @@
 
 | 項目 | 需求 |
 |---|---|
-| 機型 | NVIDIA Jetson。這隻機器狗用 AAEON BOXER-8652AI；軟體也在 Orin NX 16GB 上裝過（那台是第二隻機器狗的 IPC，不在這次交付內） |
+| 機型 | NVIDIA Jetson。這隻機器狗用 AAEON BOXER-8652AI |
 | 系統 | L4T R36.4.4（JetPack 6.2.1）、Ubuntu 22.04、kernel `5.15.148-tegra` |
 | 磁碟 | 家目錄至少 4 GB 可用（複製安裝包之前） |
 | CAN（馬達） | SOULDE USB2CAN 轉接板 2 顆，序號已寫在 IPC 的 udev 規則裡（見 4.3）。不需要另外的 gs_usb 轉接頭 |
 | CAN（IMU） | IPC 板載 CAN 接孔 `can0`，500 kbps（見 4.3） |
-| Wi-Fi | 一顆 USB Wi-Fi 轉接器（2026-10-14 是 NetGear A6210，2.4／5 GHz；也支援 TP-Link TL-WN823N，只有 2.4 GHz），見 4.5 |
+| Wi-Fi | USB Wi-Fi 轉接器 NetGear A6210（2.4／5 GHz），見 4.5 |
 | USB 集線器 | 兩塊轉接板和 Wi-Fi 轉接器經同一個 Genesys USB 集線器（4 孔）接到 IPC：1、2 孔插轉接板（哪塊插哪孔都可以，系統用序號認板子），4 孔插 Wi-Fi。**3 孔故障，已用絕緣膠帶封住，不要使用** |
 
 kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
@@ -73,7 +74,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 - 電腦和 IPC 接在同一個網段（同一台交換器或同一個 Wi-Fi）。
 - 網路要允許多播（multicast）。有些公司網路會擋多播：這時 `ping` 會通，GUI 仍找不到 driver。補救方法是改用一台小型專用路由器，見 [4.5 節](#45-ipc-連上客戶的-wi-fi)。
-- 本說明書只寫 Wi-Fi 的連線方式。Wi-Fi 延遲對出力的影響還沒有長時間量過，見 [第 10 節](#10-驗證狀態)。
+- 本說明書只寫 Wi-Fi 的連線方式。Wi-Fi 延遲對出力的影響還沒有長時間量過。
 
 ## 4. 安裝
 
@@ -93,7 +94,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 5. 結束時看到 `RESULT: PASS` 才算成功。報告存在 `~/robot_dog/INSTALL_REPORT.txt`。
 6. 檢查 `/etc/dexmart/robot.env`（見 4.3），然後重新開機。
 
-安裝包做的事：安裝 ROS 2 與相依套件、安裝 Python 套件、把軟體放到 `~/robot_dog`、建置、安裝 `gs_usb` 驅動（給 gs_usb 轉接頭用，交付的 IPC 用板載 `can0`，用不到；已安裝時不重做）、設定開機自動啟動、執行自我檢查。它**不會啟動 driver，也不會送任何 CAN 訊號**。
+安裝包做的事：安裝 ROS 2 與相依套件、安裝 Python 套件、把軟體放到 `~/robot_dog`、建置、安裝 USB CAN 驅動（`gs_usb`）、設定開機自動啟動、執行自我檢查。它**不會啟動 driver，也不會送任何 CAN 訊號**。
 
 如果 `~/robot_dog` 已經存在：
 - 舊的資料夾會改名成 `~/robot_dog.prev-<日期時間>` 保留。
@@ -174,7 +175,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
    ```
 6. 確認 `ls -l /dev/dexmart_usb2can*` 有對應的裝置，然後啟動 driver：`sudo systemctl start dexmart-robot`。
 
-**IMU**：HI14 接在 IPC 機身上的 CAN 接孔（板載 `can0`，2026-10-14 起），以後都插這個接孔。`IMU_CAN_INTERFACE=can0`。`can0` 由 IPC 原廠開機設定（`/etc/rc.local`）設成 500 kbps；`dexmart-can` 只在它沒 up 或鮑率不對時重設成 `IMU_CAN_BITRATE`，不改名。IMU 只接收，driver 不從 `can0` 送任何訊框。
+**IMU**：HI14 接在 IPC 機身上的 CAN 接孔（板載 `can0`），`IMU_CAN_INTERFACE=can0`，500 kbps。`dexmart-can` 只在 `can0` 沒 up 或鮑率不對時重設成 `IMU_CAN_BITRATE`。IMU 只接收，driver 不從 `can0` 送任何訊框。
 
 **`/etc/dexmart/robot.env`**：driver 的設定。交付的 IPC 已經設定好，不用改。只有在全新的系統上重新安裝時才需要改：安裝包的預設值是 `MOTOR_CAN_INTERFACE=can_motor`、`IMU_CAN_INTERFACE=can_imu`，不符合這台 IPC（見下表）。
 
@@ -212,12 +213,7 @@ IMU_CAN_INTERFACE=can0
 
 ### 4.5 IPC 連上客戶的 Wi-Fi
 
-交付的 IPC 只用 Wi-Fi 連網（USB Wi-Fi 轉接器）。IPC 上裝了兩種轉接器的驅動：
-
-| 轉接器 | 驅動 | 頻段 |
-|---|---|---|
-| NetGear A6210（2026-10-14 插在 IPC 上的這顆） | `mt76x2u` | 2.4 GHz 和 5 GHz |
-| TP-Link TL-WN823N | `rtl8xxxu` | **只有 2.4 GHz**，路由器要有 2.4 GHz 的網路 |
+交付的 IPC 只用 Wi-Fi 連網：USB Wi-Fi 轉接器 NetGear A6210（驅動 `mt76x2u`，2.4 GHz 和 5 GHz）。
 
 - 只插**一顆** Wi-Fi 轉接器。
 - 開機前就插好。開機後才插，driver 可能已經啟動、看不到網路（見本節最後）。
@@ -248,7 +244,7 @@ sudo systemctl restart dexmart-robot
 
 重啟時馬達會放掉力矩。先確認沒有關節在撐重量。
 
-**建議用一台小型專用路由器，放在機器狗附近。** 訊號弱時延遲會忽大忽小，超過 0.35 秒時，driver 預設會保持該關節位置、不放力（見第 8 節第 2 點）。 很多機構的網路會擋多播。擋掉時 `ping` 仍然會通，但 GUI 找不到 driver（見 [第 9 節](#9-故障排除)）。用專用路由器時，電腦和 IPC 都接在它上面即可。
+**建議用一台小型專用路由器，放在機器狗附近。** 訊號弱時延遲會忽大忽小，超過 0.35 秒時，driver 預設會保持該關節位置、不放力（見第 8 節第 2 點）。很多機構的網路會擋多播。擋掉時 `ping` 仍然會通，但 GUI 找不到 driver（見 [第 9 節](#9-故障排除)）。用專用路由器時，電腦和 IPC 都接在它上面即可。
 
 ## 5. 日常操作
 
@@ -275,7 +271,7 @@ sudo systemctl restart dexmart-robot
 
 ![主畫面](img/01_main_preview.png)
 
-本說明書的截圖都是 2026-10-14 的模擬畫面（`MOCK`）。
+本說明書的截圖都是模擬畫面（`MOCK`）。
 
 | 位置 | 內容 |
 |---|---|
@@ -336,7 +332,7 @@ sudo systemctl restart dexmart-robot
 
 ![IMU 頁](img/05_imu.png)
 
-顯示姿態（roll／pitch／yaw）、角速度、線加速度的數值與 10 秒曲線。畫面標示「軸向暫定」：IMU 的安裝方向尚未驗證，軸的順序與正負號是假設值。
+顯示姿態（roll／pitch／yaw）、角速度、線加速度的數值與 10 秒曲線。IMU 的安裝方向：x 朝狗的前方、y 朝左、z 朝上。
 
 IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁沒有資料」檢查。
 
@@ -403,7 +399,7 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 - 多匯流排設定（`MOTOR_CAN_INTERFACES`）時，有 `motor_id` 而 `bus` 是 `null` 的 slot，driver 會拒絕啟動，journal 出現 `has motor_id … but no bus`。
 - 單一匯流排設定（`MOTOR_CAN_INTERFACE`）時，`bus` 為 `null` 可以使用，所有關節走同一條匯流排。
 
-馬達的 CAN ID 要和這個檔案裡該關節的 `motor_id` 相同。ID 不同時，把 `motor_id` 改成馬達實際的 ID（全部匯流排的 `motor_id` 不可重複），然後重啟 driver。本交付沒有附修改馬達 ID 的工具。
+馬達的 CAN ID 要和這個檔案裡該關節的 `motor_id` 相同。ID 不同時，把 `motor_id` 改成馬達實際的 ID（全部匯流排的 `motor_id` 不可重複），然後重啟 driver。要改馬達本身的 ID，用 Dexmart HMI（交付資料夾 `2_馬達工具_mit_hmi/`），改完再更新這裡的 `motor_id`。
 
 重要：
 - **IPC 上的那一份才是 driver 實際使用的。** 電腦上的那一份只用來顯示。兩份要保持相同。
@@ -427,19 +423,10 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 | 現象 | 先檢查 |
 |---|---|
 | GUI 顯示沒有資料、找不到 driver | (1) 兩台是否在同一個網段：互相 `ping`。(2) `ROS_DOMAIN_ID` 是否相同。(3) driver 是否在執行：IPC 上 `systemctl status dexmart-robot`。(4) 網路是否擋多播：`ping` 通但 GUI 仍找不到時，多半是這個。改用小型專用路由器（見 4.5）。(5) driver 啟動時 IPC 還沒有位址（log 有 `no network address after 120 s`，見 4.5）：`sudo systemctl restart dexmart-robot`（會放掉力矩） |
-| 電腦上 `ros2 node list` 看不到 IPC 的節點，`ros2 param get` 回 `Node not found` | 電腦是 ROS 2 Lyrical、IPC 是 Humble 時會這樣（2026-10-14 實測；推測是兩個版本的節點資訊格式不同，未證實）。topic 和 service 正常，GUI 不受影響。改用 `ros2 topic list`、`ros2 topic echo --once /motor_status`，或 SSH 到 IPC 上查。IPC log 裡的 `sequence size exceeds remaining buffer` 在電腦加入或離開時出現，應該是同一個原因 |
 | 看得到 IMU，看不到關節角度 | 沒有在運轉的馬達不會主動回報，這是正常的。`FD_ONLY` 下按「診斷」頁的「開始安全輪詢」（會放掉力矩）；`RX_ONLY` 下看不到 |
 | IMU 頁沒有資料 | (1) IMU 線是否插在 IPC 板載 CAN 接孔。(2) `/etc/dexmart/robot.env` 的 `IMU_CAN_INTERFACE` 是否為 `can0`。(3) IPC 上 `ip -details link show can0`：要 UP、`bitrate 500000`。(4) `candump can0` 看得到 `188`、`288`、`388`、`488`。見 4.3 |
 | 按出力後被拒絕 | 看下方命令回覆的文字。常見原因：模式不是 `MOTION`、關節設定不完整、軟體急停鎖住中 |
-| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值（結束碼 2）；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …` 是在等待介面，不是失敗。log 出現 `socketcan backend refused`（沒有送訊防護測試的通過紀錄，或程式改過）：在 IPC 執行 `cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，通過後 `sudo systemctl restart dexmart-robot` |
-| 命令回覆顯示 `motor fault is latched` | 這顆馬達回報過故障，driver 會鎖住它直到 driver 重啟。先排除原因（電壓、溫度、接線），把腿支撐好，再 `sudo systemctl restart dexmart-robot`。重啟會放掉所有關節的力矩 |
-| log 出現 `waiting for CAN interface vcan11, vcan12`（名字依實際缺的介面） | 有一塊轉接板沒有被偵測到，而 driver 要等所有匯流排都在才會連線，所以四條腿都連不上。(1) `ls -l /dev/dexmart_usb2can*` 看哪一塊缺。(2) 轉接板是否插好、USB 線是否正常。(3) `systemctl status dexmart-usb2can@1` 與 `journalctl -u dexmart-usb2can@1 -n 20` 看原因（`@1` 換成缺的板號）。(4) 序號是否和規則檔相符（見 4.3） |
-| 一整條腿 OFFLINE，另一條腿的 `vcan` 有流量 | 這條腿的線接到了另一塊轉接板的通道。依 4.3 的對應表檢查接線。馬達如果回應在另一條匯流排上，它會被當成未分配的馬達，不會出現在這條腿的 slot |
-| 轉接板的服務在執行，但 `vcan` 沒有流量 | 先看 `ip -details link show vcan01`（或其他 `vcan`）是否存在；再看 `journalctl -u dexmart-usb2can@N -n 20` |
-| `ip -details link show can0` 的狀態是 `ERROR-PASSIVE` 或 `BUS-OFF` | 檢查 IMU 的接線與 IMU 是否上電。IMU 500 kbps，不能和馬達接在同一條線上 |
-| GUI 視窗開不起來 | 終端機上的錯誤訊息。先試 `dexmart_gui.sh --mock` 確認是不是網路問題 |
-| 3D 畫面沒出現 | GUI 會改用沒有 3D 的畫面並顯示原因，其他功能仍可使用 |
-| 安裝時顯示 checksum mismatch | 檔案複製時損壞，重新複製 `.run` 檔 |
+| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …`：有一塊轉接板沒有被偵測到，用 `ls -l /dev/dexmart_usb2can*` 看缺哪一塊，再檢查 USB 線與序號（見 4.3）。log 出現 `socketcan backend refused`：在 IPC 執行 `cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，通過後 `sudo systemctl restart dexmart-robot` |
 
 ![driver 離線時的畫面](img/07_offline.png)
 
@@ -456,86 +443,3 @@ ip -br addr                           # IPC 的位址（Wi-Fi 見 4.5）
 sudo systemctl restart dexmart-robot  # 重啟 driver（馬達會放掉力矩）
 sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟動
 ```
-
-## 10. 驗證狀態
-
-三種類別分開列：**實機**（在真的硬體上執行過）、**離線**（模擬或沙箱，不是硬體驗證）、**未驗證**。
-
-| 項目 | 狀態 |
-|---|---|
-| IPC 上 driver 建置、IMU 50 Hz、馬達回授（`FD_ONLY`） | 實機，2026-10-08，AAEON 那一台 |
-| 電腦安裝包在 Ubuntu 22.04 上離線安裝 | 離線：無網路的 Ubuntu 22.04 沙箱，2026-10-10。安裝完成、整套離線測試 669 項通過、GUI 模擬模式可啟動。沒有在實體電腦上裝過。本版安裝包在沙箱的結果見 `VERIFICATION_zh-TW.txt` |
-| IPC 安裝包 | 實機，2026-10-13：安裝包 `4c0a127` 在交付的 IPC 上執行，`RESULT: PASS`（安裝程式內的離線測試 645 項通過、11 項略過）。本版安裝包（2026-10-14）在交付的 IPC 上的安裝結果，見交付資料夾的 `VERIFICATION_zh-TW.txt` |安裝 |
-| 精簡後的 GUI（關節／IMU／進階） | 離線：模擬機器狗 |
-| 線上安裝，Ubuntu 24.04（Jazzy） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`；和 Humble 的模擬 driver 互通（topic、急停、Enable／Disable）。未在實體電腦安裝 |
-| 線上安裝，Ubuntu 26.04（Lyrical） | 離線沙箱＋網路，2026-10-11：`RESULT: PASS`。GUI 套件用 apt（`python3-pyside6.*`、`python3-vtk9`）。未在實體電腦用安裝包安裝 |
-| 電腦安裝包裝在 Windows 11 WSL2（Ubuntu 22.04.5） | 人工觀察，2026-10-11，一台筆電：`RESULT: PASS`；GUI 模擬模式可顯示（做了 `Win + ↑` 和 `wsl --update` 之後；未分辨哪一項必要）；模擬 driver 的 topic 在兩個方向都經區網收到。GUI 連 IPC、service 呼叫未驗證 |
-| 電腦上的 GUI 經網路控制 IPC 上的 driver | 實機，2026-10-13，Wi-Fi：電腦（ROS 2 Lyrical）看得到 IPC（Humble）的 topic，`FD_ONLY` 下呼叫搜尋馬達有回覆。當時接的是桌上的測試馬達，不是機器狗 |
-| 用 GUI 讓 IPC 上的馬達出力（`MOTION`） | 人工觀察，2026-10-13：桌上一顆測試馬達經 GUI、IPC、SOULDE 轉接板轉動，沒有留下匯流排紀錄。機器狗上的馬達、多顆同時出力：未驗證 |
-| Wi-Fi 下出力的延遲 | 未驗證（只量過 ping，見下面 Wi-Fi 一列） |
-| IMU 軸向 | 未驗證（畫面標示「暫定」） |
-| SOULDE USB2CAN 轉接板（兩塊，`vcan` 橋接） | 實機，2026-10-13，桌上：測試馬達逐一接到兩塊板的四個通道，`FD_ONLY` 下搜尋都得到回授。裝在機器狗上、一條腿三顆馬達同時通訊：未驗證 |
-| IPC 的 Wi-Fi 連線（NetGear A6210，5 GHz） | 實機，2026-10-14，Dexmart 的網路：訊號 −61 dBm，IPC 對電腦 20 個 ping 沒有掉包，延遲平均 4.5 ms、最大 15 ms。沒有在客戶網路上測過，也沒有長時間測過 |
-| IPC 的 Wi-Fi 連線（TP-Link TL-WN823N，2.4 GHz） | 實機，2026-10-13，Dexmart 的網路：連得上；訊號 −84 dBm 時 10 秒內 200 個 ping 沒有掉包，延遲平均 10 ms、最大 177 ms。沒有在客戶網路上測過，也沒有長時間測過 |
-| Windows 電腦 | 尚未提供 |
-
-## 11. 套件列表
-
-完整清單（含所有相依套件與版本）在隨安裝包附上的 `MANIFEST.txt`，也可以用 `bash dexmart-*.run --list` 列出。2026-10-14 的 IPC 包共 523 個系統套件，電腦包共 571 個。下面是直接指定安裝的套件。
-
-### 11.1 IPC（Ubuntu 22.04 arm64）
-
-系統套件（apt）：
-
-| 套件 | 版本 | 用途 |
-|---|---|---|
-| `ros-humble-ros-base` | 0.10.0-1jammy.20260916.125240 | ROS 2 Humble |
-| `python3-colcon-common-extensions` | 0.3.0-100 | 建置工具 |
-| `python3-pip` | 22.0.2+dfsg-1ubuntu0.7 | Python 套件安裝 |
-| `build-essential` | 12.9ubuntu3 | 編譯器 |
-| `cmake` | 3.22.1-1ubuntu1.22.04.2 | 建置工具 |
-| `can-utils` | 2020.11.0-1 | CAN 檢查工具（`candump` 等） |
-
-Python 套件（pip，裝在使用者目錄；2026-10-14 在交付的 IPC 上用 `pip list` 讀到）：
-
-| 套件 | 版本 |
-|---|---|
-| `python-can` | 4.6.1 |
-| `gs-usb` | 0.3.1 |
-| `pyusb` | 1.3.1 |
-| `packaging` | 26.3 |
-| `typing_extensions` | 4.16.0 |
-| `pytest` | 8.4.2 |
-| `pluggy` | 1.6.0 |
-| `exceptiongroup` | 1.3.1 |
-| `tomli` | 2.4.1 |
-
-系統內建的 Python 套件（Ubuntu 22.04 apt）：`numpy` 1.21.5、`PyYAML` 5.4.1、`pyserial` 3.5、`wrapt` 1.13.3、`iniconfig` 1.1.1、`Pygments` 2.11.2。
-
-kernel 模組：`gs_usb`，原始碼取自 Linux v5.15.148，安裝時在 IPC 上編譯。
-
-### 11.2 電腦（Ubuntu 22.04 x86_64）
-
-系統套件（apt）：
-
-| 套件 | 版本 | 用途 |
-|---|---|---|
-| `ros-humble-ros-base` | 0.10.0-1jammy.20260908.101203 | ROS 2 Humble |
-| `python3-colcon-common-extensions` | 0.3.0-100 | 建置工具 |
-| `python3-pip` | 22.0.2+dfsg-1ubuntu0.7 | Python 套件安裝 |
-| `build-essential` | 12.9ubuntu3 | 編譯器 |
-| `cmake` | 3.22.1-1ubuntu1.22.04.2 | 建置工具 |
-| `libxcb-cursor0` 等 9 個 `libxcb*`、`libxkbcommon-x11-0` | 見 `MANIFEST.txt` | Qt 視窗系統 |
-| `libegl1`、`libgl1`、`libopengl0`、`libxrender1` | 1.4.0-1 等 | OpenGL（3D 畫面） |
-| `libfontconfig1`、`libdbus-1-3` | 見 `MANIFEST.txt` | Qt 執行時需要 |
-| `fonts-noto-cjk` | 1:20220127+repack1-1 | 中文字型 |
-
-Python 套件（pip）：IPC 的 12 個全部，再加上：
-
-| 套件 | 版本 | 說明 |
-|---|---|---|
-| `PySide6-Essentials` | 6.9.3 | GUI 框架。固定在這一版：6.12.0 在 Ubuntu 22.04 上測試時會當掉 |
-| `shiboken6` | 6.9.3 | PySide6 的相依套件 |
-| `vtk` | 9.5.2 | 3D 畫面 |
-
-`numpy` 使用系統套件 `python3-numpy` 1.21.5（ROS 2 Humble 以這一版建置），不另外用 pip 安裝。
