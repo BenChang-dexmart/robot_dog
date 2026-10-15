@@ -14,7 +14,7 @@
 
 | 項目 | 位置與內容 |
 |---|---|
-| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS`。最後重打 2026-10-15 11:03（`VERIFICATION_zh-TW.txt` 加了 10-15 最後檢查的結果，`delivery-20261016/` 同步）：90 檔，解壓後最上層、`1_四足控制軟體/` 的 `SHA256SUMS` 與三個 `.run.sha256` 都通過，與資料夾逐檔相同（離線檢查） |
+| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS`。最後重打 2026-10-15 11:26（`VERIFICATION_zh-TW.txt` 加了 10-15 最後檢查與 5.7 節實機結果，`manual/` 換成 5.7 實機版，`delivery-20261016/` 同步）：90 檔，解壓後最上層、`1_四足控制軟體/` 的 `SHA256SUMS` 與三個 `.run.sha256` 都通過，與資料夾逐檔相同（離線檢查） |
 | 安裝包 | `1_四足控制軟體/` ＝ `scratch/delivery-20261016/` 的內容：`dexmart-ipc-20261016.run`（sha256 `0abb520b6f11…`）、`dexmart-pc-20261016.run`（`e03a03483fdd…`，Linux 與 Windows 資料夾共用）、兩個 MANIFEST、`VERIFICATION_zh-TW.txt`、`manual/`。`.run` 是 commit `7b14341`（tag `itri-delivery-20261014`）建的，只改了檔名；安裝後報告顯示的版本是 `7b14341-20261014` |
 | 說明書 | `manual/` 是 repo `docs/manual/` 的最新版（含 5.7 節）。`.run` 內附與 IPC 上裝的是 `7b14341` 的舊版；最上層 README 已註明以 `manual/` 為準 |
 | Dexmart HMI | `mit_hmi` commit `ade641c` 重建的 Linux 與 Windows 執行檔（含 `soulde_serial`）與原始碼。`LICENSE` 寫僅限內部使用，照原樣附上，授權由操作員方處理。2026-10-15 依操作員決定拿掉 `source/docs/` 的三份內部開發文件（`ACCEPTANCE.md`、`DEVELOPMENT.md`、`STATUS.md`）；README 的「已知限制與未驗證項目」改寫成限制要點，README／CHANGELOG／最上層 README 指向這三份文件與 `bench_evidence/`、`dist/` 的引用已改掉。原始碼註解與 `requirements-*.txt` 註解仍提到這三份文件，沒動。只改交付副本，`mit_hmi` repo 沒改 |
@@ -65,7 +65,7 @@
 
 - 2026-10-14：`tests` 902 passed、5 skipped；`test_ros_nodes_mock` 16 passed；fence stamp `2026-10-14T14:20:56+0800`（目前有效）。IPC 上安裝測試 771 passed、12 skipped（在 IPC 上跑的離線測試）。
 - 2026-10-14：電腦安裝包 `7b14341` 在無網路的 Ubuntu 22.04 沙箱 `RESULT: PASS`，`--full-tests` 925 passed、3 skipped。沒有在實體電腦上裝過。
-- 2026-10-15：說明書 5.7 節的 `ros2` 指令在 mock driver 上逐行跑過（格式與回覆）。
+- 2026-10-15：說明書 5.7 節的 `ros2` 指令在 mock driver 上逐行跑過（格式與回覆）；同日在實機上跑過（筆電 Lyrical＋SOULDE＋桌上一顆 node 6 馬達、無連桿，操作員執行 `MOTION`）：Enable 成功、kp 20 到達 +3° 目標（kp 10 被摩擦卡住）、20 Hz 連續送、停送後保持、Disable 後只剩 FD。證據 `docs/evidence/2026-10-15_manual_5_7_desk_node6.md`。說明書因此加了兩句：`online` 要等第 4 步安全輪詢、小移動量 kp 太低推不動。
 
 ## 4. 未完成與阻塞
 
@@ -98,7 +98,7 @@
 
 ### 4.4 `UNVERIFIED`（要上機）
 
-- 說明書 5.7 節的 `ros2` 指令控制在實機上（等操作員桌上測試）。
+- 說明書 5.7 節：在狗上（關節承重）與 IPC（Humble）上執行；6b 超過 10° 被拒的回覆文字、從軸端看的轉向、Disable 後能否手轉沒有記錄。
 - Wi-Fi 下出力的延遲與長時間穩定度；命令逾時保持（`command_timeout_action=hold`）在實機斷線時的行為。
 - GUI 回零點、按住放掉、斷線恢復後回零點、關窗等待（只有操作員口述）。
 - 同一條匯流排多顆 MIT、一條腿三顆同時、整機多腿同時。
@@ -125,7 +125,7 @@ LiDAR（CANopen）、3 支 D435f、ROS 2 安全與認證：`NOT_STARTED`。`rmw_
 
 ## 5. 下一步
 
-1. **操作員：** 用桌上測試馬達照說明書 5.7 節跑一次（`MOTION` 由操作員在自己的終端機設定），回報 Enable 回覆、方向、超過 10° 被拒、20 Hz 連續送與 Ctrl-C 後保持、Disable 放掉。之後 Claude 把 5.7 節的「尚未在實機上驗證」改成實機結果，同步交付資料夾、`SHA256SUMS` 與 zip。
+1. 交付包已定稿（11:26 zip），可以上交。
 2. **驗收當天（操作員）：** 兩塊 USB2CAN 板插集線器 1、2 孔後開機；等板子出現（可能超過 3 分鐘），`ls -l /dev/dexmart_usb2can*` 確認兩個都在，必要時重啟 driver；接螢幕鍵盤連 Wi-Fi；確認 `MOTOR_TX_POLICY` 是 `FD_ONLY`。
 3. IMU 裝上狗後量一次方向。
 4. 驗收後：問操作員下一個目標；新 commit 是否 push。

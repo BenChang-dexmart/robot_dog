@@ -368,7 +368,7 @@ source ~/robot_dog/ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 ```
 
-**2. 看狀態。** 第一行看送訊模式與急停；第二行看這個關節。`enabled_in_config`、`mapping_confirmed`、`safety_limits_configured`、`online` 都要是 `true`，`fault_latched` 要是 `false`。`position_rad` 是目前角度（rad）：
+**2. 看狀態。** 第一行看送訊模式與急停；第二行看這個關節。`enabled_in_config`、`mapping_confirmed`、`safety_limits_configured`、`online` 都要是 `true`，`fault_latched` 要是 `false`。`position_rad` 是目前角度（rad）。沒有在運轉的馬達要等第 4 步開了安全輪詢，`online` 才會變成 `true`、`position_rad` 才是實際角度：
 
 ```bash
 ros2 topic echo --once /motor_status | grep -E '^(tx_policy|estop_latched):'
@@ -402,6 +402,7 @@ ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand "{command:
 - 每一筆的 `position` 和上一筆最多差 0.1745 rad（10°）；Enable 後的第一筆和目前位置比。超過時整筆被拒絕，回覆 `exceeds max_position_step_rad`。要轉更多，分成幾筆逐步送。
 - `kp`、`kd`、`torque_ff`、`velocity` 不可以超過 `config/motors.json` 的 `max_kp`、`max_kd`、`max_torque`、`max_velocity`。`position` 超過限位時整筆被拒絕（`position safety limit exceeded`），不像 GUI 會停在限位邊界。
 - 第一次用小角度（5° 以內）和小 `kp`，確認方向正確再加大。
+- 移動量很小時，`kp` 太低產生的力矩可能推不過減速機的摩擦，關節會停在目標前面。這時在 `max_kp` 以內提高 `kp`（例如 10 改成 20），再送一次同一個目標。
 
 **7. 連續送命令**（例如 20 Hz）。按 Ctrl-C 停止：
 
@@ -420,7 +421,7 @@ ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: RR
 ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"                              # 軟體急停：全部放掉並鎖住
 ```
 
-這組指令在模擬 driver 上逐行執行過，確認了指令格式與回覆；尚未在實機上驗證。
+這組指令已在實機上執行過（單顆馬達，未接連桿）。
 
 ## 6. 三種送訊模式
 
