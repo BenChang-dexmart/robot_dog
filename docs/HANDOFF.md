@@ -14,7 +14,7 @@
 
 | 項目 | 位置與內容 |
 |---|---|
-| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS`。最後重打 2026-10-15 10:57：90 檔，解壓後最上層、`1_四足控制軟體/` 的 `SHA256SUMS` 與三個 `.run.sha256` 都通過，與資料夾逐檔相同（離線檢查） |
+| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS`。最後重打 2026-10-15 11:03（`VERIFICATION_zh-TW.txt` 加了 10-15 最後檢查的結果，`delivery-20261016/` 同步）：90 檔，解壓後最上層、`1_四足控制軟體/` 的 `SHA256SUMS` 與三個 `.run.sha256` 都通過，與資料夾逐檔相同（離線檢查） |
 | 安裝包 | `1_四足控制軟體/` ＝ `scratch/delivery-20261016/` 的內容：`dexmart-ipc-20261016.run`（sha256 `0abb520b6f11…`）、`dexmart-pc-20261016.run`（`e03a03483fdd…`，Linux 與 Windows 資料夾共用）、兩個 MANIFEST、`VERIFICATION_zh-TW.txt`、`manual/`。`.run` 是 commit `7b14341`（tag `itri-delivery-20261014`）建的，只改了檔名；安裝後報告顯示的版本是 `7b14341-20261014` |
 | 說明書 | `manual/` 是 repo `docs/manual/` 的最新版（含 5.7 節）。`.run` 內附與 IPC 上裝的是 `7b14341` 的舊版；最上層 README 已註明以 `manual/` 為準 |
 | Dexmart HMI | `mit_hmi` commit `ade641c` 重建的 Linux 與 Windows 執行檔（含 `soulde_serial`）與原始碼。`LICENSE` 寫僅限內部使用，照原樣附上，授權由操作員方處理。2026-10-15 依操作員決定拿掉 `source/docs/` 的三份內部開發文件（`ACCEPTANCE.md`、`DEVELOPMENT.md`、`STATUS.md`）；README 的「已知限制與未驗證項目」改寫成限制要點，README／CHANGELOG／最上層 README 指向這三份文件與 `bench_evidence/`、`dist/` 的引用已改掉。原始碼註解與 `requirements-*.txt` 註解仍提到這三份文件，沒動。只改交付副本，`mit_hmi` repo 沒改 |
