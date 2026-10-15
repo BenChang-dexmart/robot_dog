@@ -354,6 +354,74 @@ IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁�
 
 診斷頁的「開始安全輪詢（送 FD）」會讓馬達放掉力矩。按之前確認沒有馬達在撐重量。
 
+### 5.7 不用 GUI：用 ros2 指令控制（MIT 模式）
+
+不開 GUI，也可以在電腦的終端機用 `ros2` 指令讀狀態、讓一個關節以 MIT 模式出力。driver 對這些指令做與 GUI 相同的檢查。自己寫 ROS 2 程式時的規則（QoS、單位、呼叫順序）見報告《軟體套件清單與系統架構說明》3.5 節。
+
+前提與 5.3 相同：`MOTOR_TX_POLICY` 是 `MOTION`，該關節已完成設定（第 7 節）。機器狗要掛起來，實體急停在手邊。下面以 `RR_hip` 為例，換關節時把每一行的名字一起換掉。
+
+**1. 設定環境**（每開一個新終端機都要做；Windows 在 WSL 的 Ubuntu 終端機裡做）：
+
+```bash
+source /opt/ros/humble/setup.bash               # Ubuntu 24.04 換成 jazzy，26.04 換成 lyrical
+source ~/robot_dog/ros2_ws/install/setup.bash
+export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+```
+
+**2. 看狀態。** 第一行看送訊模式與急停；第二行看這個關節。`enabled_in_config`、`mapping_confirmed`、`safety_limits_configured`、`online` 都要是 `true`，`fault_latched` 要是 `false`。`position_rad` 是目前角度（rad）：
+
+```bash
+ros2 topic echo --once /motor_status | grep -E '^(tx_policy|estop_latched):'
+ros2 topic echo --once /motor_status | grep -A38 'joint_name: RR_hip' | grep -E 'enabled_in_config|mapping_confirmed|safety_limits_configured|online|fault_latched| position_rad'
+```
+
+**3. 解除急停**（`estop_latched: true` 時）：
+
+```bash
+ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: false}"
+```
+
+**4. 取得回授。** 沒有在運轉的馬達不會主動回報，要先開安全輪詢。安全輪詢送 FD，**會放掉力矩**，先確認沒有關節在撐重量：
+
+```bash
+ros2 service call /motor/safe_feedback_poll dexmart_msgs/srv/SetSafePoll "{enable: true}"
+```
+
+**5. 讓這個關節出力（Enable）。** 回覆 `success=True` 才算成功；`False` 時 `message` 寫原因。目前位置在限位外超過 3° 時會被拒絕：
+
+```bash
+ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: RR_hip, enable: true}"
+```
+
+**6. 送一筆 MIT 命令。** `mode: 3` 是 MIT（`RAW_MIT`）。欄位與單位：`position`（rad）、`velocity`（rad/s）、`kp`、`kd`、`torque_ff`（N·m）。`position` 填第 2 步讀到的角度加上想移動的量，例如目前是 `0.20`、想轉 3° 就填 `0.25`：
+
+```bash
+ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand "{command: {joint_name: RR_hip, mode: 3, position: 0.25, velocity: 0.0, kp: 10.0, kd: 0.5, torque_ff: 0.0}}"
+```
+
+- 每一筆的 `position` 和上一筆最多差 0.1745 rad（10°）；Enable 後的第一筆和目前位置比。超過時整筆被拒絕，回覆 `exceeds max_position_step_rad`。要轉更多，分成幾筆逐步送。
+- `kp`、`kd`、`torque_ff`、`velocity` 不可以超過 `config/motors.json` 的 `max_kp`、`max_kd`、`max_torque`、`max_velocity`。`position` 超過限位時整筆被拒絕（`position safety limit exceeded`），不像 GUI 會停在限位邊界。
+- 第一次用小角度（5° 以內）和小 `kp`，確認方向正確再加大。
+
+**7. 連續送命令**（例如 20 Hz）。按 Ctrl-C 停止：
+
+```bash
+ros2 topic pub -r 20 /motor_commands dexmart_msgs/msg/MotorCommandArray "{commands: [{joint_name: RR_hip, mode: 3, position: 0.25, velocity: 0.0, kp: 10.0, kd: 0.5, torque_ff: 0.0}]}"
+```
+
+經 `/motor_commands` 送出而被拒絕的命令不會有回覆。不確定命令會不會被接受時，先用第 6 步的 `/motor/set_command` 送一次看回覆。
+
+**停止送命令之後：** 超過 0.35 秒沒有新命令時，`kp` 大於 0 的關節保持在最後的位置、繼續出力（見第 8 節第 2 點）；`kp` 為 0 時 driver 放掉力矩，關節會掉。
+
+**8. 結束。** 兩者都會送 FD **放掉力矩，承重的腿會掉**：
+
+```bash
+ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: RR_hip, enable: false}"   # 只放掉這個關節
+ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"                              # 軟體急停：全部放掉並鎖住
+```
+
+這組指令在模擬 driver 上逐行執行過，確認了指令格式與回覆；尚未在實機上驗證。
+
 ## 6. 三種送訊模式
 
 driver 能不能送訊號給馬達，由 IPC 上 `/etc/dexmart/robot.env` 的 `MOTOR_TX_POLICY` 決定。
