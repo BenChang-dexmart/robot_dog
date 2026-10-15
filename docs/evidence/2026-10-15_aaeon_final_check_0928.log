@@ -1,0 +1,215 @@
+# 2026-10-15 09:28-09:31 CST, AAEON BOXER-8652AI-B1: final pre-delivery check (hardware)
+# Conditions: operator re-connected both USB2CAN boards (hub ports 1, 2) and powered the IPC on (operator report); the boards
+#   enumerated at 164-167 s after boot (kernel), i.e. after the driver had started; the driver waited and connected all four
+#   buses at 167 s. MOTOR_TX_POLICY=FD_ONLY for the whole boot; /diagnostics armed_ids=none (no FC sent this boot), so no
+#   motor held torque before the FD-only discovery. Claude: read-only ssh, md5 of the shipped files, ROS topics from the
+#   laptop (Lyrical, domain 78), then one /motor/discover call (FD_ONLY, Gate B standing permission) while candump -L
+#   recorded vcan01/02/11/12 on the IPC for 30 s. No service restart, no config edit.
+# Result: 4 services active, NRestarts 0; both boards present (ttyACM0/1, dexmart_usb2can0/1); can0 UP 500 kbit/s;
+#   181 shipped files md5 = 7b14341; install RESULT PASS, 771 passed 12 skipped; /motor_status 50.0 Hz, /imu/data 50.0 Hz.
+#   Discovery: TX only FF FF FF FF FF FF FF FD (60 frames, IDs 1-15 on each bus); replies FR(vcan01) 4, FL(vcan02) 10 11 12,
+#   RL(vcan11) 7 8 9, RR(vcan12) 1 2 3 = 10 motors, each on its expected bus.
+#   IMU at rest: linear_acceleration x 0.088, y -0.196, z -9.738 m/s^2; /imu/euler x -179.4, y -1.3, z 5.78 deg. HI14 datasheet
+#   8.1: carrier frame RFU (X right, Y forward, Z up). z near -1 g with roll near 180 deg means the module is mounted upside
+#   down: /imu/data z points down. Which horizontal axis points to the dog's front is not measured (needs a tilt test).
+#   Driver log: 66 "sequence size exceeds remaining buffer" lines from 271 s, when the laptop's Lyrical ros2 CLI joined
+#   (cross-distro DDS discovery); topics and services worked.
+# Still present (operator removes last): /etc/sudoers.d/aaeon, ~/.ssh/authorized_keys, ~/.bash_history, ~/.ros/log (8.8 MB),
+#   ~/.cache/pip (250 MB); NetworkManager profiles Dexmart, Dexmart 1, SPD-SW-24G, yaya, bench-link, Wired connection 1, Default.
+## check script output, verbatim
+laptop 2026-10-15 09:28:41
+uptime 233.14 s; boot 2026-10-15 09:24:51
+dexmart-robot: active NRestarts=0
+dexmart-can: active NRestarts=0
+dexmart-usb2can@0: active NRestarts=0
+dexmart-usb2can@1: active NRestarts=0
+## boards
+lrwxrwxrwx 1 root root         7 Oct 15 09:27 /dev/dexmart_usb2can0 -> ttyACM0
+lrwxrwxrwx 1 root root         7 Oct 15 09:27 /dev/dexmart_usb2can1 -> ttyACM1
+crw-rw---- 1 root dialout 166, 0 Oct 15 09:27 /dev/ttyACM0
+crw-rw---- 1 root dialout 166, 1 Oct 15 09:27 /dev/ttyACM1
+Bus 002 Device 004: ID 0846:9053 NetGear, Inc. A6210
+Bus 001 Device 010: ID 1483:1110 SOULDE Studio USB2CAN
+Bus 001 Device 015: ID 1483:1110 SOULDE Studio USB2CAN
+## links
+wlan0            UP             cc:40:d0:3c:0d:c7 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+can0             UP             <NOARP,UP,LOWER_UP,ECHO> 
+vcan01           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan02           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan11           UNKNOWN        <NOARP,UP,LOWER_UP> 
+vcan12           UNKNOWN        <NOARP,UP,LOWER_UP> 
+bitrate 500000 bitrate 2000000 
+        559611   86095      0       0       0       0 
+## journal dexmart-robot
+[   26.251484] BOXER-8652AI-B1 start_robot.sh[1197]: dexmart-robot: network address on wlan0 after 7 s
+[   28.423192] BOXER-8652AI-B1 start_robot.sh[1197]: [dexmart_motor_driver-1] [WARN] [1791973181.460539992] [dexmart_motor_driver]: waiting for CAN interface vcan01, vcan02, vcan11, vcan12
+[   28.488871] BOXER-8652AI-B1 start_robot.sh[1197]: [dexmart_motor_driver-1] [INFO] [1791973181.526546712] [dexmart_motor_driver]: Motor driver ready: backend=socketcan, interface=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12, slots=12, control_rate=50 Hz
+[   28.535376] BOXER-8652AI-B1 start_robot.sh[1197]: [dexmart_imu_driver-2] [INFO] [1791973181.573315128] [dexmart_hi14_imu_driver]: HI14 driver ready: backend=socketcan, interface=can0, node_id=8, frame_id=imu_link; receive-only
+[  164.466134] BOXER-8652AI-B1 start_robot.sh[1197]: [dexmart_motor_driver-1] [WARN] [1792027655.532569612] [dexmart_motor_driver]: waiting for CAN interface vcan11, vcan12
+## robot.env
+MOTOR_CAN_INTERFACE=
+IMU_CAN_INTERFACE=can0
+MOTOR_CAN_BITRATE=1000000
+IMU_CAN_BITRATE=500000
+MOTOR_CAN_INTERFACES=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12
+MOTOR_TX_POLICY=FD_ONLY
+ROS_DOMAIN_ID=78
+DEXMART_DISCOVERY_RANGE=SUBNET
+DEXMART_ROOT=/home/aaeon/robot_dog
+ROS_SETUP=/opt/ros/humble/setup.bash
+total 20
+drwxr-xr-x   2 root root  4096 Oct 14 18:12 .
+drwxr-xr-x 150 root root 12288 Oct 14 15:34 ..
+-rw-r--r--   1 root root  2503 Oct 14 18:12 robot.env
+## install
+RESULT: PASS
+target: ipc   version: 7b14341-20261014   date: 2026-10-14 15:34:21   host: BOXER-8652AI-B1   user: aaeon
+771 passed, 12 skipped in 41.24s
+## home
+.bash_history
+.bash_logout
+.bashrc
+.cache
+.config
+Desktop
+Documents
+Downloads
+.local
+Music
+.nv
+Pictures
+.profile
+Public
+robot_dog
+.ros
+snap
+.ssh
+.sudo_as_admin_successful
+Templates
+Videos
+.xsessionrc
+## local test settings still present (operator removes last)
+/etc/sudoers.d/aaeon
+/home/aaeon/.bash_history
+/home/aaeon/.ssh/authorized_keys
+8.8M	/home/aaeon/.ros/log
+250M	/home/aaeon/.cache/pip
+Dexmart:802-11-wireless
+docker0:bridge
+bench-link:802-3-ethernet
+Default:gsm
+Dexmart 1:802-11-wireless
+SPD-SW-24G:802-11-wireless
+Wired connection 1:802-3-ethernet
+yaya:802-11-wireless
+md5sum: ros2_ws/src/can_control: Is a directory
+## md5 of 181 shipped files vs laptop tree (= 7b14341 for shipped paths); mismatches:
+md5 exit=0
+## nodes
+## /motor_status
+tx_policy [None] | slots 12 | online 0 | configured 11 | estop False | requested_enable any False | actual_enabled any False
+  1 RR_hip id 1 None cfg True online False stale False fault False bus None
+  2 RR_thigh id 2 None cfg True online False stale False fault False bus None
+  3 RR_calf id 3 None cfg True online False stale False fault False bus None
+  4 FR_hip id 4 None cfg False online False stale False fault False bus None
+  5 FR_thigh id 0 None cfg False online False stale False fault False bus None
+  6 FR_calf id 6 None cfg False online False stale False fault False bus None
+  7 RL_hip id 7 None cfg True online False stale False fault False bus None
+  8 RL_thigh id 8 None cfg True online False stale False fault False bus None
+  9 RL_calf id 9 None cfg True online False stale False fault False bus None
+  10 FL_hip id 10 None cfg True online False stale False fault False bus None
+  11 FL_thigh id 11 None cfg True online False stale False fault False bus None
+  12 FL_calf id 12 None cfg True online False stale False fault False bus None
+average rate: 50.034
+## /imu/data
+average rate: 49.977
+linear_acceleration:
+  x: 0.08825985
+  y: -0.196133
+  z: -9.738003449999999
+## motor diagnostics
+  - key: tx_policy
+    value: FD_ONLY
+  - key: fd_pending_ids
+    value: none
+  - key: armed_ids
+    value: none
+  - key: transmit_ready
+    value: 'true'
+  - key: rejected_commands
+    value: '0'
+laptop 2026-10-15 09:29:22
+## /imu/euler (09:29)
+x -179.4, y -1.3, z 5.78
+## discover 09:30:10: success=True, 'FD-only discovery started for IDs 0x01-0x0F; no Enable, Zero or MIT motion is sent.'
+## candump -L vcan01 vcan02 vcan11 vcan12 (30 s), verbatim
+(1792027811.813210) vcan01 001#FFFFFFFFFFFFFFFD
+(1792027811.813650) vcan02 001#FFFFFFFFFFFFFFFD
+(1792027811.814010) vcan11 001#FFFFFFFFFFFFFFFD
+(1792027811.815739) vcan12 001#FFFFFFFFFFFFFFFD
+(1792027811.816671) vcan12 011#0188207FF8312121
+(1792027811.893581) vcan01 002#FFFFFFFFFFFFFFFD
+(1792027811.894060) vcan02 002#FFFFFFFFFFFFFFFD
+(1792027811.895731) vcan11 002#FFFFFFFFFFFFFFFD
+(1792027811.896160) vcan12 002#FFFFFFFFFFFFFFFD
+(1792027811.897799) vcan12 012#0276107FF8201F20
+(1792027811.974024) vcan01 003#FFFFFFFFFFFFFFFD
+(1792027811.974347) vcan02 003#FFFFFFFFFFFFFFFD
+(1792027811.975933) vcan11 003#FFFFFFFFFFFFFFFD
+(1792027811.976356) vcan12 003#FFFFFFFFFFFFFFFD
+(1792027811.977993) vcan12 013#0327A57FF8021F21
+(1792027812.054417) vcan01 004#FFFFFFFFFFFFFFFD
+(1792027812.054743) vcan02 004#FFFFFFFFFFFFFFFD
+(1792027812.055687) vcan01 014#04839B7FF84A1F20
+(1792027812.056390) vcan11 004#FFFFFFFFFFFFFFFD
+(1792027812.056598) vcan12 004#FFFFFFFFFFFFFFFD
+(1792027812.134835) vcan01 005#FFFFFFFFFFFFFFFD
+(1792027812.135096) vcan02 005#FFFFFFFFFFFFFFFD
+(1792027812.136705) vcan11 005#FFFFFFFFFFFFFFFD
+(1792027812.136984) vcan12 005#FFFFFFFFFFFFFFFD
+(1792027812.215230) vcan01 006#FFFFFFFFFFFFFFFD
+(1792027812.215757) vcan02 006#FFFFFFFFFFFFFFFD
+(1792027812.217245) vcan11 006#FFFFFFFFFFFFFFFD
+(1792027812.217241) vcan12 006#FFFFFFFFFFFFFFFD
+(1792027812.296115) vcan01 007#FFFFFFFFFFFFFFFD
+(1792027812.296325) vcan02 007#FFFFFFFFFFFFFFFD
+(1792027812.297452) vcan11 007#FFFFFFFFFFFFFFFD
+(1792027812.297560) vcan12 007#FFFFFFFFFFFFFFFD
+(1792027812.298293) vcan11 017#0783307FF810211F
+(1792027812.377090) vcan02 008#FFFFFFFFFFFFFFFD
+(1792027812.377259) vcan01 008#FFFFFFFFFFFFFFFD
+(1792027812.377669) vcan11 008#FFFFFFFFFFFFFFFD
+(1792027812.377859) vcan12 008#FFFFFFFFFFFFFFFD
+(1792027812.378405) vcan11 018#088DBD7FF8391F1F
+(1792027812.457693) vcan02 009#FFFFFFFFFFFFFFFD
+(1792027812.457867) vcan01 009#FFFFFFFFFFFFFFFD
+(1792027812.458394) vcan11 009#FFFFFFFFFFFFFFFD
+(1792027812.458753) vcan12 009#FFFFFFFFFFFFFFFD
+(1792027812.459434) vcan11 019#0984447FF80E1F20
+(1792027812.538567) vcan01 00A#FFFFFFFFFFFFFFFD
+(1792027812.538572) vcan02 00A#FFFFFFFFFFFFFFFD
+(1792027812.539108) vcan12 00A#FFFFFFFFFFFFFFFD
+(1792027812.539123) vcan11 00A#FFFFFFFFFFFFFFFD
+(1792027812.540674) vcan02 01A#0A83457FF828211E
+(1792027812.618964) vcan01 00B#FFFFFFFFFFFFFFFD
+(1792027812.619521) vcan11 00B#FFFFFFFFFFFFFFFD
+(1792027812.619656) vcan12 00B#FFFFFFFFFFFFFFFD
+(1792027812.619775) vcan02 00B#FFFFFFFFFFFFFFFD
+(1792027812.621041) vcan02 01B#0B55DB7FF8041F20
+(1792027812.699353) vcan01 00C#FFFFFFFFFFFFFFFD
+(1792027812.700094) vcan02 00C#FFFFFFFFFFFFFFFD
+(1792027812.700220) vcan11 00C#FFFFFFFFFFFFFFFD
+(1792027812.700275) vcan12 00C#FFFFFFFFFFFFFFFD
+(1792027812.701757) vcan02 01C#0CE1127FF80B1F20
+(1792027812.779730) vcan01 00D#FFFFFFFFFFFFFFFD
+(1792027812.780394) vcan02 00D#FFFFFFFFFFFFFFFD
+(1792027812.780509) vcan11 00D#FFFFFFFFFFFFFFFD
+(1792027812.780615) vcan12 00D#FFFFFFFFFFFFFFFD
+(1792027812.860142) vcan01 00E#FFFFFFFFFFFFFFFD
+(1792027812.860815) vcan02 00E#FFFFFFFFFFFFFFFD
+(1792027812.861025) vcan12 00E#FFFFFFFFFFFFFFFD
+(1792027812.861179) vcan11 00E#FFFFFFFFFFFFFFFD
+(1792027812.940522) vcan01 00F#FFFFFFFFFFFFFFFD
+(1792027812.941222) vcan02 00F#FFFFFFFFFFFFFFFD
+(1792027812.941423) vcan11 00F#FFFFFFFFFFFFFFFD
+(1792027812.941429) vcan12 00F#FFFFFFFFFFFFFFFD
