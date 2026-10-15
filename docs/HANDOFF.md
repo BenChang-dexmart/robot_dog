@@ -30,7 +30,8 @@
 - `/etc/dexmart/robot.env`：`MOTOR_TX_POLICY=FD_ONLY`（交付值），`MOTOR_CAN_INTERFACES=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12`，`IMU_CAN_INTERFACE=can0`。
 - 四個服務 active、NRestarts 0；`/motor_status`、`/imu/data` 50 Hz；`/motor/discover`（`FD_ONLY`）10 顆都回應且在預期匯流排。
 - 已刪除：`/etc/sudoers.d/aaeon`（sudo 要密碼）、`~/.ssh/authorized_keys`、`~/.ros/log`、`~/.cache/pip`、`~/.bash_history`。**Claude 已不能 SSH 進 IPC。**
-- 網路設定檔：操作員回報已全部刪除（口述，Claude 未核對）。IPC 現在沒有網路設定，到工研院照說明書 4.5 節接螢幕鍵盤重新連 Wi-Fi。
+- **12:05 用網路線重新檢查**（硬體，證據 `docs/evidence/2026-10-15_aaeon_wired_check_1205.md`）：結果同上；這次兩塊板開機就出現，序號對到前／後；md5 對 `git archive 7b14341` 也相同。為了這次檢查暫時加回的 `authorized_keys` 與暫存檔已刪，金鑰登入已確認被拒。driver 沒有網路位址時只在本機啟動，接上網路後要 `sudo systemctl restart dexmart-robot`。IMU 靜止 z 讀 +9.80（早上桌上倒放是 -9.74），是否已裝上狗 `UNKNOWN`。
+- 網路設定檔：操作員回報已全部刪除（口述）；12:05 核對時只剩 NM 自動建的 `Wired connection 1`、`Wired connection 2` 與 `Default`（gsm）、`docker0`。IPC 現在沒有網路設定，到工研院照說明書 4.5 節接螢幕鍵盤重新連 Wi-Fi。
 - USB 集線器（Genesys）：1、2 孔接兩塊 USB2CAN 板，4 孔接 Wi-Fi（NetGear A6210）；3 孔故障，已用絕緣膠帶封住。
 - `~/Downloads/boxer_test_tools_v2.7.2*`（AAEON 測試工具）10-15 時仍在；`~/.ssh/known_hosts*` 是否已刪未核對。去留由操作員決定。
 
@@ -94,6 +95,7 @@
 - **集線器：** Genesys 3 孔故障（已封）；Terminus 集線器接 Wi-Fi 網卡兩次都斷線，不要用。直插 AAEON 時也偶有 `error -32`。
 - **IMU 還沒裝到狗上**（只在桌上測過）。要照 x 朝前、y 朝左、z 朝上安裝（報告 3.7 節，操作員決定）；HI14 規格書的載體系是 X 右、Y 前、Z 上，driver 不旋轉，裝上後要量 `/imu/data` 確認。GUI 仍顯示「軸向暫定」。HI14 的 yaw 輸出範圍（0～360 或 ±180）`UNKNOWN`。
 - **驅動器在 MIT 停送、又沒收到 FD 時是否繼續出力：`UNKNOWN`**（待問 Dexmart）。橋接停止、USB2CAN 斷線或 driver 關閉時會遇到；在那之前以實體急停為準。
+- **網路線直連約 3～4 分鐘後 IPC 在線上就沒有封包**（carrier 仍在），重插網路線才回來；IPC 沒有 IPv4（DHCP 沒有回應），只有 IPv6 link-local。筆電的有線網路設定每次重插都把 IPv6 關掉，要 `sudo sysctl -w net.ipv6.conf.enp3s0f1.disable_ipv6=0`。推測是 IPC 的 NetworkManager 放棄 DHCP 後清掉位址，未驗證。
 - DDS `sequence size exceeds remaining buffer`（Lyrical 電腦對 Humble IPC 時出現）；IPC 沒有 RTC 時間、沒有 persistent journal。
 
 ### 4.4 `UNVERIFIED`（要上機）
