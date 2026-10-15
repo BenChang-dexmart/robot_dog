@@ -135,7 +135,7 @@ LiDAR（CANopen）、3 支 D435f、ROS 2 安全與認證：`NOT_STARTED`。`rmw_
 ## 6. 未提交狀態與整合注意事項
 
 - `bench-2026-10-01` 已 push 並快轉合進 `master`（2026-10-15 收工時兩者同一個 commit）；工作仍在 `bench-2026-10-01`。
-- 筆電：為了網路線檢查，操作員把 `enp3s0f1` 的 IPv6 暫時打開（`disable_ipv6=0`）；要改回 1 或重開機。2026-10-15 依操作員要求清理筆電：`scratch/jammy`、`bundle_work`、`bundles`、pip 快取、舊 kernel 7.0.0-34 已刪（重建安裝包要重新下載），swappiness 改 10（`/etc/sysctl.d/99-swappiness.conf`）。
+- 筆電：網路線檢查時暫時打開的 `enp3s0f1` IPv6，操作員已改回（`disable_ipv6=1`，12:20 核對）。2026-10-15 依操作員要求清理筆電：`scratch/jammy`、`bundle_work`、`bundles`、pip 快取、舊 kernel 7.0.0-34 已刪（重建安裝包要重新下載），swappiness 改 10（`/etc/sysctl.d/99-swappiness.conf`）。
 - `scratch/bench_5_7/motors_desk_id6.json`：5.7 桌上測試用的單顆設定檔（node 6，限位是測試範圍，不是量測值），不進 git，可刪。
 - `docs/機器狗馬達數據/motor{2,3,6,8,9,10}.PELB` 與 `docs/evidence/` 的 PELB 逐 byte 相同，兩邊都在 git；擇一保留（建議只留 evidence），由操作員決定。
 - `.claude/skills/project-status/SKILL.md` 引用「`HANDOFF.md` §5 item 8」已不存在；skill 屬 harness，由操作員或 harness session 改。
