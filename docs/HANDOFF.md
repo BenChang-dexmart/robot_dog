@@ -14,11 +14,11 @@
 
 | 項目 | 位置與內容 |
 |---|---|
-| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS` |
+| 給工研院的整包 | `scratch/ITRI_delivery_20261016/`（唯讀）與 `scratch/ITRI_delivery_20261016.zip`（Python `zipfile` 打包，中文檔名有 UTF-8 標記；不要用 Info-ZIP 的 `zip`）。內容：最上層 `README_zh-TW.txt`、`1_四足控制軟體/`、`2_馬達工具_mit_hmi/`、`3_報告/軟體套件清單與系統架構說明.pdf`、`SHA256SUMS`。最後重打 2026-10-15 10:57：90 檔，解壓後最上層、`1_四足控制軟體/` 的 `SHA256SUMS` 與三個 `.run.sha256` 都通過，與資料夾逐檔相同（離線檢查） |
 | 安裝包 | `1_四足控制軟體/` ＝ `scratch/delivery-20261016/` 的內容：`dexmart-ipc-20261016.run`（sha256 `0abb520b6f11…`）、`dexmart-pc-20261016.run`（`e03a03483fdd…`，Linux 與 Windows 資料夾共用）、兩個 MANIFEST、`VERIFICATION_zh-TW.txt`、`manual/`。`.run` 是 commit `7b14341`（tag `itri-delivery-20261014`）建的，只改了檔名；安裝後報告顯示的版本是 `7b14341-20261014` |
 | 說明書 | `manual/` 是 repo `docs/manual/` 的最新版（含 5.7 節）。`.run` 內附與 IPC 上裝的是 `7b14341` 的舊版；最上層 README 已註明以 `manual/` 為準 |
-| Dexmart HMI | `mit_hmi` commit `ade641c` 重建的 Linux 與 Windows 執行檔（含 `soulde_serial`）與原始碼。`LICENSE` 寫僅限內部使用，照原樣附上，授權由操作員方處理 |
-| 報告 PDF | 原始 HTML 在另一個 session 的 scratchpad（`e205bcab…/scratchpad/report/`），可能已被清除；PDF 在交付包 `3_報告/` |
+| Dexmart HMI | `mit_hmi` commit `ade641c` 重建的 Linux 與 Windows 執行檔（含 `soulde_serial`）與原始碼。`LICENSE` 寫僅限內部使用，照原樣附上，授權由操作員方處理。2026-10-15 依操作員決定拿掉 `source/docs/` 的三份內部開發文件（`ACCEPTANCE.md`、`DEVELOPMENT.md`、`STATUS.md`）；README 的「已知限制與未驗證項目」改寫成限制要點，README／CHANGELOG／最上層 README 指向這三份文件與 `bench_evidence/`、`dist/` 的引用已改掉。原始碼註解與 `requirements-*.txt` 註解仍提到這三份文件，沒動。只改交付副本，`mit_hmi` repo 沒改 |
+| 報告 PDF | 原始 HTML 在另一個 session 的 scratchpad（`e205bcab…/scratchpad/report/`），可能已被清除；PDF 在交付包 `3_報告/`。2026-10-15 修正：驗證狀態改指向 `VERIFICATION_zh-TW.txt`、說明書以交付資料夾 `manual/` 為準、1.3 節內容欄、4.1 節加 Dexmart HMI 一列（改前備份 `report.pre-20261015.html`，PDF 仍 11 頁） |
 
 `7b14341` 之後 repo 只改了文件，沒有改程式。
 
@@ -128,11 +128,11 @@ LiDAR（CANopen）、3 支 D435f、ROS 2 安全與認證：`NOT_STARTED`。`rmw_
 1. **操作員：** 用桌上測試馬達照說明書 5.7 節跑一次（`MOTION` 由操作員在自己的終端機設定），回報 Enable 回覆、方向、超過 10° 被拒、20 Hz 連續送與 Ctrl-C 後保持、Disable 放掉。之後 Claude 把 5.7 節的「尚未在實機上驗證」改成實機結果，同步交付資料夾、`SHA256SUMS` 與 zip。
 2. **驗收當天（操作員）：** 兩塊 USB2CAN 板插集線器 1、2 孔後開機；等板子出現（可能超過 3 分鐘），`ls -l /dev/dexmart_usb2can*` 確認兩個都在，必要時重啟 driver；接螢幕鍵盤連 Wi-Fi；確認 `MOTOR_TX_POLICY` 是 `FD_ONLY`。
 3. IMU 裝上狗後量一次方向。
-4. 驗收後：問操作員下一個目標；是否 push、是否合進 `master`。
+4. 驗收後：問操作員下一個目標；新 commit 是否 push。
 
 ## 6. 未提交狀態與整合注意事項
 
-- 本次整理 commit 後工作目錄乾淨；`bench-2026-10-01` 領先 `origin` 的 commit 都只改文件，未 push。
+- `bench-2026-10-01` 已 push，並於 2026-10-15 依操作員要求快轉合進 `master`（`623b40e`）；之後的 commit 只改文件，未 push。
 - `docs/機器狗馬達數據/motor{2,3,6,8,9,10}.PELB` 與 `docs/evidence/` 的 PELB 逐 byte 相同，兩邊都在 git；擇一保留（建議只留 evidence），由操作員決定。
 - `.claude/skills/project-status/SKILL.md` 引用「`HANDOFF.md` §5 item 8」已不存在；skill 屬 harness，由操作員或 harness session 改。
 - `scratch/` 不進 git（交付資料夾、安裝包、沙箱）。`scratch/screens_rig_20261014.patch` 是沒 commit 的截圖工具修改（審查「需要修改」2 項，只影響說明書沒用到的場景）。
