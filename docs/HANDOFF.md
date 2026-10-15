@@ -1,6 +1,6 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-15（整理成現況版）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+**最後更新：2026-10-15 收工（交付包定稿、5.7 實機、IPC 網路線重新檢查）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
 
 ## 1. 目前目標
 
@@ -127,14 +127,16 @@ LiDAR（CANopen）、3 支 D435f、ROS 2 安全與認證：`NOT_STARTED`。`rmw_
 
 ## 5. 下一步
 
-1. 交付包已定稿（11:26 zip），可以上交。
-2. **驗收當天（操作員）：** 兩塊 USB2CAN 板插集線器 1、2 孔後開機；等板子出現（可能超過 3 分鐘），`ls -l /dev/dexmart_usb2can*` 確認兩個都在，必要時重啟 driver；接螢幕鍵盤連 Wi-Fi；確認 `MOTOR_TX_POLICY` 是 `FD_ONLY`。
+1. 交付包已定稿（`scratch/ITRI_delivery_20261016.zip`，11:26），可以上交。IPC 已回到交付狀態（12:13 核對，Claude 已不能 SSH 進去）。
+2. **驗收當天（操作員）：** 兩塊 USB2CAN 板插集線器 1、2 孔後開機；等板子出現（可能超過 3 分鐘），`ls -l /dev/dexmart_usb2can*` 確認兩個都在，必要時重啟 driver；接螢幕鍵盤連 Wi-Fi，連上後 `sudo systemctl restart dexmart-robot`（否則其他電腦看不到節點）；確認 `MOTOR_TX_POLICY` 是 `FD_ONLY`。
 3. IMU 裝上狗後量一次方向。
 4. 驗收後：問操作員下一個目標；新 commit 是否 push。
 
 ## 6. 未提交狀態與整合注意事項
 
-- `bench-2026-10-01` 已 push，並於 2026-10-15 依操作員要求快轉合進 `master`（`623b40e`）；之後的 commit 只改文件，未 push。
+- `bench-2026-10-01` 已 push 並快轉合進 `master`（2026-10-15 收工時兩者同一個 commit）；工作仍在 `bench-2026-10-01`。
+- 筆電：為了網路線檢查，操作員把 `enp3s0f1` 的 IPv6 暫時打開（`disable_ipv6=0`）；要改回 1 或重開機。2026-10-15 依操作員要求清理筆電：`scratch/jammy`、`bundle_work`、`bundles`、pip 快取、舊 kernel 7.0.0-34 已刪（重建安裝包要重新下載），swappiness 改 10（`/etc/sysctl.d/99-swappiness.conf`）。
+- `scratch/bench_5_7/motors_desk_id6.json`：5.7 桌上測試用的單顆設定檔（node 6，限位是測試範圍，不是量測值），不進 git，可刪。
 - `docs/機器狗馬達數據/motor{2,3,6,8,9,10}.PELB` 與 `docs/evidence/` 的 PELB 逐 byte 相同，兩邊都在 git；擇一保留（建議只留 evidence），由操作員決定。
 - `.claude/skills/project-status/SKILL.md` 引用「`HANDOFF.md` §5 item 8」已不存在；skill 屬 harness，由操作員或 harness session 改。
 - `scratch/` 不進 git（交付資料夾、安裝包、沙箱）。`scratch/screens_rig_20261014.patch` 是沒 commit 的截圖工具修改（審查「需要修改」2 項，只影響說明書沒用到的場景）。
