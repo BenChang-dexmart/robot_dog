@@ -154,6 +154,7 @@ class MotorDriverNode(Node):
         self.configs = load_motor_configs(config_path)
         self.configs_path = config_path
         self.backend = backend
+        self._motor_protocol = protocol   # cia402 or mit; _release_message and _set_enable word their replies by it
         self.buses = buses
         self.interface = ",".join(f"{n}={i}" for n, i in buses.items()) if buses else interface
         self.bitrate = bitrate
@@ -452,8 +453,7 @@ class MotorDriverNode(Node):
             torque_ff=message.torque_ff,
         )
 
-    @staticmethod
-    def _release_message(status: str, head: str) -> str:
+    def _release_message(self, status: str, head: str) -> str:
         text = {
             "mock": "mock backend, no physical CAN frame was sent.",
             "sent": "FD (Exit Motor Mode) sent.",
@@ -463,14 +463,31 @@ class MotorDriverNode(Node):
             "bus_not_ready": "FD 未送出: CAN bus is not transmit-ready; FD goes out once the bus is UP and no longer bus-off "
                              "(/diagnostics armed_ids lists IDs still owing FD). Use the physical E-stop if hardware must stop.",
             "blocked_by_policy": "FD 未送出: RX_ONLY policy blocked all CAN TX. Use the physical E-stop if hardware must stop.",
-        }[status]
-        return f"{head}; {text}"
+        }
+        if self._motor_protocol == "cia402":   # CiA402 sends controlword 0x00/0x02 over SDO, never FD; mock keeps the MIT text
+            text.update({
+                # no stop owed: release_status is "sent" only with no armed node (_armed), which is empty after a 6041h OFF
+                # or when this node never enabled the drive; a 0x00 may not have gone out in this call
+                "sent": "no stop owed by this node: 6041h confirmed the drive off, or this node never enabled it.",
+                "unconfirmed": "controlword 0x00/0x02 sent on the virtual bus; not yet confirmed by 6041h (re-sent every 0.1 s).",
+                "pending": "stop owed: controlword 0x00/0x02 queued and re-sent every 0.1 s until 6041h confirms the drive off "
+                           "(a failed send is retried, not reported here); watch /diagnostics armed_ids.",
+                "bus_not_ready": "Disable not sent: CAN bus is not transmit-ready; it goes out once the bus is ready. "
+                                 "Use the physical E-stop if hardware must stop.",
+                "blocked_by_policy": "Disable not sent: the TX policy blocked it. Use the physical E-stop if hardware must stop.",
+            })
+        return f"{head}; {text[status]}"
 
     def _set_enable(self, request: SetMotorEnable.Request, response: SetMotorEnable.Response):
         try:
             if request.enable:
                 self.runtime.enable_motor(request.joint_name)
-                response.message = "Enable requested; actual servo state is not reported by MIT feedback."
+                if self._motor_protocol != "cia402":
+                    response.message = "Enable requested; actual servo state is not reported by MIT feedback."
+                elif self.backend == "socketcan":   # _enable_sequence_locked reads 6041h after 0x0F; mock sends nothing
+                    response.message = "Enable done; 6041h reports operation enabled."
+                else:
+                    response.message = "Enable requested."
             elif self._waiting_for_bus():
                 response.message = self._waiting_release_message("Disable")
             else:

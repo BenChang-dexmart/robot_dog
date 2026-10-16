@@ -723,13 +723,15 @@ def test_velocity_mode_target_position_is_none_but_staged():
 
 
 def test_a_disable_or_estop_reply_that_says_fd_was_not_sent_is_shown_as_refused():
-    for action in ("esc", "estop"):
-        r = Rig().live_and_hold()
-        r.release_msg = "Disable; FD 未送出: CAN bus is not transmit-ready"
-        r.events.clear()
-        r.c.release_all() if action == "esc" else r.c.estop()
-        replies = [e for e in r.events if e["event"] == "reply" and e["origin"] == "driver"]
-        assert replies and all(e["success"] is False and "FD 未送出" in e["message"] for e in replies)
+    for msg in ("Disable; FD 未送出: CAN bus is not transmit-ready",                  # MIT wording
+                "Disable; Disable not sent: CAN bus is not transmit-ready"):         # cia402 wording (motor_node)
+        for action in ("esc", "estop"):
+            r = Rig().live_and_hold()
+            r.release_msg = msg
+            r.events.clear()
+            r.c.release_all() if action == "esc" else r.c.estop()
+            replies = [e for e in r.events if e["event"] == "reply" and e["origin"] == "driver"]
+            assert replies and all(e["success"] is False and msg in e["message"] for e in replies)
     r = Rig().live_and_hold()
     r.events.clear()
     r.c.release_all()

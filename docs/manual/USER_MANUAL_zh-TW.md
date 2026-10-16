@@ -357,6 +357,8 @@ IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁�
 
 ### 5.7 不用 GUI：用 ros2 指令控制（MIT 模式）
 
+本節適用 `MOTOR_PROTOCOL=mit`。預設的 CiA402 模式見 5.8 節。
+
 不開 GUI，也可以在電腦的終端機用 `ros2` 指令讀狀態、讓一個關節以 MIT 模式出力。driver 對這些指令做與 GUI 相同的檢查。自己寫 ROS 2 程式時的規則（QoS、單位、呼叫順序）見報告《軟體套件清單與系統架構說明》3.5 節。
 
 前提與 5.3 相同：`MOTOR_TX_POLICY` 是 `MOTION`，該關節已完成設定（第 7 節）。機器狗要掛起來，實體急停在手邊。下面以 `RR_hip` 為例，換關節時把每一行的名字一起換掉。
@@ -424,6 +426,44 @@ ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"        
 
 這組指令已在實機上執行過（單顆馬達，未接連桿）。
 
+### 5.8 CiA402 模式：用 ros2 指令控制
+
+`MOTOR_PROTOCOL` 預設是 `cia402`（4.3 節）。driver 經 SDO 以 CiA402 位置模式（Profile Position）控制馬達，只支援位置命令。
+
+**前提**
+
+- 驅動器參數 `01-11` 是 `5`（用 Dexmart HMI 設定）。
+- `config/motors.json` 的關節除了第 7 節的條件，還要有 `direction`、`zero_offset`、`cia402_inc_at_mit_zero`、`cia402_inc_sign`。缺任何一項，Enable 與位置命令會被拒絕，回覆列出缺少的欄位。
+- 從舊版升級時，IPC 上原本的 `motors.json` 會被保留，它沒有 `cia402_*` 欄位。先比對，再換成安裝包附的版本：
+  ```bash
+  cd ~/robot_dog
+  diff config/motors.json config/motors.json.bundle-<版本>
+  cp config/motors.json.bundle-<版本> config/motors.json
+  sudo systemctl restart dexmart-robot
+  ```
+- `MOTOR_TX_POLICY` 是 `MOTION`（第 6 節）；機器狗掛起來，實體急停在手邊。
+
+**操作**（環境設定與 5.7 第 1 步相同；以 `FL_calf` 為例）
+
+```bash
+# 1. 開位置讀取（只讀 6041h／6064h，不會放掉力矩）
+ros2 service call /motor/safe_feedback_poll dexmart_msgs/srv/SetSafePoll "{enable: true}"
+ros2 topic echo --once /joint_states
+# 2. Enable（進入位置模式）
+ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL_calf, enable: true}"
+# 3. 位置命令：mode 1（POSITION），position 單位 rad
+ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand "{command: {joint_name: FL_calf, mode: 1, position: -0.011, velocity: 0.0, kp: 0.0, kd: 0.0, torque_ff: 0.0}}"
+# 4. 結束：放掉這個關節（Disable Voltage，承重的腿會掉）
+ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL_calf, enable: false}"
+```
+
+- 只接受 `mode: 1`（POSITION）。`velocity`、`kp`、`kd`、`torque_ff` 不使用；`VELOCITY` 與 `RAW_MIT` 會被拒絕。
+- 每一筆和上一筆最多差 10°（0.1745 rad）；超過限位時整筆被拒絕，與 5.7 相同。
+- 移動速度由驅動器的位置規劃決定：`system.yaml` 的 `cia402_profile_velocity_inc_s`（預設 1000 inc/s，約每秒 2°；輸出軸一圈 180000 inc）。
+- 到達目標後，關節出力保持在目標位置。`/joint_states` 只有位置，沒有速度與力矩。
+- 軟體急停 `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`：先送 Quick stop，再送 Disable Voltage，**放掉力矩，承重的腿會掉**。
+- 改回 MIT：`/etc/dexmart/robot.env` 加一行 `MOTOR_PROTOCOL=mit`，每顆驅動器的 `01-11` 改回 `6`，重新開機。
+
 ## 6. 三種送訊模式
 
 driver 能不能送訊號給馬達，由 IPC 上 `/etc/dexmart/robot.env` 的 `MOTOR_TX_POLICY` 決定。
@@ -459,6 +499,7 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 - 安全限位：`min_position`、`max_position`、`max_velocity`、`max_torque`、`max_kp`、`max_kd` 都有值
 - MIT 範圍：`mit_p_max`、`mit_v_max`、`mit_t_max` 都有值（數值必須大於 0，啟動時檢查）
 - 馬達有回授、沒有故障鎖存、軟體急停沒有鎖住
+- CiA402 模式（預設）另外要有 `direction`、`zero_offset`、`cia402_inc_at_mit_zero`、`cia402_inc_sign`（5.8 節）
 
 缺任何一項，driver 會拒絕命令，GUI 的命令回覆會顯示原因。
 

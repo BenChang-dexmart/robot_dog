@@ -235,6 +235,29 @@ def test_release_status_returned_strings_are_ranked_and_have_a_reply_text():
     assert rank.index("sent") < rank.index("unconfirmed") < rank.index("pending")
 
 
+def test_cia402_release_reply_names_controlword_not_fd():
+    """motor_node._release_message: a cia402 pending Disable names 6041h, not FD; MIT keeps its FD text, mock is shared.
+
+    Read from the source (ast) and run with a stand-in self: motor_node imports rclpy, which the offline suite does not have.
+    """
+    import ast
+    import types
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "can_control" / "ros2"
+    fn = next(n for n in ast.walk(ast.parse((root / "motor_node.py").read_text()))
+              if isinstance(n, ast.FunctionDef) and n.name == "_release_message")
+    scope: dict = {}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), "motor_node.py", "exec"), scope)
+    release = scope["_release_message"]
+    cia402, mit = types.SimpleNamespace(_motor_protocol="cia402"), types.SimpleNamespace(_motor_protocol="mit")
+
+    pending = release(cia402, "pending", "Disable")
+    assert "6041h" in pending and "FD" not in pending
+    assert "FD 未送出" in release(mit, "pending", "Disable")
+    assert release(cia402, "mock", "Disable") == release(mit, "mock", "Disable")
+
+
 def test_refused_enable_leaves_the_safe_poll_running():
     world = _world_with(mapping_confirmed=False)
     world.rt._safe_poll_active = True
