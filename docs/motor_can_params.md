@@ -86,6 +86,7 @@
   - ID 11：`07-23/24/25`＝32/0/600，也就是 ±3.2 rad、±65.0 rad/s、±60.0 Nm。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id11_113940.jsonl`。
   - ID 12：`07-23/24/25`＝32/0/600，與 `config/motors.json` slot 12 的 `mit_*` 一致。`01-12`＝4。證據 `docs/evidence/2026-10-08_preflight_id12_113940.jsonl`。
   - 同一次稍早的第一輪（11:38，馬達未上電）三顆都 SDO 逾時、`can0` 進入 ERROR-PASSIVE，殘缺紀錄是 `docs/evidence/2026-10-08_preflight_id*_113846.jsonl`。
+- **2026-10-15 18:01，ID 4、10、11、12 `01-11` 6 → 5（CIA402_CAN），RAM 與 EEP（硬體讀值；筆電＋SOULDE 前腿板，操作員執行 mit_hmi SDK 只送 SDO 讀取）：** 改動由操作員進行（口述），工具與時間 `UNKNOWN`。同次讀到 `09-26`＝0、`09-27`＝4368（0x1110，意義 `UNKNOWN`）、`09-28`＝0、`09-29`＝0、`1800h:02`＝`FEh`、`1800h:05`＝10 ms、`1017h`＝0。§1 表格的 `01-11` 是 2026-09-30／10-08 的舊值。此模式上電自行進入 Operational 並以 10 ms 送 TPDO1。證據 `docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`。桌上 node 6 同日也是 `01-11`＝5（SDK `prepare()` 通過），讀取方式同上。
 - **2026-10-14 09:53，驅動器序號 `3082h`:00（硬體讀值；AAEON＋兩塊 SOULDE 板，操作員在 AAEON 上用 `cansend` 只送 SDO 讀取，Claude 解碼）：** 物件出處 [CANopen v8 §4 p.14]（SDO 章節的範例；OMSX 物件字典章節沒有列這個物件）。十顆都回 16 bytes：13 個 ASCII 字元、一個空白、兩個 `00`。序號的欄位意義（年週、型號、流水號）原廠文件沒有說明，`UNKNOWN`，不推論。證據 `docs/evidence/2026-10-14_sdo_3082h_drive_serial_10motors_aaeon.candump.log`（只有回覆幀）。
 
   | Node ID | 匯流排 | 驅動器序號 |

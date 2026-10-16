@@ -36,6 +36,8 @@ def generate_launch_description():
                               description="On a motor-bus fault: isolate (stop that bus) or all_stop (E-stop every bus)"),
         DeclareLaunchArgument("motor_tx_policy", default_value="RX_ONLY",
                               description="Motor TX lock: RX_ONLY, FD_ONLY, or MOTION"),
+        DeclareLaunchArgument("motor_protocol", default_value="cia402",
+                              description="Motor protocol: cia402 (CiA402 Profile Position over SDO, default) or mit (Raw MIT)"),
         DeclareLaunchArgument("imu_can_interface", default_value="",
                               description="IMU CAN interface for imu_backend=socketcan; blank = none. "
                                           "Confirm the name on the target host"),
@@ -51,6 +53,7 @@ def generate_launch_description():
                                        "motor_can_interfaces": LaunchConfiguration("motor_can_interfaces"),
                                        "bus_fault_policy": LaunchConfiguration("bus_fault_policy"),
                                        "motor_tx_policy": motor_tx_policy,
+                                       "motor_protocol": LaunchConfiguration("motor_protocol"),
                                        "joint_config_path": joint_config_path}]),
         Node(package="can_control", executable="dexmart_imu_driver", name="dexmart_hi14_imu_driver", output="screen",
              respawn=True, respawn_delay=3.0,   # an IMU driver crash must not take the motor driver down

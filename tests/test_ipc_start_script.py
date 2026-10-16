@@ -25,7 +25,8 @@ ADDR = "lo UNKNOWN 127.0.0.1/8\neth0 UP 192.168.1.10/24"
 NO_ADDR = "lo UNKNOWN 127.0.0.1/8\ndocker0 DOWN 172.17.0.1/16"
 LAUNCH_TAIL = [
     "launch", "dexmart_bringup", "system.launch.py", "motor_backend:=socketcan",
-    "motor_can_interface:=can_motor", "start_imu:=false", "motor_tx_policy:=RX_ONLY", "start_gui:=false",
+    "motor_can_interface:=can_motor", "start_imu:=false", "motor_tx_policy:=RX_ONLY", "motor_protocol:=cia402",
+    "start_gui:=false",
 ]
 
 
@@ -91,6 +92,28 @@ def test_bad_policy_exits_2(tmp_path: Path) -> None:
     assert res.returncode == 2
 
 
+@pytest.mark.parametrize("proto_env", [{}, {"MOTOR_PROTOCOL": ""}])
+def test_motor_protocol_unset_or_empty_defaults_to_cia402(tmp_path: Path, proto_env: dict) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", **proto_env)
+    assert res.returncode == 0, res.stderr
+    assert "motor_protocol:=cia402" in res.stdout.split()
+
+
+def test_motor_protocol_mit_is_passed(tmp_path: Path) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", MOTOR_PROTOCOL="mit")
+    assert res.returncode == 0, res.stderr
+    args = res.stdout.split()
+    assert "motor_protocol:=mit" in args
+    assert "motor_protocol:=cia402" not in args
+
+
+@pytest.mark.parametrize("bad", ["BOGUS", "MIT"])  # matching is case-sensitive, as for MOTOR_TX_POLICY
+def test_bad_motor_protocol_exits_2(tmp_path: Path, bad: str) -> None:
+    res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", MOTOR_PROTOCOL=bad)
+    assert res.returncode == 2
+    assert "bad MOTOR_PROTOCOL" in res.stdout
+
+
 def test_launch_file_gates_imu_node_on_start_imu() -> None:
     text = LAUNCH.read_text()
     assert '"start_imu"' in text
@@ -141,7 +164,7 @@ def test_address_already_present_launches_at_once(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     assert "dexmart-robot: network address on eth0 after 0 s" in res.stdout
     assert _ip_calls(tmp_path) == 1
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 def test_address_appearing_after_polls_launches_when_it_appears(tmp_path: Path) -> None:
@@ -152,7 +175,7 @@ def test_address_appearing_after_polls_launches_when_it_appears(tmp_path: Path) 
     assert res.returncode == 0, res.stderr
     assert "dexmart-robot: network address on eth0 after 2 s" in res.stdout
     assert _ip_calls(tmp_path) == 3
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 def test_no_address_within_timeout_starts_anyway(tmp_path: Path) -> None:
@@ -164,7 +187,7 @@ def test_no_address_within_timeout_starts_anyway(tmp_path: Path) -> None:
     assert "dexmart-robot: no network address after 2 s, starting anyway" in res.stdout
     assert "sudo systemctl restart dexmart-robot" in res.stdout
     assert "network address on" not in res.stdout
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 def test_non_integer_wait_falls_back_and_still_launches(tmp_path: Path) -> None:
@@ -172,7 +195,7 @@ def test_non_integer_wait_falls_back_and_still_launches(tmp_path: Path) -> None:
     res = run_script(tmp_path, MOTOR_CAN_INTERFACE="can_motor", DEXMART_NET_WAIT_S="abc")
     assert res.returncode == 0, res.stderr
     assert "dexmart-robot: network address on eth0 after 0 s" in res.stdout
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 def test_localhost_discovery_never_calls_ip(tmp_path: Path) -> None:
@@ -218,7 +241,7 @@ def test_bridge_address_does_not_end_the_wait(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     assert "dexmart-robot: network address on wlan0 after 2 s" in res.stdout
     assert _ip_calls(tmp_path) == 3
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 def test_bridge_address_alone_times_out(tmp_path: Path) -> None:
@@ -262,7 +285,7 @@ def test_net_if_waits_for_the_named_interface(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     assert "dexmart-robot: network address on wlan0 after 2 s" in res.stdout
     assert _ip_calls(tmp_path) == 3
-    assert res.stdout.split()[-8:] == LAUNCH_TAIL
+    assert res.stdout.split()[-len(LAUNCH_TAIL):] == LAUNCH_TAIL
 
 
 @pytest.mark.parametrize("line", [

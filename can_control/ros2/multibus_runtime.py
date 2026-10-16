@@ -25,9 +25,18 @@ from typing import Iterable
 
 from ..motor_manager import MotorManagerError, MotorRecord
 from ..motor_model import MotorCommand, MotorConfig, MotorModelError, validate_motor_configs
+from .cia402_runtime import Cia402MotorRuntime
 from .motor_runtime import MitMotorRuntime, MotorRuntimeError, RuntimeMetrics
 
 BUS_FAULT_POLICIES = ("isolate", "all_stop")
+# motor_protocol (motor_node.py): the runtime class every bus is built from. MitMotorRuntime stays the class default.
+MOTOR_PROTOCOLS = {"mit": MitMotorRuntime, "cia402": Cia402MotorRuntime}
+
+
+def motor_protocol_class(name: str) -> type:
+    if name not in MOTOR_PROTOCOLS:
+        raise ValueError(f"motor_protocol must be one of {sorted(MOTOR_PROTOCOLS)}, not {name!r}")
+    return MOTOR_PROTOCOLS[name]
 
 
 class _ManagerView:
@@ -75,6 +84,8 @@ class MultiBusMotorRuntime:
         max_position_step_rad: float = 0.1745,
         transport_factory: Callable[[str], object] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        runtime_class: type = MitMotorRuntime,
+        runtime_kwargs: Mapping[str, object] | None = None,
     ) -> None:
         if not buses:
             raise MotorRuntimeError("at least one CAN bus must be configured")
@@ -113,14 +124,14 @@ class MultiBusMotorRuntime:
                 )
             self._owner[config.slot_index] = config.bus if config.bus is not None else default_bus
 
-        self.buses: dict[str, MitMotorRuntime] = {}
+        self.buses: dict[str, MitMotorRuntime | Cia402MotorRuntime] = {}
         for name in names:
             per_bus = [
                 config if self._owner[config.slot_index] == name
                 else replace(config, motor_id=None, enabled_in_config=False, mapping_confirmed=False)
                 for config in normalized
             ]
-            self.buses[name] = MitMotorRuntime(
+            self.buses[name] = runtime_class(
                 per_bus,
                 backend=backend,
                 interface=self._interfaces[name],
@@ -133,6 +144,7 @@ class MultiBusMotorRuntime:
                 max_position_step_rad=max_position_step_rad,
                 transport_factory=transport_factory,
                 clock=clock,
+                **dict(runtime_kwargs or {}),
             )
         for name, runtime in self.buses.items():
             runtime.on_bus_fault = lambda bus=name: self._on_bus_fault(bus)
@@ -435,4 +447,4 @@ def parse_bus_spec(spec: str) -> dict[str, str]:
     return result
 
 
-__all__ = ["BUS_FAULT_POLICIES", "MultiBusMotorRuntime", "parse_bus_spec"]
+__all__ = ["BUS_FAULT_POLICIES", "MOTOR_PROTOCOLS", "MultiBusMotorRuntime", "motor_protocol_class", "parse_bus_spec"]

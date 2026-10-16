@@ -13,6 +13,7 @@ import pytest
 
 from can_control import fence_stamp
 from can_control.motor_model import MotorModelError, default_motor_configs, load_motor_configs, validate_motor_configs
+from can_control.ros2.cia402_runtime import Cia402MotorRuntime
 from can_control.ros2.motor_runtime import MitMotorRuntime, MotorRuntimeError
 from can_control.ros2.multibus_runtime import MultiBusMotorRuntime
 
@@ -372,3 +373,76 @@ def test_virtual_rx_only_sends_nothing_on_disable():
     for _ in range(3):
         world.step(0.1)
     assert world.bus.sent == [] and world.rt.metrics().fd_pending_ids == ()
+
+
+# --- motor_protocol=cia402 (2026-10-16): the CiA402 TX fence, frame by frame (Cia402MotorRuntime._send_locked) ---------
+# FD_ONLY: SDO expedited uploads only. MOTION: uploads, plus expedited downloads to 6040h, 6060h, 607Ah, 6081h, 6083h,
+# 6084h only. NMT, SYNC, PDO, node 0, COB >= 0x680, DLC != 8, FD, FC, FE and MIT frames are refused under every policy.
+def _cia402_armed(policy: str | None):
+    runtime = Cia402MotorRuntime(default_motor_configs(), backend="socketcan", interface="can0", tx_policy=policy,
+                                 clock=lambda: 100.0)
+    transport = RecordingTransport()
+    runtime._transport = transport
+    runtime._transmit_ready = True
+    return runtime, transport
+
+
+def test_cia402_default_policy_is_rx_only():
+    assert Cia402MotorRuntime(default_motor_configs(), backend="socketcan", interface="can0").tx_policy == "RX_ONLY"
+
+
+@pytest.mark.parametrize("policy", ["motion_please", "", "ALL", "FD", "motion", " MOTION", "MOTION ", "fd_only"])
+def test_cia402_unknown_policy_is_rejected(policy):
+    with pytest.raises(MotorRuntimeError):
+        Cia402MotorRuntime(default_motor_configs(), backend="socketcan", interface="can0", tx_policy=policy)
+
+
+_UP = {"FD_ONLY", "MOTION"}   # SDO upload requests
+_DOWN = {"MOTION"}            # allowlisted expedited downloads
+_NONE: set = set()
+CIA402_MATRIX = [
+    ("upload 1000h node 1 (discovery)", 0x601, bytes.fromhex("40 00 10 00 00 00 00 00"), _UP),
+    ("upload 6041h node 6 (statusword)", 0x606, bytes.fromhex("40 41 60 00 00 00 00 00"), _UP),
+    ("upload 6064h node 6 (position)", 0x606, bytes.fromhex("40 64 60 00 00 00 00 00"), _UP),
+    ("upload node 127 (top of the SDO range)", 0x67F, bytes.fromhex("40 41 60 00 00 00 00 00"), _UP),
+    ("download 6040h 0x06 (shutdown)", 0x606, bytes.fromhex("2B 40 60 00 06 00 00 00"), _DOWN),
+    ("download 6040h 0x07 (switch on)", 0x606, bytes.fromhex("2B 40 60 00 07 00 00 00"), _DOWN),
+    ("download 6040h 0x0F (enable operation)", 0x606, bytes.fromhex("2B 40 60 00 0F 00 00 00"), _DOWN),
+    ("download 6040h 0x3F (set-point)", 0x606, bytes.fromhex("2B 40 60 00 3F 00 00 00"), _DOWN),
+    ("download 6040h 0x02 (quick stop)", 0x606, bytes.fromhex("2B 40 60 00 02 00 00 00"), _DOWN),
+    ("download 6040h 0x00 (disable voltage)", 0x606, bytes.fromhex("2B 40 60 00 00 00 00 00"), _DOWN),
+    ("download 6060h = 1 (profile position)", 0x606, bytes.fromhex("2F 60 60 00 01 00 00 00"), _DOWN),
+    ("download 607Ah target", 0x606, bytes.fromhex("23 7A 60 00 E8 03 00 00"), _DOWN),
+    ("download 6081h profile velocity", 0x606, bytes.fromhex("23 81 60 00 E8 03 00 00"), _DOWN),
+    ("download 6083h profile accel", 0x606, bytes.fromhex("23 83 60 00 D0 07 00 00"), _DOWN),
+    ("download 6084h profile decel", 0x606, bytes.fromhex("23 84 60 00 D0 07 00 00"), _DOWN),
+    ("download 6041h (read-only status word)", 0x606, bytes.fromhex("2B 41 60 00 00 00 00 00"), _NONE),
+    ("download 1010h:01 store parameters", 0x606, bytes.fromhex("23 10 10 01 73 61 76 65"), _NONE),
+    ("download 607Bh (not on the list)", 0x606, bytes.fromhex("23 7B 60 00 00 00 00 00"), _NONE),
+    ("download 0x22 (not expedited) to 607Ah", 0x606, bytes.fromhex("22 7A 60 00 E8 03 00 00"), _NONE),
+    ("upload with DLC 7", 0x606, bytes.fromhex("40 41 60 00 00 00 00"), _NONE),
+    ("FD payload on id 6", 0x606, bytes.fromhex("FF FF FF FF FF FF FF FD"), _NONE),
+    ("FC payload on id 6", 0x606, bytes.fromhex("FF FF FF FF FF FF FF FC"), _NONE),
+    ("FE payload on id 6", 0x606, bytes.fromhex("FF FF FF FF FF FF FF FE"), _NONE),
+    ("MIT command frame on id 6", 0x016, bytes.fromhex("7F FF 81 F0 00 33 37 FF"), _NONE),
+    ("NMT start node 6", 0x000, bytes.fromhex("01 06"), _NONE),
+    ("NMT pre-operational node 0", 0x000, bytes.fromhex("80 00"), _NONE),
+    ("SYNC", 0x080, bytes(0), _NONE),
+    ("RPDO 0x206", 0x206, bytes.fromhex("0F 00 E8 03 00 00 00 00"), _NONE),
+    ("TPDO 0x186", 0x186, bytes(8), _NONE),
+    ("node 0 upload (COB 0x600)", 0x600, bytes.fromhex("40 41 60 00 00 00 00 00"), _NONE),
+    ("COB 0x680 with an SDO payload", 0x680, bytes.fromhex("40 41 60 00 00 00 00 00"), _NONE),
+]
+
+
+@pytest.mark.parametrize("policy", ["RX_ONLY", "FD_ONLY", "MOTION"])
+@pytest.mark.parametrize("label, arbitration_id, payload, allowed", CIA402_MATRIX, ids=[row[0] for row in CIA402_MATRIX])
+def test_cia402_fence_matrix(policy, label, arbitration_id, payload, allowed):
+    runtime, transport = _cia402_armed(policy)
+    if policy in allowed:
+        runtime._send_locked(arbitration_id, payload)
+        assert transport.sent == [(arbitration_id, bytes(payload))]
+    else:
+        with pytest.raises(MotorRuntimeError):
+            runtime._send_locked(arbitration_id, payload)
+        assert transport.sent == []

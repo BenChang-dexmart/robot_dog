@@ -106,6 +106,7 @@
 | P-34 | 按 F12（軟體急停）後 driver 停止安全輪詢；馬達只在被 FD 輪詢時回覆，所以**所有馬達回授消失**，看起來像斷線或匯流排故障 | 2026-10-05 15:15:09–15:15:39：HMI log F12→急停重設 15:15:13→重開輪詢 15:15:39.5；candump 這 30 秒沒有任何 `0x00N`／`0x01N` 訊框（硬體） | F12 之後要在診斷頁重開安全輪詢才有回授；手掃校準中途按 F12，那次手掃會因回授中斷 > 2 秒被拒，要重掃。回授消失時先查 HMI log 有沒有 F12，再懷疑接線 |
 | P-35 | 離線假馬達若回授**永遠新鮮**，會藏住「沒被輪詢的馬達不回覆」這類問題：10-05 多顆即時模式離線全綠，10-06 上實機第二顆一律被拒 | 硬體 2026-10-06（`docs/evidence/2026-10-06_ros_rr_multi_live_motion_110013_logs/`）；`can_control/hmi/sim_source.py` 與 `tests/test_hmi_live.py` 的 Rig 都是永遠新鮮 | 牽涉輪詢、回授新鮮度、多顆的改動，測試要用「只回覆送給自己的幀」的假匯流排（`tests/test_safe_poll_with_enabled.py` 的 `PolledDrives`） |
 | P-36 | **hip、thigh 沒有機械擋塊**：它們的 `min_position`／`max_position` 是操作員手掃時認定的正常運動範圍，沒出力時（尤其 hip）會因重力甩出這個範圍。**calf 有擋塊**：手掃兩端就是擋塊，垂下時靠在上端擋塊 | 操作員口述 2026-10-06 下午（`OBSERVED`）；同日上午 hip 沒出力時甩到原始 +1.565／−1.283，calf 垂下停在 1.320–1.325（掃到的上端 1.3215–1.3277） | hip、thigh 不要寫「扳到擋塊」；出力前關節要在範圍內（GUI 只放行 3° 以內）。calf 限位內縮 0.01 rad 是離擋塊的餘裕，垂下時一定在限位外一點點，靠 3° 放行 |
+| P-37 | PJI106 `01-11`＝5（CIA402_CAN）上電後**自己進 NMT Operational**，每 10 ms 送 TPDO1（不需要主機送 NMT Start）；SOULDE USB2CAN 遇到兩幀幾乎同時到達會丟一幀（跨通道也會），所以 SDO 回覆掉約 1.5 %，看起來像連線不穩 | 2026-10-15 硬體：`docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`（Operational 掉 1.3–2.2 %、NMT Pre-op 後 0/4291；重新上電 TPDO 又出現） | 用 SOULDE 接 CiA402 模式的馬達時，連線後先送 NMT Enter Pre-operational（mit_hmi `soulde_serial` 預設自動做，看到 TPDO 會重送）；連兩個通道（`@1+2`）。SDO 掉包先查匯流排上有沒有 PDO，不要先懷疑接線 |
 
 ## 5. 被取代的結論（保留追溯）
 

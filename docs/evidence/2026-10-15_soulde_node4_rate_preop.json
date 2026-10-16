@@ -1,0 +1,380 @@
+{
+  "port": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_394F354B3035-if00",
+  "channel": 1,
+  "node": 4,
+  "absent": 127,
+  "arguments": {
+    "channel": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_394F354B3035-if00@1",
+    "node": 4,
+    "absent": 127,
+    "frames": 12,
+    "rates": [
+      50.0,
+      100.0,
+      200.0,
+      250.0
+    ],
+    "seconds": 10.0,
+    "latency_n": 2000,
+    "min_gap": 0.001,
+    "out": "bench_evidence/20261015-soulde-node4-rate-preop.json",
+    "selftest": false
+  },
+  "_MIN_GAP": 0.001,
+  "start_time": "2026-10-15T18:04:45",
+  "notes": [
+    "payload is SDO upload of READ_OBJECTS only: 1000h:00h, 1001h:00h, 1018h:00h, 1018h:01h",
+    "RX load is one reply per cycle, not one feedback frame per motor",
+    "frames to the absent node are not observed at all: nothing in this file checks their delivery",
+    "only one frame per cycle is observed: with lost == 0 over n sampled frames the loss rate is bounded at roughly 3/n (95 %)",
+    "latency is measured from before the send call, so it includes the pacing wait of that frame (up to _MIN_GAP)",
+    "load latency also carries up to about one _MIN_GAP of stamp delay (RX is not read while a send paces); do not subtract phase 1 latency from load latency",
+    "a load reply is matched by object: replies later than len(usable_tags) cycles match a newer request. A row with superseded_pending > 0 or unmatched_replies > 0 has unreliable lost, latency and per-position numbers"
+  ],
+  "preconditions": {
+    "probes": [
+      {
+        "object": "1000h:00h",
+        "reply_hex": "4300100092010200"
+      },
+      {
+        "object": "1001h:00h",
+        "reply_hex": "4f01100000000000"
+      },
+      {
+        "object": "1018h:00h",
+        "reply_hex": "4f18100004000000"
+      },
+      {
+        "object": "1018h:01h",
+        "reply_hex": "431810015a050000"
+      }
+    ],
+    "usable_tags": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "absent_requests": 3,
+    "absent_replies": 0
+  },
+  "latency": {
+    "count": 2000,
+    "lost": 0,
+    "send_errors": 0,
+    "drained_after_timeout": 0,
+    "stale_replies": 0,
+    "ms": {
+      "n": 2000,
+      "min": 0.544,
+      "p50": 1.076,
+      "p95": 1.399,
+      "p99": 1.48,
+      "max": 3.482
+    }
+  },
+  "load": [
+    {
+      "rate_hz": 50.0,
+      "seconds": 10.0,
+      "cycles_sent": 500,
+      "frames_sent": 6000,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 500,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "loss_upper_95_pct": 0.6,
+      "replies_per_position": [
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        41,
+        41,
+        41
+      ],
+      "sends_per_position": [
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        41,
+        41,
+        41
+      ],
+      "lost_per_position": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "latency_ms": {
+        "n": 500,
+        "min": 0.532,
+        "p50": 1.207,
+        "p95": 1.716,
+        "p99": 1.773,
+        "max": 2.09
+      },
+      "burst_ms": {
+        "n": 500,
+        "min": 12.279,
+        "p50": 12.793,
+        "p95": 13.049,
+        "p99": 13.213,
+        "max": 14.562
+      },
+      "overruns": 0,
+      "slots_skipped": 0,
+      "achieved_cycle_hz": 50.034,
+      "unmatched_replies": 0,
+      "superseded_pending": 0
+    },
+    {
+      "rate_hz": 100.0,
+      "seconds": 10.0,
+      "cycles_sent": 500,
+      "frames_sent": 6000,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 500,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "loss_upper_95_pct": 0.6,
+      "replies_per_position": [
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        41,
+        41,
+        41
+      ],
+      "sends_per_position": [
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        41,
+        41,
+        41
+      ],
+      "lost_per_position": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "latency_ms": {
+        "n": 500,
+        "min": 0.547,
+        "p50": 1.253,
+        "p95": 1.736,
+        "p99": 1.785,
+        "max": 1.875
+      },
+      "burst_ms": {
+        "n": 500,
+        "min": 12.263,
+        "p50": 12.881,
+        "p95": 13.119,
+        "p99": 13.614,
+        "max": 20.472
+      },
+      "overruns": 500,
+      "slots_skipped": 501,
+      "achieved_cycle_hz": 49.985,
+      "unmatched_replies": 0,
+      "superseded_pending": 0
+    },
+    {
+      "rate_hz": 200.0,
+      "seconds": 10.0,
+      "cycles_sent": 666,
+      "frames_sent": 7992,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 666,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "loss_upper_95_pct": 0.45,
+      "replies_per_position": [
+        56,
+        56,
+        56,
+        56,
+        56,
+        56,
+        55,
+        55,
+        55,
+        55,
+        55,
+        55
+      ],
+      "sends_per_position": [
+        56,
+        56,
+        56,
+        56,
+        56,
+        56,
+        55,
+        55,
+        55,
+        55,
+        55,
+        55
+      ],
+      "lost_per_position": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "latency_ms": {
+        "n": 666,
+        "min": 0.546,
+        "p50": 1.208,
+        "p95": 1.722,
+        "p99": 1.963,
+        "max": 3.429
+      },
+      "burst_ms": {
+        "n": 666,
+        "min": 12.269,
+        "p50": 12.792,
+        "p95": 13.007,
+        "p99": 14.388,
+        "max": 16.431
+      },
+      "overruns": 666,
+      "slots_skipped": 1334,
+      "achieved_cycle_hz": 66.614,
+      "unmatched_replies": 0,
+      "superseded_pending": 0
+    },
+    {
+      "rate_hz": 250.0,
+      "seconds": 10.0,
+      "cycles_sent": 625,
+      "frames_sent": 7500,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 625,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "loss_upper_95_pct": 0.48,
+      "replies_per_position": [
+        53,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52
+      ],
+      "sends_per_position": [
+        53,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52
+      ],
+      "lost_per_position": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "latency_ms": {
+        "n": 625,
+        "min": 0.654,
+        "p50": 1.217,
+        "p95": 1.723,
+        "p99": 1.757,
+        "max": 1.799
+      },
+      "burst_ms": {
+        "n": 625,
+        "min": 12.254,
+        "p50": 12.905,
+        "p95": 13.013,
+        "p99": 13.2,
+        "max": 15.949
+      },
+      "overruns": 625,
+      "slots_skipped": 1876,
+      "achieved_cycle_hz": 62.494,
+      "unmatched_replies": 0,
+      "superseded_pending": 0
+    }
+  ],
+  "error": null
+}

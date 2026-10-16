@@ -31,8 +31,31 @@ from can_control.motor_model import MotorConfig, default_motor_configs, save_mot
 from can_control.ros2 import imu_node as imu_module  # noqa: E402
 from can_control.ros2.imu_node import HI14ImuNode  # noqa: E402
 from can_control.ros2.motor_node import MotorDriverNode  # noqa: E402
+from can_control.ros2.cia402_runtime import Cia402MotorRuntime  # noqa: E402
 
 TIMEOUT_S = 10.0
+
+
+def test_default_motor_protocol_is_cia402_and_enable_needs_calibration(tmp_path, monkeypatch):
+    """Node default = CiA402: an MIT-calibrated slot is still refused until the cia402 fields are set (mock, offline)."""
+
+    slot6 = MotorConfig(
+        slot_index=6, joint_name="FR_calf", motor_id=6, min_position=-1.02, max_position=0.29, max_velocity=1.0,
+        max_torque=3.0, max_kp=20.0, max_kd=2.0, enabled_in_config=True, mapping_confirmed=True, mit_p_max=3.2,
+        mit_v_max=65.0, mit_t_max=60.0, direction=1, zero_offset=0.0,
+    )
+    path = tmp_path / "motors.json"
+    save_motor_configs(path, [slot6 if c.slot_index == 6 else c for c in default_motor_configs()])
+    monkeypatch.setenv("DEXMART_MOTOR_CONFIG", str(path))
+    rclpy.init()
+    node = MotorDriverNode()
+    try:
+        assert isinstance(node.runtime, Cia402MotorRuntime)
+        reply = node._set_enable(SetMotorEnable.Request(joint_name="FR_calf", enable=True), SetMotorEnable.Response())
+        assert reply.success is False and "not calibrated for CiA402" in reply.message
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
 
 
 def _wait_for(predicate, timeout_s: float = TIMEOUT_S) -> bool:
@@ -50,7 +73,8 @@ class Harness:
         os.environ["DEXMART_MOTOR_CONFIG"] = config_path
         os.environ.setdefault("ROS_LOCALHOST_ONLY", "1")
         os.environ.setdefault("ROS_DOMAIN_ID", str(random.randint(100, 200)))
-        rclpy.init()
+        # These harness tests exercise the MIT runtime, so the protocol is pinned to mit (the node default is cia402).
+        rclpy.init(args=["--ros-args", "-p", "motor_protocol:=mit"])
         self.motor = MotorDriverNode()
         self.imu = HI14ImuNode()
         self.client = Node("dexmart_test_client")

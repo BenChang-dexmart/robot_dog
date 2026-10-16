@@ -186,7 +186,8 @@ def test_disable_received_while_waiting_is_not_sent_once_the_interface_appears(r
     config = tmp_path / "motors6.json"
     save_motor_configs(config, [slot6 if c.slot_index == 6 else c for c in default_motor_configs()])
     monkeypatch.setenv("DEXMART_MOTOR_CONFIG", str(config))
-    _init("backend:=socketcan", f"motor_can_interface:={MISSING_MOTOR}", "motor_tx_policy:=FD_ONLY")
+    # MIT-specific: the test patches the MIT runtime's transport and calls step_scheduler_once (the node default is cia402)
+    _init("backend:=socketcan", f"motor_can_interface:={MISSING_MOTOR}", "motor_tx_policy:=FD_ONLY", "motor_protocol:=mit")
     node = MotorDriverNode()
     try:
         assert node._connected is False

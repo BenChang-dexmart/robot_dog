@@ -38,8 +38,9 @@ from ..motor_model import (
     load_motor_configs,
     save_motor_configs,
 )
+from .cia402_runtime import Cia402MotorRuntime
 from .motor_runtime import MitMotorRuntime, MotorRuntimeError
-from .multibus_runtime import BUS_FAULT_POLICIES, MultiBusMotorRuntime, parse_bus_spec
+from .multibus_runtime import BUS_FAULT_POLICIES, MultiBusMotorRuntime, motor_protocol_class, parse_bus_spec
 
 
 MODE_TO_WIRE = {
@@ -87,6 +88,14 @@ class MotorDriverNode(Node):
         # Largest move of one staged POSITION/RAW_MIT target (MitMotorRuntime._check_position_step_locked);
         # 10 deg covers the GUI ramp and a reply stall. Bench value, UNVERIFIED on the robot.
         self.declare_parameter("max_position_step_rad", 0.1745)
+        # motor_protocol: cia402 (CiA402 Profile Position over SDO, the default) or mit (Raw MIT). Set by the launch
+        # argument; system.yaml does not repeat it, because node-scoped YAML values override launch arguments.
+        self.declare_parameter("motor_protocol", "cia402")
+        # CiA402 only. UNVERIFIED on the robot: inc per output rev is a desk eyeball (2026-10-16), not a measurement.
+        self.declare_parameter("cia402_inc_per_output_rev", 180000.0)
+        self.declare_parameter("cia402_sdo_timeout_sec", 0.05)
+        self.declare_parameter("cia402_profile_velocity_inc_s", 1000)
+        self.declare_parameter("cia402_profile_accel_inc_s2", 2000)
 
         backend = str(self.get_parameter("backend").value).strip().lower()
         interface = str(self.get_parameter("motor_can_interface").value).strip()
@@ -101,6 +110,17 @@ class MotorDriverNode(Node):
         diagnostic_rate = float(self.get_parameter("diagnostic_rate_hz").value)
         keepalive_hz = float(self.get_parameter("enable_keepalive_hz").value)
         max_step = float(self.get_parameter("max_position_step_rad").value)
+        protocol = str(self.get_parameter("motor_protocol").value)   # exact match, like tx_policy
+        protocol_class = motor_protocol_class(protocol)   # ValueError for any other value
+        if protocol == "cia402":
+            runtime_kwargs = {
+                "inc_per_output_rev": float(self.get_parameter("cia402_inc_per_output_rev").value),
+                "sdo_timeout_s": float(self.get_parameter("cia402_sdo_timeout_sec").value),
+                "profile_velocity_inc_s": int(self.get_parameter("cia402_profile_velocity_inc_s").value),
+                "profile_accel_inc_s2": int(self.get_parameter("cia402_profile_accel_inc_s2").value),
+            }
+        else:
+            runtime_kwargs = {}
         if bitrate <= 0:
             raise ValueError("motor_can_bitrate must be positive")
         if not math.isfinite(publish_rate) or publish_rate <= 0:
@@ -125,7 +145,8 @@ class MotorDriverNode(Node):
             "motor_tx_policy", "control_rate_hz", "feedback_timeout_sec", "command_timeout_sec",
             "command_timeout_action",
             "joint_config_path", "publish_rate_hz", "diagnostic_rate_hz", "enable_keepalive_hz",
-            "max_position_step_rad",
+            "max_position_step_rad", "motor_protocol", "cia402_inc_per_output_rev", "cia402_sdo_timeout_sec",
+            "cia402_profile_velocity_inc_s", "cia402_profile_accel_inc_s2",
         ):
             current = self.get_parameter(name)
             self.set_descriptor(name, ParameterDescriptor(type=current.type_.value, read_only=True))
@@ -147,7 +168,7 @@ class MotorDriverNode(Node):
         self._shutdown_called = False
         self._connected = False   # True once runtime.start() has opened the bus(es); see _try_connect
 
-        self.runtime: MitMotorRuntime | MultiBusMotorRuntime
+        self.runtime: MitMotorRuntime | Cia402MotorRuntime | MultiBusMotorRuntime
         if buses:
             self.runtime = MultiBusMotorRuntime(
                 self.configs,
@@ -161,9 +182,11 @@ class MotorDriverNode(Node):
                 bus_fault_policy=bus_fault_policy,
                 keepalive_hz=keepalive_hz,
                 max_position_step_rad=max_step,
+                runtime_class=protocol_class,
+                runtime_kwargs=runtime_kwargs,
             )
         else:
-            self.runtime = MitMotorRuntime(
+            self.runtime = protocol_class(
                 self.configs,
                 backend=backend,
                 interface=interface,
@@ -174,6 +197,7 @@ class MotorDriverNode(Node):
                 tx_policy=tx_policy,
                 keepalive_hz=keepalive_hz,
                 max_position_step_rad=max_step,
+                **runtime_kwargs,
             )
         if backend == "socketcan":
             if not interface and not buses:

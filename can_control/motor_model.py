@@ -120,6 +120,10 @@ class MotorConfig:
     mit_t_max: float | None = None
     # Logical CAN bus name (for example "front"/"rear"); null = single-bus config.
     bus: str | None = None
+    # CiA402 (motor_protocol=cia402) only: 6064h reading at MIT raw p = 0, and the sign of 6064h against MIT raw p.
+    # Both null = not calibrated for CiA402 (Enable and POSITION refused). The rest of the calibration is the MIT one.
+    cia402_inc_at_mit_zero: int | None = None
+    cia402_inc_sign: int | None = None
 
     def __post_init__(self) -> None:
         if self.bus is not None and (not isinstance(self.bus, str) or not self.bus.strip()):
@@ -177,6 +181,12 @@ class MotorConfig:
             if value is not None and not 0 <= value <= protocol_max:
                 raise MotorModelError(f"{field_name} must be within [0, {protocol_max:g}]")
 
+        if self.cia402_inc_at_mit_zero is not None and (
+                isinstance(self.cia402_inc_at_mit_zero, bool) or not isinstance(self.cia402_inc_at_mit_zero, int)):
+            raise MotorModelError("cia402_inc_at_mit_zero must be an integer or null")
+        if self.cia402_inc_sign is not None and (
+                isinstance(self.cia402_inc_sign, bool) or self.cia402_inc_sign not in (-1, 1)):
+            raise MotorModelError("cia402_inc_sign must be -1, 1, or null")
         if not isinstance(self.enabled_in_config, bool):
             raise MotorModelError("enabled_in_config must be a boolean")
         if not isinstance(self.mapping_confirmed, bool):
@@ -260,6 +270,8 @@ class MotorConfig:
             mit_v_max=data.get("mit_v_max"),
             mit_t_max=data.get("mit_t_max"),
             bus=data.get("bus"),
+            cia402_inc_at_mit_zero=data.get("cia402_inc_at_mit_zero"),
+            cia402_inc_sign=data.get("cia402_inc_sign"),
         )
 
 

@@ -1,6 +1,61 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-15 收工（交付包定稿、5.7 實機、IPC 網路線重新檢查）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+**最後更新：2026-10-15 晚（新增 §0 CiA402；其餘為同日收工狀態）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+
+## 0. 2026-10-16 先看這裡：CiA402（CAN）控制
+
+**10-16 早上結果（硬體，數值取自 HMI 截圖，方向是人工觀察）：** 桌上 node 6：45000 inc 約等於輸出軸 90°（目測），inc 增加時順時鐘轉，觀看方向 `UNKNOWN`；斷電重開後讀取正常，證據 `docs/evidence/2026-10-16_hmi_cia402_desk_node6*.md`。狗上 node 4：+500、+5000 inc 都走到目標，誤差 0，target reached 亮，沒有 EMCY，方向順時鐘；已按 Disable Voltage，證據 `docs/evidence/2026-10-16_hmi_cia402_dog_node4.md`。發現的 HMI 問題：「估算輸出角度」是用絕對位置換算，和實際轉了多少無關；目標欄填 `+45000` 會被當成絕對位置。修正（改成相對中心顯示，並加 CSV log）進行中。
+
+**10-16 上午追加（硬體，操作員執行）：**
+- MIT p 與 6064h 的換算：11 顆量測後得到 `6064h = 90000 + p × 180000/2π`，正負號為 +1；前腿 4 顆是先寫預測值、再讀實測值，最大差 107 inc。證據：`docs/evidence/2026-10-16_node6_mit_p_vs_cia402_inc.md`、`…_dog_rear_…`、`…_dog_front_…`。
+- 依操作員決定，`config/motors.json` 的 slot 1–3、7–12 寫入 `cia402_inc_at_mit_zero=90000`、`cia402_inc_sign=1`；4 號（FR_hip）不寫。
+- **12 顆馬達的 `01-11` 現在都是 5（CiA402）。**
+- ROS driver 新增 `motor_protocol`，預設 `cia402`；`robot.env` 以 `MOTOR_PROTOCOL` 設定。筆電上用前腿板跑 FL_calf：讀角度、POSITION 移到 −0.011（到位）、急停（0x02，接著 0x00），都正常。證據：`docs/evidence/2026-10-16_ros_cia402_fl_calf_laptop.md`。實測時用的版本，還沒加入審查要求的「停止幀重送直到確認」修正。
+- 交付 AAEON 要裝新的 IPC 包，步驟見 `scratch/aaeon_cia402_install_20261016.md`。裝完必須把 `motors.json` 換成 bundle 版。
+
+**目標（操作員 2026-10-15）：** 工研院習慣用 CiA402-CAN 控制馬達。在原本的 MIT 之外新增 CiA402 模式；先在桌上 node 6 測，再上狗只動 4 號。狗下週送；10-16 的驗收不用這幾顆。
+
+**10-15 根因（硬體，證據 `docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`）：** `01-11`＝5（CIA402_CAN）的 PJI106 上電後自己進 Operational，每 10 ms 送 TPDO1。SOULDE 板遇到兩幀幾乎同時到達會丟一幀，所以 SDO 回覆掉約 1.5 %，這就是 HMI 出現「node 4: no SDO reply」的原因。送 NMT Enter Pre-operational 後掉包變 0（4291 次）；重新上電後 TPDO 又會出現。在 Pre-op 下，CiA402 PP 仍可經 SDO 操作（node 6）。
+
+**馬達模式現況：** 4、10、11、12 的 `01-11` 已是 5（RAM 與 EEP，操作員改）。**ROS driver 與交付包走 MIT（`01-11`＝6）：在改回 6 之前，FL 10–12 不會回應 MIT。** 狗出貨前要由操作員決定各顆的模式（`docs/motor_can_params.md` §5）。
+
+**mit_hmi 未 commit 的改動（全部 mock／離線，未上實機）：**
+
+- SDO 讀取逾時自動重試 2 次（寫入不重試）。代價：沒回應的節點要等 3 × `sdo_timeout` 才報錯。
+- `soulde_serial` 在某個通道看到 TPDO（0x181–0x4FF）時，就在那個通道送 NMT Enter Pre-operational，每個通道每秒最多送一次。開啟時不送。MIT 模式（`01-11`＝6）的馬達不送 TPDO，所以收不到 NMT；NMT 對 MIT 會有什麼影響目前 `UNKNOWN`。`nmt_start()` 或 `close()` 會停止重送。HMI 的掃描與 `hmi_readonly_check.py` 不送 NMT。
+- HMI 新增第四頁「CiA402」：Prepare、Enable、Move（絕對位置，限制在 Enable 時位置 ± N inc）、Halt、Quick stop、Disable Voltage、Fault reset。預設 N＝500 inc（上限 50000）、vmax＝1000 inc/s（上限 10000）、加減速＝2000（上限 20000）。說明見 `mit_hmi/docs/CIA402_PAGE.md`。
+- 離線測試結果：見本節末「檢查」。
+
+**啟動 HMI（用原始碼，不要用交付包裡的執行檔，執行檔沒有這些改動）：**
+
+```bash
+cd ~/桌面/Dexmart/mit_hmi
+scripts/hmi_linux.sh --backend soulde_serial --channel /dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_<序號>-if00@1+2 --node <ID>
+```
+
+一定要用 `@1+2`。只連一個通道時，看不到另一個通道上的馬達重新上電後送出的 TPDO，就壓不下來。桌上板序號 `397E35543035`，前腿板 `394F354B3035`。
+
+**明天的步驟（每一步出力都由操作員按）：**
+
+1. 桌上 node 6：連線 → 狀態列不再出現「no SDO reply」；在 CiA402 頁按 Prepare，狀態應是 `switch_on_disabled`。
+2. 按 Enable 前先決定 vmax：預設 1000 inc/s，走 45000 inc 要約 45 s；想快一點可設 5000，約 9 s。vmax 在 Enable 時才套用。Enable（記下中心位置）→ 把 N 調到 45000 → Move 到「中心＋45000」。記下實際位置差和轉了幾度，用來決定換算係數（45000 inc 是否等於輸出軸 90°）。目前頁面上的角度是估算值：inc × 360 ÷ (20000 × 9)，未驗證。
+3. 檢查 target reached 有沒有亮。10-15 走 200 inc 實際只走了 191，5 s 內沒亮，原因 `UNKNOWN`。
+4. Disable Voltage。測試中驅動器斷電再上電一次，確認 TPDO 被自動壓下、讀取沒有中斷。
+按過 Halt 或 Quick stop 之後，要先按 Disable Voltage 才能再 Enable；按 Disable Voltage 會清掉安全窗口中心，要再 Enable 才能 Move。
+5. 上狗只動 4 號（FR_hip，前腿板 ch1）：腿先撐住，N 用小值（預設 500）。**Disable Voltage 會釋放扭矩，負載關節會掉。** 10、11、12 不要 Enable。
+
+**未驗證：**
+
+- HMI 的 CiA402 頁從沒上過實機。
+- inc 與角度的換算：20000 inc 是馬達軸一圈還是輸出軸一圈 `UNKNOWN`。
+- target reached 沒亮的原因。
+- `607Dh`＝0/0：驅動器的軟體限位是關的，只有 HMI 的 ± N 窗口在保護。
+- `09-27`＝4368 的意義。
+- ROS driver 沒有 CiA402 路徑。另外 IPC 橋接只轉送 DLC 8 的幀，2 byte 的 NMT 送不過去；要走 ROS 2 需要另外設計。
+
+**檢查（mock／離線，不是硬體驗證）：** `mit_hmi` 的 `bash scripts/check.sh`：ruff 通過；pytest 656 passed、1 failed、1 skipped。失敗的是 `test_models_match_datasheets`，原因是操作員未 commit 的 `models.json` 多了 node 3 韌體，這是預期中的失敗。reviewer 第一輪結論「有阻擋問題」：再次 Enable 失敗時沿用舊的安全窗口中心；讀取重試期間鎖住節點，停止指令會被擋住。修正後複審結論「可以合併」。`mit_hmi` 所有改動都沒有 commit。
+
+**複審列出、要上機確認：** NMT Pre-op 廣播（node 0）會送到觸發的那個通道，同通道上的 MIT 馬達也會收到；HI14 若和 SOULDE 在同一條匯流排上，它的 TPDO 也會觸發 Pre-op，讓 IMU 停止送資料（狗上的 IMU 接在 AAEON 板載 `can0`，不在 SOULDE 上）。
 
 ## 1. 目前目標
 

@@ -185,6 +185,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 | `MOTOR_CAN_INTERFACE` | `can_motor`（安裝後要改成空白） | 單一匯流排時使用。**使用 `MOTOR_CAN_INTERFACES` 時這一行必須留空**；兩行都有值時 driver 不啟動 |
 | `IMU_CAN_INTERFACE` | `can_imu`（交付的 IPC 要改成 `can0`） | IMU 的 CAN 介面。交付的 IPC 是板載 `can0`。**留空時 IMU driver 不啟動**，GUI 的 IMU 頁沒有資料 |
 | `MOTOR_TX_POLICY` | `RX_ONLY`（交付的 IPC 設成 `FD_ONLY`） | 見 [第 6 節](#6-三種送訊模式) |
+| `MOTOR_PROTOCOL` | `cia402` | 馬達的通訊協定：`cia402`（CiA402 位置模式，經 SDO）或 `mit`（Raw MIT）。選 `mit` 時，驅動器的 `01-11` 要設為 `6`。只接受小寫；寫錯時 driver 不啟動 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦端相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | ROS 2 的搜尋範圍。電腦端的啟動程式也是 `SUBNET` |
 | `DEXMART_ROOT` | `/home/<帳號>/robot_dog` | 軟體位置 |

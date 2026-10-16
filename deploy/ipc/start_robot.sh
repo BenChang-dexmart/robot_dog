@@ -3,6 +3,8 @@
 set -u
 [ -n "${DEXMART_ROOT:-}" ] && [ -n "${ROS_SETUP:-}" ] || { echo "dexmart-robot: set DEXMART_ROOT and ROS_SETUP"; exit 2; }
 case "${MOTOR_TX_POLICY:-}" in RX_ONLY|FD_ONLY|MOTION) ;; *) echo "dexmart-robot: bad MOTOR_TX_POLICY"; exit 2;; esac
+PROTO="${MOTOR_PROTOCOL:-cia402}"
+case "$PROTO" in cia402|mit) ;; *) echo "dexmart-robot: bad MOTOR_PROTOCOL"; exit 2;; esac
 if [ -n "${MOTOR_CAN_INTERFACES:-}" ] && [ -n "${MOTOR_CAN_INTERFACE:-}" ]; then echo "dexmart-robot: set MOTOR_CAN_INTERFACES or MOTOR_CAN_INTERFACE, not both"; exit 2; fi
 set +u
 source "$ROS_SETUP"
@@ -54,4 +56,4 @@ if [ "$ROS_AUTOMATIC_DISCOVERY_RANGE" != LOCALHOST ]; then
 fi
 cd "$DEXMART_ROOT" || exit 1
 exec ros2 launch dexmart_bringup system.launch.py "${MOTOR_ARGS[@]}" "${IMU_ARGS[@]}" \
-  "motor_tx_policy:=$MOTOR_TX_POLICY" start_gui:=false
+  "motor_tx_policy:=$MOTOR_TX_POLICY" "motor_protocol:=$PROTO" start_gui:=false

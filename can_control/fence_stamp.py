@@ -28,6 +28,7 @@ FENCE_FILES = (
     "can_control/socketcan_transport.py",
     "can_control/ros2/motor_node.py",
     "can_control/ros2/motor_runtime.py",
+    "can_control/ros2/cia402_runtime.py",   # motor_protocol=cia402: its SDO frames are TX too
     "can_control/ros2/multibus_runtime.py",
     "ros2_ws/src/dexmart_bringup/config/system.yaml",
     "ros2_ws/src/dexmart_bringup/launch/system.launch.py",
