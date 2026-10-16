@@ -1,8 +1,15 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-15 晚（新增 §0 CiA402；其餘為同日收工狀態）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+**最後更新：2026-10-16 上午（§0 開頭「10-16 收尾」；其餘為較早狀態）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
 
 ## 0. 2026-10-16 先看這裡：CiA402（CAN）控制
+
+**10-16 收尾（最新，以本段為準；下面較早的段落部分已過時，例如「ROS driver 沒有 CiA402 路徑」「mit_hmi 未 commit」）：**
+- Commit（未 push，分支 `bench-2026-10-01`）：`04ccf88`（CiA402 runtime、`motor_protocol` 預設 cia402、橋接 DLC 0–8＋auto Pre-op、motors.json cia402 欄位、證據）、`f81adc8`（CiA402 下 Disable／E-stop／Enable 回覆改用 controlword 用語；GUI 判斷「未送出」同時認 `FD 未送出` 與 `Disable not sent`；說明書 5.8）。mit_hmi `e48778a`。
+- 審查：runtime 重作（停止重送到 6041h 確認、Enable 確認、6081h 檢查）複審「可以合併」；回覆文字一輪「需要修改」→ 修正後「可以合併」。
+- 交付：`scratch/ITRI_delivery_20261016_cia402/`＋`.zip`（舊的 `ITRI_delivery_20261016*` 未動）。安裝包版本 `itri-delivery-20261014-22-gf81adc8-20261016`；AAEON 安裝步驟 `scratch/aaeon_cia402_install_20261016.md`（操作員執行，`MOTOR_TX_POLICY` 由操作員自己改）。
+- 硬體驗證只到 `04ccf88` 之前的版本（筆電、FL_calf）；重作後的停止／Enable 確認與回覆文字只有 mock／離線。`UNVERIFIED`：IPC（Humble）上跑 cia402、GUI 在 cia402 下出力、多關節、承重、0x00 後到 `switch_on_disabled` 的時間（`ENABLE_POLLS` 連讀無延遲，慢的驅動器會讓 Enable 被拒）、`QUICK_STOP_GRACE_S`＝1.0 是否足夠、`switched_on` 下 0x02 的效果、`shutdown()` 只送一次 0x00。
+- 已知未修：`can_control/hmi/pose.py` 的 e_stop／disable 回覆不檢查「未送出」（MIT 也一樣）；CiA402 的 `pending` 在 GUI 顯示為已接受（停止會重送）。
 
 **10-16 早上結果（硬體，數值取自 HMI 截圖，方向是人工觀察）：** 桌上 node 6：45000 inc 約等於輸出軸 90°（目測），inc 增加時順時鐘轉，觀看方向 `UNKNOWN`；斷電重開後讀取正常，證據 `docs/evidence/2026-10-16_hmi_cia402_desk_node6*.md`。狗上 node 4：+500、+5000 inc 都走到目標，誤差 0，target reached 亮，沒有 EMCY，方向順時鐘；已按 Disable Voltage，證據 `docs/evidence/2026-10-16_hmi_cia402_dog_node4.md`。發現的 HMI 問題：「估算輸出角度」是用絕對位置換算，和實際轉了多少無關；目標欄填 `+45000` 會被當成絕對位置。修正（改成相對中心顯示，並加 CSV log）進行中。
 
