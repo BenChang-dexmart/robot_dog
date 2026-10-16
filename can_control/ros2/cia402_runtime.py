@@ -145,6 +145,7 @@ class Cia402MotorRuntime:
     # this long, counted from the first 0x02.
     QUICK_STOP_GRACE_S = 1.0   # UNVERIFIED: no bench measurement of the stop time
     STOP_RESEND_S = 0.1        # one stop attempt (statusword read and/or controlword) per armed motor at most this often
+    SILENT_RETRY_S = 2.0       # an idle slot whose poll raised is not polled again for this long (_slot_due_locked)
     ENABLE_POLLS = 10          # 6041h reads while waiting for switch_on_disabled before shutdown (bounded by count)
 
     def __init__(
@@ -225,6 +226,7 @@ class Cia402MotorRuntime:
         self._command_updated: dict[int, float] = {}
         self._command_hold: dict[int, float] = {}
         self._last_service: dict[int, float] = {}
+        self._silent_until: dict[int, float] = {}   # idle slot -> no poll before this time (its last service raised)
         self._armed: set[int] = set()          # node ids the drive may still hold enabled (no OFF statusword since)
         self._quick_stop_at: dict[int, float] = {}    # node -> first 0x02 of its E-stop; cleared once a 0x00 goes out
         self._stop_attempt_at: dict[int, float] = {}  # node -> last stop attempt (statusword read or controlword)
@@ -822,17 +824,23 @@ class Cia402MotorRuntime:
                 record = self.manager.records[slot]
                 try:
                     self._service_node_locked(record, clock_now)
+                    self._silent_until.pop(slot, None)
                 except MotorRuntimeError:
                     self._transport_errors += 1
+                    busy = record.state.requested_enable or slot in self._dirty or slot in self._ack_pending
                     if record.state.requested_enable:
                         self._scheduler_faults += 1
                         self._disable_record_locked(record)
+                    if not busy:   # idle and silent: not polled again until the back-off has passed
+                        self._silent_until[slot] = clock_now + self.SILENT_RETRY_S
+            time.sleep(0.001)   # a waiting publisher gets the lock between slots (back-to-back re-acquires starve it)
         with self._lock:
             if self._transport is not None:
                 self._check_commands_locked(self._clock())
 
     def _slot_due_locked(self, slot: int, now: float) -> bool:
-        """Enabled, staged or ack-pending slots every control period; the others only while polling is on."""
+        """Enabled, staged or ack-pending slots every control period; the others only while polling is on, and not
+        while their silent back-off (SILENT_RETRY_S) runs."""
 
         record = self.manager.records[slot]
         config, state = record.config, record.state
@@ -840,6 +848,8 @@ class Cia402MotorRuntime:
             return False
         busy = state.requested_enable or slot in self._dirty or slot in self._ack_pending
         if not busy and not self._poll_active:
+            return False
+        if not busy and now < self._silent_until.get(slot, -math.inf):
             return False
         interval = 1.0 / self.control_rate_hz if busy else 1.0 / self._poll_rate_hz
         return now - self._last_service.get(slot, -math.inf) >= interval

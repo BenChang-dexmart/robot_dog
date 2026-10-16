@@ -281,6 +281,58 @@ def test_uncalibrated_slot_publishes_no_joint_value():
     assert runtime.joint_feedback() == ()
 
 
+# ----------------------------------------------------------------- silent idle nodes: back-off
+def test_silent_idle_node_is_not_polled_again_until_the_retry_window_passes():
+    runtime, drive = _runtime()
+    runtime.start_safe_feedback_poll(rate_hz=5.0)
+    drive.silent.add(NODE)
+    t0 = runtime._clock.t
+    runtime.step_bus_once()   # first poll: no reply, the service raises, the idle node is backed off
+    drive.sent.clear()
+    runtime._clock.t = t0 + 0.25   # past the 0.2 s poll interval, still inside the back-off window
+    runtime.step_bus_once()
+    assert [arb for arb, _ in drive.sent if arb == TX] == []
+    runtime._clock.t = t0 + 1.9
+    runtime.step_bus_once()
+    assert [arb for arb, _ in drive.sent if arb == TX] == []
+    runtime._clock.t = t0 + 2.05   # the window has passed: polled again
+    runtime.step_bus_once()
+    assert [arb for arb, _ in drive.sent if arb == TX]
+
+
+def test_answering_node_is_polled_at_every_due_step_while_another_idle_node_is_silent():
+    silent = 7
+    configs = [replace(c, motor_id=silent) if c.slot_index == silent else c for c in calibrated_configs()]
+    runtime, drive = _runtime(configs=configs, nodes=(NODE, silent))
+    assert runtime.manager.records[silent].config.runtime_supported
+    runtime.start_safe_feedback_poll(rate_hz=5.0)
+    drive.silent.add(silent)
+    t0 = runtime._clock.t
+    runtime.step_bus_once()   # both are due: node 6 answers, silent node 7 is backed off after this pass
+    drive.sent.clear()
+    for k in range(1, 6):
+        runtime._clock.t = t0 + 0.25 * k   # each step is past the 0.2 s poll interval
+        runtime.step_bus_once()
+    assert sum(1 for arb, _ in drive.sent if arb == TX) == 2 * 5   # 6041h and 6064h at every step
+    assert [arb for arb, _ in drive.sent if arb == 0x600 + silent] == []
+
+
+def test_enabled_node_that_stops_answering_is_disabled_and_its_0x00_is_still_resent():
+    runtime, drive = _enabled()
+    drive.silent.add(NODE)
+    drive.sent.clear()
+    runtime._clock.t += 0.05   # busy-node interval (20 ms at 50 Hz) has passed
+    runtime.step_bus_once()    # the enabled slot's service raises: disabled as before, 0x00 owed
+    assert runtime.snapshots()[5].state.requested_enable is False
+    assert runtime.metrics().scheduler_faults == 1
+    assert DISABLE_FRAME in drive.sent
+    assert runtime.metrics().armed_ids == (NODE,)
+    owed_before = drive.sent.count(DISABLE_FRAME)
+    runtime._clock.t += 0.25
+    runtime.step_bus_once()    # the stop re-send goes out again: the idle back-off does not throttle _release_owed
+    assert drive.sent.count(DISABLE_FRAME) > owed_before
+
+
 # ----------------------------------------------------------------- POSITION
 @pytest.mark.parametrize("direction, zero_offset, joint_rad, expected_inc", [
     (1, 0.0, 0.01, 1286),   # 1000 + 0.01 rad * 180000 / 2 pi = 1286.48

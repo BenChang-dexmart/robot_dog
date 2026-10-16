@@ -459,7 +459,7 @@ ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL
 
 - 只接受 `mode: 1`（POSITION）。`velocity`、`kp`、`kd`、`torque_ff` 不使用；`VELOCITY` 與 `RAW_MIT` 會被拒絕。
 - 每一筆和上一筆最多差 10°（0.1745 rad）；超過限位時整筆被拒絕，與 5.7 相同。
-- 移動速度由驅動器的位置規劃決定：`system.yaml` 的 `cia402_profile_velocity_inc_s`（預設 1000 inc/s，約每秒 2°；輸出軸一圈 180000 inc）。
+- 移動速度由驅動器的位置規劃決定：`system.yaml` 的 `cia402_profile_velocity_inc_s`（預設 5000 inc/s，約每秒 10°；加速度 `cia402_profile_accel_inc_s2` 預設 5000 inc/s²；輸出軸一圈 180000 inc）。改了 `system.yaml` 之後要重跑 TX 安全測試（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，在 `~/robot_dog` 執行），否則 driver 會拒絕啟動（`fence stamp is stale`）。
 - 到達目標後，關節出力保持在目標位置。`/joint_states` 只有位置，沒有速度與力矩。
 - 軟體急停 `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`：先送 Quick stop，再送 Disable Voltage，**放掉力矩，承重的腿會掉**。
 - 改回 MIT：`/etc/dexmart/robot.env` 加一行 `MOTOR_PROTOCOL=mit`，每顆驅動器的 `01-11` 改回 `6`，重新開機。

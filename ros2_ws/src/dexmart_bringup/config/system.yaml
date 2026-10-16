@@ -21,8 +21,8 @@
     # YAML values override launch arguments. CiA402 SDO constants below; inc_per_output_rev is UNVERIFIED (desk eyeball).
     cia402_inc_per_output_rev: 180000.0
     cia402_sdo_timeout_sec: 0.05
-    cia402_profile_velocity_inc_s: 1000
-    cia402_profile_accel_inc_s2: 2000
+    cia402_profile_velocity_inc_s: 5000
+    cia402_profile_accel_inc_s2: 5000
     publish_rate_hz: 50.0
     diagnostic_rate_hz: 1.0
 /dexmart_hi14_imu_driver:
