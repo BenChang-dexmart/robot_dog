@@ -1,0 +1,68 @@
+node 3 (OMS2MD1V100b 2026052510Test)
+  01-31: drive range 0..0 on this firmware, skipped (not written)
+  05-30: drive range 0..0 on this firmware, skipped (not written)
+  01-10 M1: Driver-Enable 設定: 2 -> 0  CHANGE
+  03-01 M1: 數位轉速第0段: 100 -> 60  CHANGE
+  03-05 M1: 數位Duty第0段: 500 -> 100  CHANGE
+  04-01 M1: 數位加速時間第0段: 100 -> 2000  CHANGE
+  04-09 M1: 數位減速時間第0段: 100 -> 2000  CHANGE
+  06-29 M-Brake 作動機制: 0 -> 2017  CHANGE
+  09-27 CANOpen TPDO Trigger Type: 4352 -> 4368  CHANGE
+  01-23: 65534  not touched
+  01-24: 47828  not touched
+  09-25: 8738  not touched
+  06-27: 0  not touched
+  WriteResult(id='01-10', status='written', raw=0, error='')
+  WriteResult(id='03-01', status='written', raw=60, error='')
+  WriteResult(id='03-05', status='written', raw=100, error='')
+  WriteResult(id='04-01', status='written', raw=2000, error='')
+  WriteResult(id='04-09', status='written', raw=2000, error='')
+  WriteResult(id='06-29', status='written', raw=2017, error='')
+  WriteResult(id='09-27', status='written', raw=4368, error='')
+node 9 (OMS2MD1V100b 2026070210T11)
+  01-10 M1: Driver-Enable 設定: 0 -> 0  same
+  01-31 KT constant (after gearbox): 910 -> 910  same
+  03-01 M1: 數位轉速第0段: 60 -> 60  same
+  03-05 M1: 數位Duty第0段: 500 -> 100  CHANGE
+  04-01 M1: 數位加速時間第0段: 2000 -> 2000  same
+  04-09 M1: 數位減速時間第0段: 2000 -> 2000  same
+  05-30 MIT mode protection: 1 -> 1  same
+  06-29 M-Brake 作動機制: 2017 -> 2017  same
+  09-27 CANOpen TPDO Trigger Type: 4368 -> 4368  same
+  01-23: 2  not touched
+  01-24: 1247  not touched
+  09-25: 8736  not touched
+  06-27: 50  not touched
+  WriteResult(id='01-10', status='unchanged', raw=0, error='')
+  WriteResult(id='01-31', status='unchanged', raw=910, error='')
+  WriteResult(id='03-01', status='unchanged', raw=60, error='')
+  WriteResult(id='03-05', status='written', raw=100, error='')
+  WriteResult(id='04-01', status='unchanged', raw=2000, error='')
+  WriteResult(id='04-09', status='unchanged', raw=2000, error='')
+  WriteResult(id='05-30', status='unchanged', raw=1, error='')
+  WriteResult(id='06-29', status='unchanged', raw=2017, error='')
+  WriteResult(id='09-27', status='unchanged', raw=4368, error='')
+node 2 (OMS2MD1V100b 2026070210T11)
+  01-10 M1: Driver-Enable 設定: 0 -> 0  same
+  01-31 KT constant (after gearbox): 910 -> 910  same
+  03-01 M1: 數位轉速第0段: 1500 -> 1000  CHANGE
+  03-05 M1: 數位Duty第0段: 100 -> 100  same
+  04-01 M1: 數位加速時間第0段: 2000 -> 2000  same
+  04-09 M1: 數位減速時間第0段: 2000 -> 2000  same
+  05-30 MIT mode protection: 1 -> 1  same
+  06-29 M-Brake 作動機制: 2017 -> 2017  same
+  09-27 CANOpen TPDO Trigger Type: 4368 -> 4368  same
+  01-23: 0  not touched
+  01-24: 1923  not touched
+  09-25: 8736  not touched
+  06-27: 50  not touched
+  WriteResult(id='01-10', status='unchanged', raw=0, error='')
+  WriteResult(id='01-31', status='unchanged', raw=910, error='')
+  WriteResult(id='03-01', status='written', raw=1000, error='')
+  WriteResult(id='03-05', status='unchanged', raw=100, error='')
+  WriteResult(id='04-01', status='unchanged', raw=2000, error='')
+  WriteResult(id='04-09', status='unchanged', raw=2000, error='')
+  WriteResult(id='05-30', status='unchanged', raw=1, error='')
+  WriteResult(id='06-29', status='unchanged', raw=2017, error='')
+  WriteResult(id='09-27', status='unchanged', raw=4368, error='')
+power-cycle the motors (no load), then re-run param_dump_readonly.py and param_compare.py
