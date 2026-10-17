@@ -1,6 +1,6 @@
 # DEXMART 四足機器人軟體：環境設定總表
 
-版本：2026-10-16
+版本：2026-10-18
 
 本文把「哪個設定在哪裡、交付時的值是什麼、換環境時要改什麼」集中在一處。安裝步驟與操作方式見 `USER_MANUAL_zh-TW.md`；本文只列設定。
 
@@ -27,14 +27,15 @@
 | `MOTOR_CAN_INTERFACES` | `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12` | 四條腿各走哪個介面。左邊的名字要和 `motors.json` 的 `bus` 相同 |
 | `MOTOR_CAN_INTERFACE` | 空白 | 用上面那一行時必須空白；兩行都有值時 driver 不啟動 |
 | `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡。空白時 IMU driver 不啟動 |
-| `MOTOR_TX_POLICY` | `FD_ONLY` | 只送「退出馬達模式」（FD）：GUI 能安全輪詢、看到關節角度，馬達不會出力。要讓馬達出力時由操作員改成 `MOTION`；完全不送用 `RX_ONLY`。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
-| `MOTOR_CAN_BITRATE`、`IMU_CAN_BITRATE` | `1000000`、`500000` | 馬達與 IMU 的鮑率 |
+| `MOTOR_TX_POLICY` | `MOTION` | driver 可以送出力命令；開機後馬達不會自己動，每個關節要在 GUI 上按住確認（或呼叫 `/motor/enable`）才會出力。只觀察時改成 `FD_ONLY`（CiA402 模式只讀取；MIT 模式只送 FD），完全不送用 `RX_ONLY`。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
+| `MOTOR_PROTOCOL` | （沒有這一行） | 沒有時是 `cia402`；`mit` 切換為 MIT 模式（`USER_MANUAL_zh-TW.md` 5.9 節） |
+| `MOTOR_CAN_BITRATE`、`IMU_CAN_BITRATE` | `1000000`、`500000` | 馬達與 IMU 的鮑率。馬達的 USB2CAN 板固定 1 Mbps，`MOTOR_CAN_BITRATE` 對它沒有作用 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | 在同一個網段內互相搜尋 |
 | `DEXMART_ROOT` | `/home/aaeon/robot_dog` | 軟體位置 |
 | `ROS_SETUP` | `/opt/ros/humble/setup.bash` | ROS 2 的環境檔 |
 
-改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`。重啟時馬達會放掉力矩，先確認沒有關節在撐重量。
+改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`；改的是 `IMU_CAN_*` 時用 `sudo systemctl restart dexmart-can dexmart-robot`（各種設定怎麼生效見 `USER_MANUAL_zh-TW.md` 4.3 節）。重啟時馬達會放掉力矩，先確認沒有關節在撐重量。
 
 **轉接板與腿的對應：**
 
@@ -62,7 +63,7 @@
 | 同一個網段 | 電腦和 IPC 接同一台路由器 |
 | `ROS_DOMAIN_ID` 相同 | 兩邊都是 `78` |
 
-IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
+IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節；登入 IPC（帳號 `aaeon`，密碼另行交付）與找 IPC 位址見 4.6 節。
 
 **Wi-Fi 不是急停。** 出力時實體急停要在伸手可及的地方。
 
@@ -74,9 +75,9 @@ IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
 | IPC 的位址變了（重新取得位址、換網卡） | `sudo systemctl restart dexmart-robot`。不重啟的話電腦看不到任何資料 |
 | 同一個網路上有兩隻機器狗 | 每一隻用不同的 `ROS_DOMAIN_ID`（IPC 改 `robot.env`，電腦改啟動參數），否則兩隻的資料會混在一起 |
 | 換一塊轉接板 | 改 udev 規則裡的序號，步驟見 `USER_MANUAL_zh-TW.md` 4.3 節 |
-| 換一顆馬達或改接線 | 改 `motors.json`（`motor_id`、`bus`），新馬達要重新做三點校準（＋端、−端、零位），見 `MOTOR_5_6_SETUP_zh-TW.md` 第 5 節 |
+| 換一顆馬達或改接線 | 照 `MOTOR_5_6_SETUP_zh-TW.md` 第 2～6 節做一次：馬達 ID、驅動器 `01-11`、MIT 範圍、`motors.json` 的 `motor_id`／`bus`／CiA402 換算欄位、三點校準、出力測試。舊馬達的零點與限位在重新校準前不能用 |
 | 在 IPC 上重新安裝 | 原有的 `robot.env`、`motors.json` 和改過序號的 udev 規則會保留。安裝包帶的新預設另存成 `config/motors.json.bundle-<版本>` |
-| 在全新的 IPC 上安裝 | `robot.env` 是預設值（`can_motor`、`can_imu`），要照第 1 節的表改成 `vcan` 那一組，並改 udev 規則裡的序號 |
+| 在全新的 IPC 上安裝 | `robot.env` 是預設值（`can_motor`、`can_imu`），要照第 1 節的表改成 `vcan` 那一組。udev 規則已含兩塊轉接板的序號，只有換了轉接板才要改 |
 | 換一台電腦 | 在新電腦上執行電腦安裝包即可，不用改 IPC |
 
 ## 5. 快速檢查
@@ -84,7 +85,7 @@ IPC 連 Wi-Fi 的步驟見 `USER_MANUAL_zh-TW.md` 4.5 節。
 在 IPC 上：
 
 ```bash
-systemctl is-active dexmart-robot dexmart-usb2can@0 dexmart-usb2can@1   # 三個都應該是 active
+systemctl is-active dexmart-robot dexmart-can dexmart-usb2can@0 dexmart-usb2can@1   # 四個都應該是 active
 ls -l /dev/dexmart_usb2can*                                             # 兩塊轉接板都在
 grep -E '^(MOTOR|IMU|ROS)_' /etc/dexmart/robot.env                      # 對照第 1 節的表
 ip -br addr                                                             # IPC 現在的位址
@@ -114,7 +115,7 @@ ping -c 3 <IPC 位址>                          # 網路通不通
 
 **套件清單：** 安裝包內每一個套件的名稱與版本在交付資料夾的 `*.MANIFEST.txt`，主要套件見報告《軟體套件清單與系統架構說明》。
 
-**另外編譯的 kernel 模組**（在 `/lib/modules/5.15.148-tegra/updates/`，kernel 升級後會失效）：`mt76/`（Wi-Fi 轉接器）、`gs_usb.ko`。`gs_usb.ko` 的原始碼在安裝包裡，安裝時自動編譯；Wi-Fi 模組不在安裝包裡。
+**另外編譯的 kernel 模組**（kernel 升級後會失效）：`mt76x2u`（NetGear A6210 Wi-Fi）、`rtl8xxxu`（備用的 TP-Link TL-WN823N Wi-Fi，開機時由 `/etc/modules-load.d/rtl8xxxu.conf` 載入）、`gs_usb.ko`（`/lib/modules/5.15.148-tegra/updates/`）。`gs_usb.ko` 的原始碼在安裝包裡，安裝時自動編譯；兩個 Wi-Fi 模組不在安裝包裡。
 
 **完整清單怎麼查：**
 
@@ -129,7 +130,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 
 | 檔案 | 位置 | 作用 |
 |---|---|---|
-| `dexmart-robot.service` | `/etc/systemd/system/` | 開機後以使用者 `aaeon` 執行 `~/robot_dog/deploy/ipc/start_robot.sh`，啟動 driver。結束後 3 秒自動重啟 |
+| `dexmart-robot.service` | `/etc/systemd/system/` | 開機後以使用者 `aaeon` 執行 `~/robot_dog/deploy/ipc/start_robot.sh`，啟動 driver。結束後 3 秒自動重啟；`robot.env` 設定錯誤（結束碼 2）時不重啟，看 journal 修正後手動重啟 |
 | `start_robot.sh` | `~/robot_dog/deploy/ipc/` | 讀 `robot.env`，等 Wi-Fi 或有線網路拿到 IPv4 位址（最多 120 秒），再啟動 ROS 2 的 launch。`docker0`、橋接（`l4tbr0` 等）、CAN、`vcan` 不算。逾時仍會啟動，但其他電腦看不到節點，要重啟 driver。`robot.env` 可設 `DEXMART_NET_WAIT_S`（秒數）與 `DEXMART_NET_IF`（只等這個介面）。log：`network address on wlan0 after N s` 是正常；`no network address after 120 s, starting anyway` 要重啟 |
 | `dexmart-usb2can@.service` | `/etc/systemd/system/` | 轉接板橋接。插上轉接板時由 udev 規則啟動 `@0` 或 `@1`，不需要手動啟用 |
 | `81-dexmart-usb2can.rules` | `/etc/udev/rules.d/` | 依序號認轉接板，建立 `/dev/dexmart_usb2can0`、`/dev/dexmart_usb2can1` |
@@ -165,17 +166,17 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 | 介面設定 | IPC 開機時由原廠設定把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設 |
 | 供電 | 7–48 V |
 
-設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-robot`（會放掉力矩）。
+設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（會放掉力矩）。
 
 檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 
-安裝方向：`/imu/data` 的 x 朝狗的前方、y 朝左、z 朝上。
+安裝方向：`/imu/data` 的 x 朝機器狗的前方、y 朝左、z 朝上。
 
 ## 9. 從頭重建一台 IPC
 
 1. 系統：AAEON 出廠的 JetPack 6.2.1（Ubuntu 22.04，kernel `5.15.148-tegra`）。不要 `apt upgrade`。
-2. 把 `dexmart-ipc-<版本>.run` 複製到 IPC，執行 `bash dexmart-ipc-<版本>.run`。它會安裝第 6 節的套件、建置軟體、安裝第 7 節的服務。不需要網路。
+2. 用要執行 driver 的帳號（交付的 IPC 是 `aaeon`）登入，把 `dexmart-ipc-<版本>.run` 複製到 IPC，執行 `bash dexmart-ipc-<版本>.run`。它會安裝第 6 節的套件、建置軟體、安裝第 7 節的服務。不需要網路。系統沒有 kernel headers 時，安裝會停在 gs_usb 步驟（`kernel headers are missing`），要先安裝 `nvidia-l4t-kernel-headers`（需要 NVIDIA 的 apt 來源）。
 3. 照第 1 節改 `/etc/dexmart/robot.env`（範本的預設值不符合這台 IPC；交付的 IPC 用板載 `can0` 與四條 `vcan`）。
 4. 轉接板不是原本那兩塊時，改 udev 規則裡的序號（`USER_MANUAL_zh-TW.md` 4.3 節）。
-5. Wi-Fi：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得重新編譯 `mt76x2u`（NetGear A6210），或改用系統內建支援的網卡或網路線。
+5. 網路：安裝包不含 Wi-Fi 驅動。重灌後要用 Wi-Fi，得自行為 kernel `5.15.148-tegra` 編譯 `mt76x2u`（NetGear A6210），或改用系統內建支援的網卡，或用網路線接 IPC 機身的網路孔（driver 等到任一網路介面取得 IPv4 位址就啟動）。
 6. 重開機，用第 5 節的指令檢查。

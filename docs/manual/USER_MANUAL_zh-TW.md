@@ -1,6 +1,6 @@
 # DEXMART 四足機器人軟體：安裝與操作說明書
 
-版本：2026-10-16
+版本：2026-10-18
 
 各項設定的位置與交付時的值、IPC 的版本與套件清單、開機自動啟動、IMU 接線，集中寫在 `ENVIRONMENT_zh-TW.md`。
 
@@ -28,15 +28,15 @@
 
 | 項目 | 內容 | 裝在哪 |
 |---|---|---|
-| `dexmart-ipc-<版本>.run` | driver、ROS 2 Humble、USB CAN 驅動、開機自動啟動 | IPC |
+| `dexmart-ipc-<版本>.run` | driver、ROS 2 Humble、`gs_usb` 驅動（供 gs_usb 型 USB CAN 轉接頭使用；本機的馬達轉接板不需要它）、開機自動啟動 | IPC |
 | `dexmart-linux-<版本>/` | 電腦安裝包 `dexmart-pc-<版本>.run`、`README_zh-TW.txt` | Ubuntu 電腦 |
 | `dexmart-windows-<版本>/` | 同一個電腦安裝包，加上 `1_setup.bat`、`2_start_gui.bat`、`3_start_gui_mock.bat`、`README_zh-TW.txt` | Windows 11 電腦 |
 | `*.MANIFEST.txt` | 安裝包內全部套件與版本（也可以用 `bash dexmart-*.run --list` 列出）。主要套件見報告《軟體套件清單與系統架構說明》 | 參考用 |
 | `*.run.sha256` | 檢查檔案有沒有損壞：`sha256sum -c <檔名>.run.sha256` | 參考用 |
 | `VERIFICATION_zh-TW.txt` | 本版安裝包交付前的驗證結果（實機、離線分開列） | 參考用 |
-| 本說明書 | 安裝後也在 `~/robot_dog/docs/manual/` | |
+| 本說明書 | 以交付資料夾 `1_四足控制軟體/manual/` 的版本為準。安裝後 `~/robot_dog/docs/manual/` 內的是較舊的版本，內容不同時以交付資料夾為準 | 參考用 |
 | 維修用工具 | 舊版 ROS GUI（`can_control/ros2/gui.py`）、`can_control/mit_panel.py`、`can_control/node6_cli.py`。**一般操作只用新 GUI**；這些只給維修人員排查用，不在本說明書的操作步驟內 | 安裝包內（`~/robot_dog/can_control/`） |
-| Dexmart HMI（mit_hmi） | 直接連接馬達驅動器的維修工具：讀寫驅動器參數、修改馬達 ID。用法見交付資料夾最上層的 `README_zh-TW.txt` | 交付資料夾 `2_馬達工具_mit_hmi/`，在 Linux 或 Windows 電腦上執行 |
+| Dexmart HMI（mit_hmi） | 直接連接馬達驅動器的維修工具：讀寫驅動器參數、修改馬達 ID、清除驅動器故障。用法見 4.7 節與 `2_馬達工具_mit_hmi/README.md` | 交付資料夾 `2_馬達工具_mit_hmi/`，在 Linux 或 Windows 電腦上執行 |
 
 需不需要網路：
 
@@ -74,7 +74,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 
 - 電腦和 IPC 接在同一個網段（同一台交換器或同一個 Wi-Fi）。
 - 網路要允許多播（multicast）。有些公司網路會擋多播：這時 `ping` 會通，GUI 仍找不到 driver。補救方法是改用一台小型專用路由器，見 [4.5 節](#45-ipc-連上客戶的-wi-fi)。
-- 本說明書只寫 Wi-Fi 的連線方式。Wi-Fi 延遲對出力的影響還沒有長時間量過。
+- 本說明書只寫 Wi-Fi 的連線方式。Wi-Fi 延遲對出力的影響還沒有長時間量過。IPC 機身也有網路孔，接到同一台路由器同樣可以取得位址；以網路線連 GUI 未在交付前驗證。
 
 ## 4. 安裝
 
@@ -94,7 +94,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 5. 結束時看到 `RESULT: PASS` 才算成功。報告存在 `~/robot_dog/INSTALL_REPORT.txt`。
 6. 檢查 `/etc/dexmart/robot.env`（見 4.3），然後重新開機。
 
-安裝包做的事：安裝 ROS 2 與相依套件、安裝 Python 套件、把軟體放到 `~/robot_dog`、建置、安裝 USB CAN 驅動（`gs_usb`）、設定開機自動啟動、執行自我檢查。它**不會啟動 driver，也不會送任何 CAN 訊號**。
+安裝包做的事：安裝 ROS 2 與相依套件、安裝 Python 套件、把軟體放到 `~/robot_dog`、建置、安裝 `gs_usb` 驅動、設定開機自動啟動、執行自我檢查。它**不會啟動 driver，也不會送任何 CAN 訊號**。
 
 如果 `~/robot_dog` 已經存在：
 - 舊的資料夾會改名成 `~/robot_dog.prev-<日期時間>` 保留。
@@ -121,7 +121,7 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 | 26.04 | Lyrical | 線上：同上（GUI 套件改用系統的 apt 套件） |
 | 其他 | 無 | 停止並顯示原因，不會安裝。請改用上面的版本或 Windows 11 |
 
-線上安裝時，如果這台電腦還沒有 ROS 2 的套件來源，安裝程式會先說明並詢問，同意後才加入 `packages.ros.org`（寫入 `/etc/apt/sources.list.d/ros2.list` 和 `/usr/share/keyrings/ros-archive-keyring.gpg`）。電腦上的 ROS 2 版本和 IPC（Humble）不同也可以互通。
+線上安裝時，如果這台電腦還沒有 ROS 2 的套件來源，安裝程式會先說明並詢問，同意後才加入 `packages.ros.org`（寫入 `/etc/apt/sources.list.d/ros2.list` 和 `/usr/share/keyrings/ros-archive-keyring.gpg`）。Ubuntu 22.04 的電腦與 IPC 同為 Humble。24.04（Jazzy）、26.04（Lyrical）與 IPC 的 Humble 透過網路互通，未在交付前驗證。
 
 #### Windows 11：用 WSL2
 
@@ -140,6 +140,8 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 3. 點兩下 `3_start_gui_mock.bat` 確認視窗會出現；連 IPC 用 `2_start_gui.bat`。
 
 `networkingMode=mirrored` 讓 Ubuntu 和 Windows 共用區網位址，GUI 才找得到 IPC。工作列圖示是企鵝（WSL 的預設圖示）。
+
+`ROS_DOMAIN_ID` 不是 78 時，在命令提示字元執行 `2_start_gui.bat 42`（數字換成實際的值）。
 
 視窗沒出現、只有工作列多一個企鵝時：點企鵝後按 `Win + ↑`；仍沒有就在 PowerShell 執行 `wsl --update` 和 `wsl --shutdown` 後再試。
 
@@ -184,8 +186,8 @@ kernel 版本不是 `5.15.148-tegra` 時安裝包會停止，不會安裝。
 | `MOTOR_CAN_INTERFACES` | 空白（安裝後要填） | 多條匯流排的對應，格式 `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12`。左邊的名字要和 `config/motors.json` 的 `bus` 相同。交付的 IPC 使用這一行 |
 | `MOTOR_CAN_INTERFACE` | `can_motor`（安裝後要改成空白） | 單一匯流排時使用。**使用 `MOTOR_CAN_INTERFACES` 時這一行必須留空**；兩行都有值時 driver 不啟動 |
 | `IMU_CAN_INTERFACE` | `can_imu`（交付的 IPC 要改成 `can0`） | IMU 的 CAN 介面。交付的 IPC 是板載 `can0`。**留空時 IMU driver 不啟動**，GUI 的 IMU 頁沒有資料 |
-| `MOTOR_TX_POLICY` | `RX_ONLY`（交付的 IPC 設成 `FD_ONLY`） | 見 [第 6 節](#6-三種送訊模式) |
-| `MOTOR_PROTOCOL` | `cia402` | 馬達的通訊協定：`cia402`（CiA402 位置模式，經 SDO）或 `mit`（Raw MIT）。選 `mit` 時，驅動器的 `01-11` 要設為 `6`。只接受小寫；寫錯時 driver 不啟動 |
+| `MOTOR_TX_POLICY` | `RX_ONLY`（交付的 IPC 設成 `MOTION`） | 見 [第 6 節](#6-三種送訊模式) |
+| `MOTOR_PROTOCOL` | `cia402`（交付的 IPC 沒有這一行，等於 `cia402`） | 馬達的通訊協定：`cia402`（CiA402 位置模式，經 SDO）或 `mit`（Raw MIT）。選 `mit` 時，驅動器的 `01-11` 要設為 `6`。只接受小寫；寫錯時 driver 不啟動 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦端相同 |
 | `DEXMART_DISCOVERY_RANGE` | `SUBNET` | ROS 2 的搜尋範圍。電腦端的啟動程式也是 `SUBNET` |
 | `DEXMART_ROOT` | `/home/<帳號>/robot_dog` | 軟體位置 |
@@ -198,7 +200,20 @@ MOTOR_CAN_INTERFACES=FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12
 IMU_CAN_INTERFACE=can0
 ```
 
-改完設定要重啟 driver：`sudo systemctl restart dexmart-robot`。重啟時馬達會放掉力矩，先確認沒有關節在撐重量。
+改完設定後依下表讓它生效。重啟 driver 時出力中的馬達會放掉力矩，先確認沒有關節在撐重量。
+
+| 改了什麼 | 怎麼生效 |
+|---|---|
+| `robot.env` 的 `MOTOR_*`、`ROS_DOMAIN_ID`、`DEXMART_*` | `sudo systemctl restart dexmart-robot` |
+| `robot.env` 的 `IMU_CAN_INTERFACE`、`IMU_CAN_BITRATE` | `sudo systemctl restart dexmart-can dexmart-robot` |
+| `config/motors.json` | `sudo systemctl restart dexmart-robot` |
+| `ros2_ws/src/dexmart_bringup/config/system.yaml` | 先重跑送訊防護測試，再重啟 driver（見第 10 節） |
+
+- `MOTOR_CAN_INTERFACE` 與 `MOTOR_CAN_INTERFACES` 都空白時，driver 以模擬（`MOCK`）啟動，不連任何馬達；GUI 狀態列會顯示 `backend MOCK`。
+- `robot.env` 有錯（例如兩行介面都有值、`MOTOR_TX_POLICY` 拼錯）時，driver 結束且**不會自動重啟**。用 `journalctl -u dexmart-robot -n 30` 看原因，改好再 `sudo systemctl restart dexmart-robot`。
+- 馬達轉接板的鮑率固定 1 Mbps，`MOTOR_CAN_BITRATE` 對這兩塊板沒有作用，不用改。
+
+另有一塊備用轉接板（序號 `397E35543035`），不在 udev 規則裡；要使用時依上面「換一塊轉接板」的步驟。
 
 ### 4.4 安裝包的選項
 
@@ -218,7 +233,7 @@ IMU_CAN_INTERFACE=can0
 
 - 只插**一顆** Wi-Fi 轉接器。
 - 開機前就插好。開機後才插，driver 可能已經啟動、看不到網路（見本節最後）。
-- IPC 沒有螢幕和鍵盤的設定畫面。第一次設定要先接螢幕和鍵盤到 IPC；或是 IPC 已經在某個網路上，用 SSH 登入。
+- 第一次設定時 IPC 還沒有網路，要在 IPC 接螢幕和 USB 鍵盤登入（4.6 節）；IPC 已經在某個網路上時，也可以用 SSH 登入。
 - 電腦要接到同一台路由器（同一個網段）。
 
 1. 在 IPC 上找出 Wi-Fi 介面的名稱。看 `TYPE` 是 `wifi` 的那一列，記下 `DEVICE` 欄：
@@ -247,11 +262,44 @@ sudo systemctl restart dexmart-robot
 
 **建議用一台小型專用路由器，放在機器狗附近。** 訊號弱時延遲會忽大忽小，超過 0.35 秒時，driver 預設會保持該關節位置、不放力（見第 8 節第 2 點）。很多機構的網路會擋多播。擋掉時 `ping` 仍然會通，但 GUI 找不到 driver（見 [第 9 節](#9-故障排除)）。用專用路由器時，電腦和 IPC 都接在它上面即可。
 
+### 4.6 登入 IPC
+
+| 項目 | 內容 |
+|---|---|
+| 帳號 | `aaeon`（driver 也以這個帳號執行） |
+| 密碼 | 另行交付，不寫在交付資料中。`sudo` 也要輸入這個密碼 |
+| 本機登入 | IPC 接螢幕與 USB 鍵盤，以 `aaeon` 登入 |
+| SSH 登入 | `ssh aaeon@<IPC 位址>` |
+
+找出 IPC 的位址（任一種）：
+
+- 在 IPC 上執行 `ip -br addr`，看 Wi-Fi 介面（或有線網路介面）的 IPv4 位址。
+- 在路由器的管理頁面看已連線裝置（DHCP 用戶）清單。
+
+確認 IPC 上安裝的軟體版本（交付時是 `itri-delivery-20261014-32-gfd0c885-20261016`）：
+
+```bash
+grep -m1 'version:' ~/robot_dog/INSTALL_REPORT.txt
+```
+
+交付的 IPC 已裝好本版並設定完成，不需要重新安裝。
+
+### 4.7 把轉接板移到電腦使用 Dexmart HMI
+
+Dexmart HMI（`2_馬達工具_mit_hmi/`）用來讀寫驅動器參數、修改馬達 ID、清除驅動器故障。一塊 USB2CAN 板同時只能被一個程式開啟，所以要先把板子從 IPC 拔下，接到執行 Dexmart HMI 的電腦。**板 0 同時帶右前、左前兩條腿，板 1 同時帶左後、右後兩條腿。**
+
+1. 腿懸空或有支撐。在 GUI 按住 1 秒「放掉力矩」，讓所有關節放掉力矩。
+2. 在 IPC 上停止 driver：`sudo systemctl stop dexmart-robot`。板子拔下後 driver 送不出停止命令，所以要先停。
+3. 拔下要用的板子（板 0 前腿、板 1 後腿；序號見 4.3），接到電腦。
+4. 開 Dexmart HMI：介面選 `soulde_serial`，通道選 `<序列埠>@1` 或 `@2`（板上的 CAN1、CAN2，對應見 4.3 的通道 1、2），例如 Linux 的 `/dev/ttyACM0@1`、Windows 的 `COM3@1`（Windows 的 COM 編號在「裝置管理員」的「連接埠 (COM 和 LPT)」查）。Node IDs 填這條腿的馬達 ID（見第 7 節）。Linux 權限不足時，把帳號加入 `dialout` 群組後重新登入。
+5. 用完關閉 Dexmart HMI，板子接回 IPC 集線器的 1 或 2 孔（不要用 3 孔）。
+6. 在 IPC 上啟動 driver：`sudo systemctl start dexmart-robot`，然後在 GUI 重新開安全輪詢（5.1）。
+
 ## 5. 日常操作
 
 ### 5.1 開機到看到狀態
 
-1. 機器狗與 IPC 上電。driver 會自動啟動。交付時是 `FD_ONLY`：只送放掉力矩的訊號（FD），馬達不會出力（見第 6 節）。
+1. 機器狗與 IPC 上電。driver 會自動啟動。交付時是 `MOTION`：driver 可以送出力命令，但開機後馬達不會自己動，要在 GUI 上按住確認才會出力（見第 6 節）。
 2. 在電腦上開 GUI。Ubuntu：點桌面或應用程式選單的「Dexmart 操作介面」（英文介面顯示 `Dexmart GUI`；第一次可能要按右鍵選「允許啟動」），或在終端機執行下面這行。Windows：點兩下 `2_start_gui.bat`。
    ```bash
    ~/robot_dog/deploy/pc/dexmart_gui.sh
@@ -259,6 +307,18 @@ sudo systemctl restart dexmart-robot
    `ROS_DOMAIN_ID` 不是 78 時把它當第一個參數，例如 `dexmart_gui.sh 42`。
 3. 視窗要 10–30 秒才出現（載入 3D 模型）。
 4. 上方的狀態列會顯示一個綜合的 chip。「系統正常・…」只有在連線、TX 模式（`RX_ONLY` 或 `FD_ONLY`）、急停、IMU 四項都正常時才會出現。IMU 沒資料時看到的是「其餘正常・…」，旁邊會有「IMU 無資料」的 chip。`MOTION` 模式下 TX 項目會顯示為警示，也不會出現「系統正常」。「其餘正常」表示 GUI 已經收到 driver 的狀態，只是有項目不正常，看旁邊的 chip 找原因。
+5. **開位置讀取。** 左側「進階」→「診斷」→ 按「開始安全輪詢（送 FD）」。沒有在出力的馬達不會主動回報，不開就看不到關節角度，Enable 也會被拒絕（`motor is offline`）。CiA402 模式下這個按鈕只讀取狀態與位置，不送 FD、不放掉力矩（按鈕文字沿用 MIT 模式的說法）。**每次 driver 重啟、IPC 開機，以及重設軟體急停之後，都要再按一次。**
+
+狀態列的 chip：
+
+| chip | 意思 |
+|---|---|
+| 預覽／即時／出力中 `<關節>` | 目前模式。預覽不送命令；即時已進入控制但還沒出力；出力中列出正在出力的關節 |
+| `ROS・backend SOCKETCAN・…` | 已收到 driver 的狀態。`backend MOCK` 表示 driver 沒有連馬達（4.3） |
+| `離線・無 /motor_status …` | 超過 0.5 秒沒收到 driver 的狀態（網路、`ROS_DOMAIN_ID`、driver 沒在跑，見第 9 節） |
+| `TX RX_ONLY`／`TX FD_ONLY`／`TX MOTION` | driver 的送訊模式（第 6 節）。`MOTION` 以警示色顯示 |
+| 急停未鎖／急停已鎖住 | 軟體急停狀態（5.4） |
+| IMU 正常／`IMU 無資料 …` | IMU 資料是否持續收到 |
 
 先不接機器狗、只想熟悉介面（Ubuntu 的圖示是「Dexmart 操作介面（模擬）」，Windows 是 `3_start_gui_mock.bat`）：
 
@@ -286,7 +346,7 @@ sudo systemctl restart dexmart-robot
 
 ### 5.3 讓一個關節轉動
 
-前提：driver 是 `MOTION` 模式（[第 6 節](#6-三種送訊模式)），而且該關節已經完成設定（[第 7 節](#7-關節設定檔-configmotorsjson)）。
+前提：driver 是 `MOTION` 模式（[第 6 節](#6-三種送訊模式)），該關節已經完成設定（[第 7 節](#7-關節設定檔-configmotorsjson)），而且已開安全輪詢、看得到這個關節的角度（5.1 第 5 步）。
 
 1. 在右側「選中關節」選一個關節，或直接點 3D 模型上的關節。
 2. 按工具列的「即時」。確認對話框要按住 1 秒。畫面出現橘色框，表示進入即時模式，但還沒有出力。
@@ -294,7 +354,7 @@ sudo systemctl restart dexmart-robot
    ![即時模式，尚未出力](img/02_live_not_powered.png)
 
 3. 按住「按住 1 秒：讓 <關節> 出力」。馬達開始出力，並保持在目前的位置（不會跳動）。
-4. 拖曳 3D 模型上的關節，或移動拉桿後按「送出目標（限速跟上）」。關節以每秒最多 15° 的速度移動到目標。
+4. 拖曳 3D 模型上的關節，或移動拉桿後按「送出目標（限速跟上）」。關節以每秒最多 15° 的速度移動到目標；CiA402 模式下驅動器另外限在約每秒 10°（5.8 節）。
 
    ![出力中](img/03_live_holding.png)
 
@@ -305,7 +365,7 @@ sudo systemctl restart dexmart-robot
 - 「按住 1 秒：整腿出力」會同時讓一條腿的多顆馬達出力。每顆都單獨測試過之前不要使用。
 - 出力中如果 GUI 與 driver 之間的通訊中斷，driver 預設**不會放掉力矩**，有出力的關節會保持在最後的位置。連線恢復後，GUI 會自動讓它們回零點。要放掉只能按實體急停、關機，或重新連上後按住 1 秒「放掉力矩」（見第 8 節第 2 點）。
 - GUI 卡住（超過幾秒沒有回應）時也一樣：保持原位，恢復後自動回零點。
-- 某一顆的回授中斷時：全部關節保持原位並顯示提示，那一顆不會被帶回零點；回授回來後，其他關節接著回零點。
+- 某一顆的回授中斷時：全部關節保持原位並顯示提示，那一顆不會被帶回零點；回授回來後，其他關節接著回零點。回授中斷超過 0.35 秒的那一顆會被 driver 放掉力矩（CiA402：Disable Voltage；MIT：FD），承重的腿會掉。
 
 ### 5.4 停止
 
@@ -313,8 +373,8 @@ sudo systemctl restart dexmart-robot
 |---|---|
 | **Esc** 或「回零點」 | 出力中的關節以每秒最多 10° 回到零點（URDF 0 rad），到了之後**保持出力**，等下一個指令。不放掉力矩。畫面回到預覽 |
 | 「這顆回零點」 | 只有選中的關節回零點；其他出力中的關節繼續保持 |
-| 「按住 1 秒：放掉力矩」 | 每顆出力中的關節送 Disable：driver 送 FD，**放掉力矩，承重的腿會掉** |
-| **F12** 或「軟體急停」 | 立刻放掉所有力矩，並鎖住 driver：拒絕所有出力與命令，直到按住「重設急停」1 秒 |
+| 「按住 1 秒：放掉力矩」 | 每顆出力中的關節送 Disable：CiA402 模式下 driver 送 Disable Voltage，MIT 模式下送 FD（畫面上的文字寫「送 FD」）。**放掉力矩，承重的腿會掉** |
+| **F12** 或「軟體急停」 | 放掉所有力矩，並鎖住 driver：拒絕所有出力與命令，直到按住「重設急停」1 秒。MIT 模式立刻送 FD；CiA402 模式先送 Quick stop，約 1 秒後送 Disable Voltage。急停也會關掉安全輪詢：重設後要在「診斷」頁重新按「開始安全輪詢」 |
 | 關閉視窗、終端機按 Ctrl-C | 出力中的關節先回零點，畫面顯示進度，最多等 30 秒，然後關閉。不送放掉：driver 保持在最後的位置 |
 
 回零點的細節：
@@ -325,6 +385,8 @@ sudo systemctl restart dexmart-robot
 - 按 Enable 被拒絕或逾時：只取消還沒出力的那一顆，已經在出力的關節回零點。
 - 回零點會讓腿移動。機器狗要掛起來（腳不著地），人和物品離開關節的運動範圍。
 
+`MOTOR_TX_POLICY` 是 `RX_ONLY`，或 CiA402 模式下是 `FD_ONLY` 時，軟體急停與「放掉力矩」只會鎖住軟體狀態，送不出停止命令。
+
 ![軟體急停](img/04_estop.png)
 
 **軟體急停不是實體急停。** 它依賴電腦、網路、IPC 都正常運作。現場必須另外有能直接切斷馬達電源的實體急停，並且操作者伸手可及。Wi-Fi 也不是急停：無線連線斷掉時 driver 預設**保持出力、不放掉力矩**（見第 8 節第 2 點），所以更需要實體急停。
@@ -333,13 +395,15 @@ sudo systemctl restart dexmart-robot
 
 ![IMU 頁](img/05_imu.png)
 
-顯示姿態（roll／pitch／yaw）、角速度、線加速度的數值與 10 秒曲線。IMU 的安裝方向：x 朝狗的前方、y 朝左、z 朝上。
+顯示姿態（roll／pitch／yaw）、角速度、線加速度的數值與 10 秒曲線。IMU 的安裝方向：x 朝機器狗的前方、y 朝左、z 朝上。
 
 IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁沒有資料」檢查。
 
 ### 5.6 進階選單
 
 按左側「進階」展開五個頁面，再按一次收起。
+
+關節頁的「姿勢」模式（多個關節同步移動到存好的姿勢）只在模擬（`--mock`）時可用；連 IPC 上的 driver 時預設關閉。
 
 ![進階選單展開，診斷頁](img/06_advanced_diag.png)
 
@@ -348,12 +412,12 @@ IMU 接在 IPC 板載 `can0`（見 4.3）；沒資料時照第 9 節「IMU 頁�
 | 總表 | 12 個關節的狀態一覽 |
 | 診斷 | 匯流排狀態、通訊時間、每顆馬達的回授頻率；「安全輪詢」 |
 | 校準 | 用手推動關節，三次擷取（＋端、−端、零位）量出方向、零點、限位，見 `MOTOR_5_6_SETUP_zh-TW.md` 第 5 節 |
-| MIT | 直接設定 MIT 模式的五個參數（位置、速度、Kp、Kd、力矩） |
+| MIT | 直接設定 MIT 模式的五個參數（位置、速度、Kp、Kd、力矩）。只在 MIT 模式可用；CiA402 模式下送出會被拒絕（`supports POSITION only`） |
 | 日誌 | 這次操作的每一個動作與 driver 的回覆 |
 
 操作日誌同時存在電腦的 `~/dexmart_hmi_logs/`，每天一個檔。
 
-診斷頁的「開始安全輪詢（送 FD）」會讓馬達放掉力矩。按之前確認沒有馬達在撐重量。
+診斷頁的「開始安全輪詢（送 FD）」：CiA402 模式下只讀取狀態與位置（6041h／6064h），不送 FD，也不放掉力矩；MIT 模式下會送 FD，讓馬達放掉力矩，按之前確認沒有馬達在撐重量。
 
 ### 5.7 不用 GUI：用 ros2 指令控制（MIT 模式）
 
@@ -371,7 +435,7 @@ source ~/robot_dog/ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 ```
 
-**2. 看狀態。** 第一行看送訊模式與急停；第二行看這個關節。`enabled_in_config`、`mapping_confirmed`、`safety_limits_configured`、`online` 都要是 `true`，`fault_latched` 要是 `false`。`position_rad` 是目前角度（rad）。沒有在運轉的馬達要等第 4 步開了安全輪詢，`online` 才會變成 `true`、`position_rad` 才是實際角度：
+**2. 看狀態。** 第一行看送訊模式與急停；第二行看這個關節。`enabled_in_config`、`mapping_confirmed`、`safety_limits_configured`、`online` 都要是 `true`，`fault_latched` 要是 `false`。`position_rad` 是目前角度（rad）。沒有在運轉的馬達要等第 4 步開了安全輪詢，`online` 才會變成 `true`、`position_rad` 才是實際角度。`feedback_valid` 是 `false` 時，`position_rad` 顯示的 0.0 不是實際角度：
 
 ```bash
 ros2 topic echo --once /motor_status | grep -E '^(tx_policy|estop_latched):'
@@ -424,7 +488,6 @@ ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: RR
 ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"                              # 軟體急停：全部放掉並鎖住
 ```
 
-這組指令已在實機上執行過（單顆馬達，未接連桿）。
 
 ### 5.8 CiA402 模式：用 ros2 指令控制
 
@@ -434,14 +497,9 @@ ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"        
 
 - 驅動器參數 `01-11` 是 `5`（用 Dexmart HMI 設定）。
 - `config/motors.json` 的關節除了第 7 節的條件，還要有 `direction`、`zero_offset`、`cia402_inc_at_mit_zero`、`cia402_inc_sign`。缺任何一項，Enable 與位置命令會被拒絕，回覆列出缺少的欄位。
-- 從舊版升級時，IPC 上原本的 `motors.json` 會被保留，它沒有 `cia402_*` 欄位。先比對，再換成安裝包附的版本：
-  ```bash
-  cd ~/robot_dog
-  diff config/motors.json config/motors.json.bundle-<版本>
-  cp config/motors.json.bundle-<版本> config/motors.json
-  sudo systemctl restart dexmart-robot
-  ```
+- 交付的 IPC 已經有這些欄位（右前腿除外，見 `MOTOR_5_6_SETUP_zh-TW.md`）。日後重新安裝時，IPC 上原本的 `motors.json` 會被保留；安裝包附的版本另存為 `config/motors.json.bundle-<版本>`。**不要整份覆蓋**（會蓋掉現場做的校準），只把缺少的 `cia402_inc_at_mit_zero`、`cia402_inc_sign` 補進原本的檔案，然後 `sudo systemctl restart dexmart-robot`。
 - `MOTOR_TX_POLICY` 是 `MOTION`（第 6 節）；機器狗掛起來，實體急停在手邊。
+- 環境設定與解除急停同 5.7 第 1、3 步。確認目前的協定：`ros2 param get /dexmart_motor_driver motor_protocol`。
 
 **操作**（環境設定與 5.7 第 1 步相同；以 `FL_calf` 為例）
 
@@ -451,18 +509,31 @@ ros2 service call /motor/safe_feedback_poll dexmart_msgs/srv/SetSafePoll "{enabl
 ros2 topic echo --once /joint_states
 # 2. Enable（進入位置模式）
 ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL_calf, enable: true}"
-# 3. 位置命令：mode 1（POSITION），position 單位 rad
-ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand "{command: {joint_name: FL_calf, mode: 1, position: -0.011, velocity: 0.0, kp: 0.0, kd: 0.0, torque_ff: 0.0}}"
+# 3. 位置命令：mode 1（POSITION），position 單位 rad。<目標> 填第 1 步讀到的角度加上想移動的量（第一次 5° 以內）
+ros2 service call /motor/set_command dexmart_msgs/srv/SetMotorCommand "{command: {joint_name: FL_calf, mode: 1, position: <目標>, velocity: 0.0, kp: 0.0, kd: 0.0, torque_ff: 0.0}}"
 # 4. 結束：放掉這個關節（Disable Voltage，承重的腿會掉）
 ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL_calf, enable: false}"
 ```
 
 - 只接受 `mode: 1`（POSITION）。`velocity`、`kp`、`kd`、`torque_ff` 不使用；`VELOCITY` 與 `RAW_MIT` 會被拒絕。
-- 每一筆和上一筆最多差 10°（0.1745 rad）；超過限位時整筆被拒絕，與 5.7 相同。
+- 每一筆和上一次**實際寫入驅動器**的目標最多差 10°（0.1745 rad）；Enable 後的第一筆和目前位置比。超過限位時整筆被拒絕，與 5.7 相同。
+- 回覆 `success=True` 只表示命令通過檢查、已排入；是否到位看 `/motor_status` 該關節的 `position_rad` 與 `target_position`。
 - 移動速度由驅動器的位置規劃決定：`system.yaml` 的 `cia402_profile_velocity_inc_s`（預設 5000 inc/s，約每秒 10°；加速度 `cia402_profile_accel_inc_s2` 預設 5000 inc/s²；輸出軸一圈 180000 inc）。改了 `system.yaml` 之後要重跑 TX 安全測試（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，在 `~/robot_dog` 執行），否則 driver 會拒絕啟動（`fence stamp is stale`）。
 - 到達目標後，關節出力保持在目標位置。`/joint_states` 只有位置，沒有速度與力矩。
 - 軟體急停 `ros2 service call /motor/e_stop dexmart_msgs/srv/SetEStop "{stop: true}"`：先送 Quick stop，再送 Disable Voltage，**放掉力矩，承重的腿會掉**。
-- 改回 MIT：`/etc/dexmart/robot.env` 加一行 `MOTOR_PROTOCOL=mit`，每顆驅動器的 `01-11` 改回 `6`，重新開機。
+- 切換到 MIT 模式見 5.9 節。
+
+### 5.9 切換 CiA402 與 MIT
+
+兩種模式共用 `motors.json` 的方向、零點與限位，不用重新校準。
+
+1. 腿懸空或有支撐，在 GUI 放掉所有力矩。
+2. 依 4.7 節第 1～4 步，把兩塊轉接板輪流接到電腦，用 Dexmart HMI 把**每一顆**驅動器的 `01-11` 改成目標值（CiA402＝`5`，MIT＝`6`）：參數頁雙擊 `01-11`，小算盤選「數值」（寫入 EEP）。
+3. 把轉接板接回 IPC，所有馬達斷電再上電，新的 `01-11` 才生效。
+4. 在 IPC 上編輯 `/etc/dexmart/robot.env`：MIT 寫 `MOTOR_PROTOCOL=mit`；回到 CiA402 時把這一行刪掉或寫 `MOTOR_PROTOCOL=cia402`（已經有這一行時改它，不要再加一行）。
+5. `sudo systemctl restart dexmart-robot`，用 `ros2 param get /dexmart_motor_driver motor_protocol` 確認，再開安全輪詢看角度是否正確。
+
+`01-11` 與 `MOTOR_PROTOCOL` 不一致時，driver 收不到該馬達的回授。Dexmart HMI 的 MIT 控制視窗需要 `01-11`＝`6`，CiA402 頁需要 `5`。
 
 ## 6. 三種送訊模式
 
@@ -470,9 +541,9 @@ driver 能不能送訊號給馬達，由 IPC 上 `/etc/dexmart/robot.env` 的 `M
 
 | 模式 | driver 的行為 | 用途 |
 |---|---|---|
-| `RX_ONLY` | 只接收，完全不送 | 安裝範本的預設值。觀察匯流排、確認接線 |
-| `FD_ONLY` | 只送「退出馬達模式」這一種訊號 | 交付時的設定。取得馬達回授（安全輪詢）。**會放掉力矩** |
-| `MOTION` | 可以送出力與運動命令 | 控制關節 |
+| `RX_ONLY` | driver 只接收，完全不送（USB2CAN 橋接服務收到驅動器的 TPDO 時仍會送 NMT Pre-operational，見報告 3.6 節） | 安裝範本的預設值。觀察匯流排、確認接線。軟體急停送不出停止命令 |
+| `FD_ONLY` | CiA402 模式：只送讀取（SDO 讀取）。MIT 模式：只送「退出馬達模式」這一種訊號 | 取得馬達回授（安全輪詢）。MIT 模式下**會放掉力矩**。CiA402 模式下軟體急停與「放掉力矩」送不出停止命令 |
+| `MOTION` | 可以送出力與運動命令 | 交付時的設定。控制關節 |
 
 切換步驟（在 IPC 上，或從電腦用 SSH 登入 IPC）：
 
@@ -491,6 +562,19 @@ sudo systemctl restart dexmart-robot  # 重啟 driver；重啟時馬達會放掉
 
 每個關節一個欄位（slot），共 12 個，名稱是 `{腿}_{關節}`，例如 `RR_hip`。
 
+**交付時各關節的狀態：**
+
+| 腿 | hip／thigh／calf 馬達 ID | 狀態 |
+|---|---|---|
+| `RR` 右後 | 1／2／3 | 已校準、已啟用 |
+| `RL` 左後 | 7／8／9 | 已校準、已啟用 |
+| `FL` 左前 | 10／11／12 | 已校準、已啟用 |
+| `FR` 右前 | 4／（未裝）／（未裝） | 4 號在匯流排上但未校準、未啟用；5、6 號馬達未安裝。三顆都依 `MOTOR_5_6_SETUP_zh-TW.md` 設定後才能使用 |
+
+交付前以 ROS 2 driver 在 CiA402 模式下實際出力過的只有 `FL_calf`（見 `VERIFICATION_zh-TW.txt`）。其他關節第一次出力時，照 5.3 節一次一顆、小角度確認方向。
+
+**限位的座標：** `min_position`、`max_position` 存的是馬達的原始角度 p（rad），不是關節角度。關節角度 q = `direction` × (p − `zero_offset`)。GUI 與 `/motor_status` 顯示的是換算後的 q。用手改限位時要填 p；一般用校準頁寫入，不要手改。
+
 driver 接受一個關節的運動命令前，會檢查下列條件：
 
 - `enabled_in_config` 為 true
@@ -503,7 +587,7 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 
 缺任何一項，driver 會拒絕命令，GUI 的命令回覆會顯示原因。
 
-**`direction`（方向）和 `zero_offset`（零點）不在這份檢查內。** 兩者都空白時，driver 仍然接受命令，角度是馬達的原始角度，沒有套用方向和零點。GUI 會把這個關節顯示為「未標定」，不計入整腿出力。要讓關節按 3D 模型的方向動作，必須先用校準頁量出這兩個值。
+**MIT 模式下，`direction`（方向）和 `zero_offset`（零點）不在這份檢查內。** 兩者都空白時，driver 仍然接受命令，角度是馬達的原始角度，沒有套用方向和零點。CiA402 模式下兩者是必要欄位，空白時 Enable 被拒絕。GUI 會把這個關節顯示為「未標定」，不計入整腿出力。要讓關節按 3D 模型的方向動作，必須先用校準頁量出這兩個值。
 
 **`bus`（匯流排）**：填這顆馬達所在的匯流排名字，例如 `FR`，名字要和 `MOTOR_CAN_INTERFACES` 裡的左邊相同。
 
@@ -520,24 +604,32 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 ## 8. 安全注意事項
 
 1. **實體急停**要在操作者手邊，測試前先確認它有作用。
-2. **放掉力矩時關節會掉。** 下列動作都會放掉力矩：按住 1 秒「放掉力矩」、軟體急停（F12）、停止或重啟 driver、安全輪詢。做這些動作前，確認腿是懸空的或有支撐。Esc **不會**放掉力矩：關節回到零點後繼續出力。
+2. **放掉力矩時關節會掉。** 下列動作都會放掉力矩：按住 1 秒「放掉力矩」、軟體急停（F12）、停止或重啟 driver、某顆回授中斷超過 0.35 秒、驅動器回報故障、MIT 模式的安全輪詢（CiA402 模式的安全輪詢只讀取位置，不放掉力矩）。做這些動作前，確認腿是懸空的或有支撐。Esc **不會**放掉力矩：關節回到零點後繼續出力。
+   **driver 放掉力矩要靠送出停止命令。** driver 正常停止時會送出；driver 當機、IPC 斷電、USB2CAN 板被拔掉或橋接服務中斷時送不出去，不能確定馬達會放掉力矩，要用實體急停。
    **筆電或 GUI 斷線（通訊中斷）時，driver 預設不放力**：有出力的腿會保持在最後送出的位置，不會自己放掉。連線恢復後 GUI 會自動回零點。要放掉只能按實體急停、關機，或重新連上 GUI 後按住 1 秒「放掉力矩」。
-   保持只適用位置控制（關節頁的即時與姿勢模式；進階 MIT 頁 Kp 大於 0 時）。保持期間速度與前饋力矩（τ_ff）為 0，靠前饋力矩撐住的關節會下沉。進階 MIT 頁 Kp 為 0 時，斷線超過 0.35 秒 driver 會放掉力矩，關節會掉。
-   要改回「斷線 0.35 秒就放掉」：把 IPC 上 `~/robot_dog/ros2_ws/src/dexmart_bringup/config/system.yaml` 的 `command_timeout_action` 改成 `release`，再重啟 driver。
+   保持只適用位置控制（關節頁的即時與姿勢模式；進階 MIT 頁 Kp 大於 0 時；CiA402 模式一律是位置控制，驅動器停在最後的目標）。保持期間速度與前饋力矩（τ_ff）為 0，靠前饋力矩撐住的關節會下沉。進階 MIT 頁 Kp 為 0 時，斷線超過 0.35 秒 driver 會放掉力矩，關節會掉。
+   要改回「斷線 0.35 秒就放掉」：把 IPC 上 `~/robot_dog/ros2_ws/src/dexmart_bringup/config/system.yaml` 的 `command_timeout_action` 改成 `release`，重跑送訊防護測試，再重啟 driver（第 10 節）。
 3. **一次一顆。** 每顆馬達單獨測試過之前，不要讓多顆同時出力。
 4. **第一次出力用小角度**（5° 以內），確認方向正確再加大。
 5. **人和物品離開關節的運動範圍。**
-6. 不使用時把 `MOTOR_TX_POLICY` 改回 `FD_ONLY`（交付時的值）或 `RX_ONLY`，不要留在 `MOTION`。
+6. 交付時 `MOTOR_TX_POLICY` 是 `MOTION`。不使用時改成 `FD_ONLY` 或 `RX_ONLY`，不要留在 `MOTION`。
+7. **按過實體急停或馬達斷電之後：** 確認周圍安全後放開急停、馬達上電；軟體急停有鎖住時按住 1 秒「重設急停」；在「診斷」頁重新開安全輪詢，確認每個關節的角度正常後，再照 5.3 節重新讓關節出力。
 
 ## 9. 故障排除
 
 | 現象 | 先檢查 |
 |---|---|
 | GUI 顯示沒有資料、找不到 driver | (1) 兩台是否在同一個網段：互相 `ping`。(2) `ROS_DOMAIN_ID` 是否相同。(3) driver 是否在執行：IPC 上 `systemctl status dexmart-robot`。(4) 網路是否擋多播：`ping` 通但 GUI 仍找不到時，多半是這個。改用小型專用路由器（見 4.5）。(5) driver 啟動時 IPC 還沒有位址（log 有 `no network address after 120 s`，見 4.5）：`sudo systemctl restart dexmart-robot`（會放掉力矩） |
-| 看得到 IMU，看不到關節角度 | 沒有在運轉的馬達不會主動回報，這是正常的。`FD_ONLY` 下按「診斷」頁的「開始安全輪詢」（會放掉力矩）；`RX_ONLY` 下看不到 |
+| 看得到 IMU，看不到關節角度 | 沒有在運轉的馬達不會主動回報，這是正常的。`FD_ONLY` 或 `MOTION` 下按「診斷」頁的「開始安全輪詢」（CiA402 模式只讀取位置；MIT 模式會放掉力矩）；`RX_ONLY` 下看不到 |
+| CiA402 模式：診斷頁有回授頻率，但沒有角度 | 這個關節在 `config/motors.json` 缺 `cia402_inc_at_mit_zero` 或 `cia402_inc_sign`。補上（PJI106 填 `90000` 與 `1`，見 `MOTOR_5_6_SETUP_zh-TW.md` 3.2 節），複製到 IPC 並重啟 driver |
+| CiA402 模式：某顆沒有回授 | 該馬達驅動器的 `01-11` 不是 `5`。用 Dexmart HMI 改成 `5`（見 `MOTOR_5_6_SETUP_zh-TW.md` 3.1 節） |
+| 命令回覆 `Enable refused, slot not calibrated for CiA402: missing …` | `missing` 後面列出的欄位沒有值。補齊（見第 7 節與 5.8 節），複製到 IPC 並重啟 driver |
+| 命令回覆 `motor fault is latched`，或狀態顯示 `CiA402 fault (statusword bit 3)` | 驅動器回報故障，driver 已放掉這顆的力矩，並拒絕 Enable。(1) 依 4.7 節把轉接板移到電腦，用 Dexmart HMI 連上這顆馬達，在「監視資料」頁的「歷史紀錄（Alarm）」看故障原因並排除。(2) 在 CiA402 頁按 Prepare，再按 Fault reset。通訊逾時故障（alarm 21）要把馬達斷電再上電才能清除。(3) 依 4.7 節第 5、6 步接回 IPC、啟動 driver |
+| 執行中某一條腿（或同一塊板的兩條腿）突然全部 `OFFLINE` | 那塊 USB2CAN 板或它的橋接服務斷了。這些關節的回授中斷，driver 會放掉它們，但停止命令可能送不到（第 8 節第 2 點），先確認腿有支撐。其他板的腿不受影響。檢查 `ls -l /dev/dexmart_usb2can*`、`systemctl status dexmart-usb2can@0`（或 `@1`）、USB 線與集線器；接回後服務會自動重啟，再重新開安全輪詢 |
+| GUI 狀態列顯示 `backend MOCK` | driver 沒有連馬達：`robot.env` 的 `MOTOR_CAN_INTERFACE` 與 `MOTOR_CAN_INTERFACES` 都是空白（4.3） |
 | IMU 頁沒有資料 | (1) IMU 線是否插在 IPC 板載 CAN 接孔。(2) `/etc/dexmart/robot.env` 的 `IMU_CAN_INTERFACE` 是否為 `can0`。(3) IPC 上 `ip -details link show can0`：要 UP、`bitrate 500000`。(4) `candump can0` 看得到 `188`、`288`、`388`、`488`。見 4.3 |
 | 按出力後被拒絕 | 看下方命令回覆的文字。常見原因：模式不是 `MOTION`、關節設定不完整、軟體急停鎖住中 |
-| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …`：有一塊轉接板沒有被偵測到，用 `ls -l /dev/dexmart_usb2can*` 看缺哪一塊，再檢查 USB 線與序號（見 4.3）。log 出現 `socketcan backend refused`：在 IPC 執行 `cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q`，通過後 `sudo systemctl restart dexmart-robot` |
+| driver 沒有啟動 | IPC 上 `journalctl -u dexmart-robot -n 50`。常見原因：`MOTOR_CAN_INTERFACE` 和 `MOTOR_CAN_INTERFACES` 同時有值；`config/motors.json` 有錯（見 `MOTOR_5_6_SETUP_zh-TW.md` 第 8 節）。log 出現 `waiting for CAN interface …`：有一塊轉接板沒有被偵測到，用 `ls -l /dev/dexmart_usb2can*` 看缺哪一塊，再檢查 USB 線與序號（見 4.3）。log 出現 `socketcan backend refused` 或 `fence stamp is stale`（改過 `system.yaml` 或程式之後）：依第 10 節重跑送訊防護測試，通過後 `sudo systemctl restart dexmart-robot` |
 
 ![driver 離線時的畫面](img/07_offline.png)
 
@@ -554,3 +646,35 @@ ip -br addr                           # IPC 的位址（Wi-Fi 見 4.5）
 sudo systemctl restart dexmart-robot  # 重啟 driver（馬達會放掉力矩）
 sudo systemctl disable --now dexmart-robot dexmart-can   # 停用開機自動啟動
 ```
+
+## 10. 修改與重建軟體
+
+原始碼在 IPC 與電腦的 `~/robot_dog`（`can_control/` 是 Python 套件，`ros2_ws/src/` 是 ROS 2 套件）。在 IPC 上以 `aaeon` 帳號操作，**不要加 `sudo`**。
+
+**1. 建置 ROS 2 套件**（改了 `ros2_ws/src/` 或 `dexmart_msgs` 時）：
+
+```bash
+source /opt/ros/humble/setup.bash
+cd ~/robot_dog/ros2_ws && colcon build --symlink-install
+```
+
+一定要加 `--symlink-install`：這樣 driver 讀到的設定檔就是 `src/` 裡的那一份，與送訊防護測試檢查的是同一份。
+
+**2. 重跑送訊防護測試**（改了 `system.yaml`、`system.launch.py` 或 `can_control/` 裡的 driver 程式時必做）：
+
+```bash
+cd ~/robot_dog && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_tx_policy_fence.py -q
+```
+
+全部通過時，測試會寫下「通過紀錄」（存在 `~/.local/state/dexmart/`，所以要用執行 driver 的同一個帳號跑）。driver 連實體 CAN 前會比對這份紀錄與目前的檔案；檔案改過而沒有重跑時，driver 拒絕啟動（`fence stamp is stale`）。
+
+**3. 完整離線測試**（選用，15–30 分鐘，模擬環境，不碰 CAN）：
+
+```bash
+source /opt/ros/humble/setup.bash && source ~/robot_dog/ros2_ws/install/setup.bash
+cd ~/robot_dog && QT_QPA_PLATFORM=offscreen PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /usr/bin/python3 -m pytest tests -q
+```
+
+**4. 重啟 driver：** `sudo systemctl restart dexmart-robot`（會放掉力矩）。
+
+自己寫 ROS 2 程式時，先 `source ~/robot_dog/ros2_ws/install/setup.bash`，就能使用 `dexmart_msgs` 的訊息與 service；介面規則見報告《軟體套件清單與系統架構說明》3.3～3.5 節。
