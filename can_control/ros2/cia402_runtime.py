@@ -560,7 +560,8 @@ class Cia402MotorRuntime:
             return tuple(self.manager.records[index] for index in sorted(self.manager.records))
 
     def joint_feedback(self) -> tuple[tuple[str, float, float, float], ...]:
-        """Fresh feedback of assigned slots that have cia402_inc_at_mit_zero/cia402_inc_sign; joint coordinates only when
+        """Fresh feedback of assigned, runtime-supported slots that have a position (socketcan: only slots with
+        cia402_inc_at_mit_zero/cia402_inc_sign; mock: every assigned slot); joint coordinates only when
         direction and zero_offset are set (else raw motor p, see frame_active). Velocity and effort are not read over this protocol: NaN, never a guess."""
 
         now = self._clock()

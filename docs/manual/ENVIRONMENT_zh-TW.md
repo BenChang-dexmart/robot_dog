@@ -103,7 +103,7 @@ ping -c 3 <IPC 位址>                          # 網路通不通
 ~/robot_dog/deploy/pc/dexmart_gui.sh          # 開 GUI；上方狀態列顯示連線狀態
 ```
 
-`ping` 通但 GUI 沒有資料時，依序檢查：兩邊的 `ROS_DOMAIN_ID`、兩邊是不是同一個網段、IPC 的位址是不是開機後才變過（重啟 driver，先支撐好腿）、網路有沒有擋多播（換專用路由器）。
+`ping` 通但 GUI 沒有資料時，依序檢查：兩邊的 `ROS_DOMAIN_ID`、兩邊是不是同一個網段、IPC 的位址是不是開機後才變過（重啟 driver；重啟不保證放掉力矩，先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認）、網路有沒有擋多播（換專用路由器）。
 
 ## 6. IPC 的版本與已安裝套件
 
@@ -172,7 +172,7 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 | 介面設定 | IPC 開機時由原廠設定把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設 |
 | 供電 | 7–48 V |
 
-設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（重啟不保證放掉力矩，先支撐好腿；見《安裝與操作說明書》第 8 節第 2 點）。
+設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（重啟不保證放掉力矩：先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認，見第 8 節第 2 點）。
 
 檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 

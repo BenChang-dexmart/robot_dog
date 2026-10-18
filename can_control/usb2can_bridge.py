@@ -84,7 +84,7 @@ log = logging.getLogger(__name__)
 # starts of two adapter writes.  More than 4 back-to-back frames were dropped silently at smaller gaps; raise it if
 # frames go missing under load.
 TX_MIN_GAP_S = 0.001
-# ponytail: tuning knob. 2.5 control cycles at 50 Hz; non-FD frames older than this are stale and discarded.
+# Tuning knob: 2.5 control cycles at 50 Hz; non-FD frames older than this are stale and discarded.
 TX_MAX_AGE_S = 0.05
 TX_RCVBUF = 1 << 20  # SO_RCVBUF on TX channel sockets, so a short stall does not overflow and lose an FD
 FD_PAYLOAD = b"\xff" * 7 + b"\xfd"  # Exit Motor Mode
@@ -173,7 +173,7 @@ def _is_special(frame: Usb2CanFrame) -> bool:
 
 
 def _is_ordered(frame: Usb2CanFrame) -> bool:
-    # ponytail: these are never coalesced, so a stalled adapter with an SDO flood grows the queue; cap it if that happens
+    # These are never coalesced, so a stalled adapter with an SDO flood grows the queue; cap it if that happens
     return frame.can_id == 0x000 or 0x600 <= frame.can_id <= 0x67F  # NMT and SDO requests
 
 
