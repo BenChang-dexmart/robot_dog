@@ -601,16 +601,16 @@ driver 能不能送訊號給馬達，由 IPC 上 `/etc/dexmart/robot.env` 的 `M
      ros2 topic echo /diagnostics | grep -m1 -A1 armed_ids          # 等到印出 value 那一行，最多約 1 秒
      ```
 
-     `armed_ids` 是 driver 還沒確認已停止的馬達 ID（十六進位，例如 `0x0b,0x0c`）：CiA402 模式是還沒以 6041h 確認已關閉的驅動器，MIT 模式是還沒確認收到 FD 的馬達（交付的 IPC 是 vcan，要在 FD 之後收到該馬達的回授才移除）。GUI「進階」→「診斷」頁的「/diagnostics 原始鍵值」表也有這一列，但表格會在馬達 driver（`dexmart/motor_can`）與 IMU driver（`dexmart/hi14_canopen`）兩組資料之間切換，這一列每秒只出現不到 0.5 秒；以終端機為準，看不到這一列不代表是 `none`。GUI 的狀態列與「放掉尚未確認」的提示只表示 driver 已接受放掉的要求，不表示驅動器已關閉。
+     `armed_ids` 是 driver 還沒確認已停止的馬達 ID（十六進位，例如 `0x0b,0x0c`）：CiA402 模式是還沒以 6041h 確認已關閉的驅動器，MIT 模式是還沒確認收到 FD 的馬達（交付的 IPC 是 vcan，要在 FD 之後收到該馬達的回授才移除）。GUI「進階」→「診斷」頁的「/diagnostics 原始鍵值」表也有這一列，但表格會在馬達 driver（`dexmart/motor_can`）與 IMU driver（`dexmart/hi14_canopen`）兩組資料之間切換，這一列每秒只出現不到 0.5 秒；以終端機為準，看不到這一列不代表是 `none`。GUI 的狀態列與「放掉尚未確認」的提示只表示 driver 已接受放掉的要求，不表示驅動器已關閉。MIT 模式下，轉接板被拔掉或橋接服務停止時，driver 仍能把 FD 寫進 `vcan`，但送不到馬達；所以先確認兩塊轉接板都在：`ls -l /dev/dexmart_usb2can0 /dev/dexmart_usb2can1` 兩個都要列出來，`systemctl is-active dexmart-usb2can@0 dexmart-usb2can@1` 兩行都要是 `active`。不是時按實體急停。
    - `armed_ids` 只包含這次啟動的 driver 啟用過或送過停止命令的馬達。driver 重啟過（包括當機後自動重啟、`systemctl restart`、IPC 重開機），或用 Dexmart HMI 啟用過驅動器時，`none` 不代表已關閉，GUI 的「放掉力矩」也不會對這些關節送命令。這時趁送訊模式還是 `MOTION`，對每個已裝上馬達的關節送 Disable（CiA402 模式 driver 會重送到 6041h 確認已關閉為止；MIT 模式送一次 FD、不確認），再做一次上一步：
 
      ```bash
      for j in RR_hip RR_thigh RR_calf FR_hip RL_hip RL_thigh RL_calf FL_hip FL_thigh FL_calf; do
-       ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: $j, enable: false}"
+       ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: $j, enable: false}" || break
      done
      ```
 
-     每一行回覆都要是 `success=True`，而且 message 以 `Disable; stop owed:`（CiA402 模式）或 `Disable; FD (Exit Motor Mode) sent`（MIT 模式）開頭。其他任何回覆都表示 Disable 沒有送出，包括：message 含 `nothing sent`（driver 還在等某一塊轉接板，兩塊板的關節都沒有送出；回覆裡的「Nothing could have been enabled while waiting」只對這次啟動的 driver 成立）、`未送出` 或 `not sent`；`success=False`；`The passed service type is invalid`；只印出 `waiting for service to become available...` 就停住、幾秒內沒有 `response:`（driver 沒在執行：一直按 Ctrl+C，直到回到提示字元）。這些情況下 `armed_ids` 是 `none` 也不代表已關閉，按實體急停。
+     每一行回覆都要是 `success=True`，而且 message 以 `Disable; stop owed:`（CiA402 模式）或 `Disable; FD (Exit Motor Mode) sent`（MIT 模式）開頭。其他任何回覆都表示 Disable 沒有送出，包括：message 含 `nothing sent`（driver 還在等某一塊轉接板，兩塊板的關節都沒有送出；回覆裡的「Nothing could have been enabled while waiting」只對這次啟動的 driver 成立）、`未送出` 或 `not sent`；`success=False`；`The passed service type is invalid`；只印出 `waiting for service to become available...` 就停住、幾秒內沒有 `response:`（driver 沒在執行：按 Ctrl+C，迴圈會停止）。這些情況下 `armed_ids` 是 `none` 也不代表已關閉，按實體急停。
 
      關節清單是交付時狗上裝有馬達的 10 個關節。`FR_calf`（slot 6）在 `motors.json` 已填 6 號，但這顆馬達沒有裝，不要列入（CiA402 模式下對沒有回覆的馬達送 Disable，`armed_ids` 會一直列出 `0x06`）。依 `MOTOR_5_6_SETUP_zh-TW.md` 裝好 5、6 號並填好 `FR_thigh` 的 `motor_id` 後，再加上 `FR_thigh`、`FR_calf`。**送 Disable 會放掉力矩，承重的腿會掉**，先支撐好腿。不在 `motors.json` 裡的馬達、`armed_ids` 一直不是 `none`，或無法確認時，按實體急停。
    - 重啟 driver 只送一次停止命令、不確認，不能用重啟代替這一步（第 8 節第 2 點）。
