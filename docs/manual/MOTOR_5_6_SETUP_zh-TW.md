@@ -44,7 +44,7 @@ slot 5 沒有 `motor_id` 和 MIT 範圍；slot 4、5、6 都沒有 CiA402 換算
 
 **3.1 用 Dexmart HMI 確認驅動器參數。** 用 Dexmart HMI（交付資料夾 `2_馬達工具_mit_hmi/`）連上 4、5、6 號馬達：依《安裝與操作說明書》4.7 節把前腿轉接板（板 0）移到電腦，通道選 `<序列埠>@1`，Node IDs 填 `4,5,6`。做完 3.1 再依 4.7 節第 5、6 步把轉接板接回 IPC。
 
-1. **通訊模式 `01-11`**：三顆都要是 `5`（CiA402）。不是 `5` 時用 Dexmart HMI 改成 `5`：參數頁雙擊 `01-11`，在小算盤選「數值」（寫入 EEP）填 `5`，寫完把馬達重新上電才生效。Dexmart HMI 只允許對韌體已登記的馬達寫入（見 `2_馬達工具_mit_hmi/README.md`）。`01-11` 不是 `5` 的馬達不會回應 driver 的 CiA402 讀取，診斷頁看不到它的回授。
+1. **通訊模式 `01-11`**：三顆都要是 `5`（CiA402）。不是 `5` 時用 Dexmart HMI 改成 `5`：參數頁雙擊 `01-11`，在小算盤選「數值」（寫入 EEP）填 `5`，寫完把馬達重新上電才生效。Dexmart HMI 只允許對韌體已登記的馬達寫入（見 `2_馬達工具_mit_hmi/README.md`）。`01-11` 不是 `5` 的馬達，driver 拿不到正確回授（`01-11`＝`6` 時 6041h、6064h 都讀成 0：診斷頁有回授頻率，填了換算欄位後角度固定在約 −180°，推關節也不變；2026-10-16 實測）。
 2. **MIT 範圍**：讀出 5 號與 6 號馬達驅動器的下面三個參數（4 號已讀過，見第 0 節）。設定檔裡 slot 6 已有的 `3.2`／`65.0`／`60.0` 是另一顆馬達的值，要換成這顆實際讀到並換算的值。
 
    讀到的數字是**原始值**，不是 MIT 範圍。換算規則（下表是規則，不是 5、6 號的讀值）：
@@ -124,7 +124,7 @@ ssh -t aaeon@<IPC> 'sudo sed -i "s/^MOTOR_TX_POLICY=.*/MOTOR_TX_POLICY=FD_ONLY/"
 2. 左側「進階」→「診斷」→ 按「開始安全輪詢」（較早版本的 GUI 寫「開始安全輪詢（送 FD）」）。CiA402 模式下只讀取狀態與位置（6041h／6064h），不送 FD，也不放掉力矩；driver 的英文回覆仍寫 `FD only`，以本文為準。
 3. 看 `FR_hip`、`FR_thigh`、`FR_calf` 三列都有回授頻率。角度數字不在診斷頁：到「進階」→「總表」，或校準頁的「目前原始 p」，用手輕推關節時數字會跟著變。
 
-沒有回授時，依序檢查：馬達有沒有上電、線的顏色（第 2 節第 2 步）、馬達 ID、驅動器 `01-11` 是不是 `5`（3.1）、`motors.json` 有沒有複製到 IPC。有回授頻率但沒有角度數字時，是 3.2 的 `cia402_inc_at_mit_zero`、`cia402_inc_sign` 沒有填，或填了沒有複製到 IPC。看 driver 訊息：`ssh aaeon@<IPC> 'journalctl -u dexmart-robot -n 30'`。
+沒有回授時，依序檢查：馬達有沒有上電、線的顏色（第 2 節第 2 步）、馬達 ID、驅動器 `01-11` 是不是 `5`（3.1）、`motors.json` 有沒有複製到 IPC。角度固定在約 −180°、推關節不變時，檢查驅動器 `01-11` 是不是 `5`（3.1）。有回授頻率但沒有角度數字時，是 3.2 的 `cia402_inc_at_mit_zero`、`cia402_inc_sign` 沒有填，或填了沒有複製到 IPC。看 driver 訊息：`ssh aaeon@<IPC> 'journalctl -u dexmart-robot -n 30'`。
 
 如果診斷頁整條 `FR` 腿都是 OFFLINE，而 `RL` 或 `RR` 那條腿有流量，表示前腿的線接到了另一塊轉接板的通道（見第 8 節）。
 
@@ -209,7 +209,7 @@ ssh -t aaeon@<IPC> 'sudo sed -i "s/^MOTOR_TX_POLICY=.*/MOTOR_TX_POLICY=MOTION/" 
 |---|---|
 | 「校準」頁選不到關節或沒有數字 | 回第 4 節，先讓安全輪詢看得到回授 |
 | 寫入時顯示「… 在 config 是 motor_id …，校準的是 ID …：不寫入」 | 馬達 ID 和設定檔不一致。檢查第 2、3 節 |
-| journal 出現 `MIT ranges must be positive` | 3.1 節的 `mit_p_max`、`mit_v_max`、`mit_t_max` 有一個是 `0`、負數，或是直接填了原始值。依 3.1 節換算後重填，再複製到 IPC 並重啟 |
+| journal 出現 `MIT ranges must be positive` | 3.1 節的 `mit_p_max`、`mit_v_max`、`mit_t_max` 有一個是 `0` 或負數（例如原始值 `0` 沒有換算就填入）。依 3.1 節換算後重填，再複製到 IPC 並重啟 |
 | journal 出現 `has motor_id … but no bus; set 'bus' to one of […]` | 這個 slot 有 `motor_id` 但沒有 `bus`。多匯流排設定下 driver 會拒絕啟動。用 3.2 節的方法從 IPC 拉回設定檔，確認 `FR` 的每個 slot 都有 `"bus": "FR"`，不要用電腦上的舊檔覆蓋 |
 | 出力時 GUI 顯示命令被拒絕 | 「命令回覆」會寫原因：未啟用、缺限位、目標超過限位、不是 `MOTION` 模式 |
 | 命令回覆出現 `Enable refused, slot not calibrated for CiA402: missing …` | `missing` 後面列出的欄位沒有值。`cia402_*` 照 3.2 節補；方向、零點、限位照第 5 節校準；補完複製到 IPC 並重啟 driver |

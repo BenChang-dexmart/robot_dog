@@ -1,7 +1,7 @@
 """Phase-1 HMI prototype window: two layout variants, mock data only, offscreen screenshots and measurements.
 
 No ROS, no CAN, no driver: every value comes from mock_source and is labelled MOCK.
-Run from the project root with the cleaned environment (docs/checklists/ros_gui_clean.sh explains why):
+Run from the project root with the cleaned environment (docs/checklists/hmi_clean.sh explains why):
   env -u GTK_PATH ... QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m can_control.hmi.prototype --help
 """
 

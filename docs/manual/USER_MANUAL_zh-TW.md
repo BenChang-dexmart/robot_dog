@@ -21,7 +21,7 @@
 └──────────────┘  ROS 2（DDS）   └──────────────┘          └──────────┘
 ```
 
-- **driver** 跑在 IPC 上，是唯一接觸 CAN 匯流排的程式。它檢查每一筆命令（限位、速度、力矩），通過才送給馬達。
+- **driver** 跑在 IPC 上，是唯一送出馬達命令的程式（IPC 上的 USB2CAN 橋接服務把 CAN 幀轉送到轉接板，另外會自己送 NMT Pre-operational，見第 6 節）。它檢查每一筆命令（限位、速度、力矩），通過才送給馬達。
 - **GUI** 跑在電腦上，不接觸 CAN。它經由 ROS 2 讀取狀態、送出命令。
 - GUI 和 driver 之間用 ROS 2 的網路通訊（DDS）。兩台機器在同一個網路、`ROS_DOMAIN_ID` 相同，就會自動找到對方，不需要填 IP。
 - **SSH 不參與 GUI 和 driver 的通訊。** SSH 只用來登入 IPC 下指令（看 log、改設定、重啟 driver）。
@@ -324,7 +324,7 @@ Dexmart HMI（`2_馬達工具_mit_hmi/`）用來讀寫驅動器參數、修改�
    ```
    `ROS_DOMAIN_ID` 不是 78 時把它當第一個參數，例如 `dexmart_gui.sh 42`。
 3. 視窗要 10–30 秒才出現（載入 3D 模型）。
-4. 上方的狀態列會顯示一個綜合的 chip。「系統正常・…」只有在連線、TX 模式（`RX_ONLY` 或 `FD_ONLY`）、急停、IMU 四項都正常時才會出現。IMU 沒資料時看到的是「其餘正常・…」，旁邊會有「IMU 無資料」的 chip。`MOTION` 模式下 TX 項目會顯示為警示，也不會出現「系統正常」。「其餘正常」表示 GUI 已經收到 driver 的狀態，只是有項目不正常，看旁邊的 chip 找原因。
+4. 上方的狀態列會顯示一個綜合的 chip。「系統正常・…」只有在連線、TX 模式（`RX_ONLY` 或 `FD_ONLY`）、急停、IMU 四項都正常時才會出現。IMU 沒資料時看到的是「其餘正常・…」，旁邊會有「IMU 無資料」的 chip。`MOTION` 模式下 TX 項目會顯示為警示，也不會出現「系統正常」。「其餘正常」表示至少一項正常、其他項目不正常（可能包括沒收到 driver 的狀態），看旁邊的 chip 找原因。
 5. **開位置讀取。** 左側「進階」→「診斷」→ 按「開始安全輪詢」（較早版本的 GUI 寫「開始安全輪詢（送 FD）」，是同一個按鈕）。沒有在出力的馬達不會主動回報，不開就看不到關節角度，Enable 也會被拒絕（`motor is offline`）。CiA402 模式下這個按鈕只讀取狀態與位置（6041h／6064h），不送 FD、不放掉力矩；MIT 模式下會送 FD，放掉力矩。CiA402 模式下命令回覆仍會顯示 driver 的英文原文 `Safe disabled polling active at 5 Hz per known motor; FD only.`，以本說明書為準。**每次 driver 重啟、IPC 開機，以及重設軟體急停之後，都要再按一次。**
 
 狀態列的 chip：
@@ -483,7 +483,7 @@ export ROS_DOMAIN_ID=78 ROS_LOCALHOST_ONLY=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNE
 
 ```bash
 ros2 topic echo --once /motor_status | grep -E '^(tx_policy|estop_latched):'
-ros2 topic echo --once /motor_status | grep -A38 'joint_name: RR_hip' | grep -E 'enabled_in_config|mapping_confirmed|safety_limits_configured|online|fault_latched| position_rad'
+ros2 topic echo --once /motor_status | grep -A38 'joint_name: RR_hip' | grep -E 'enabled_in_config|mapping_confirmed|safety_limits_configured|online|fault_latched|feedback_valid| position_rad'
 ```
 
 **3. 解除急停**（`estop_latched: true` 時）：
@@ -578,7 +578,7 @@ ros2 service call /motor/enable dexmart_msgs/srv/SetMotorEnable "{joint_name: FL
 4. 在 IPC 上編輯 `/etc/dexmart/robot.env`：MIT 寫 `MOTOR_PROTOCOL=mit`；回到 CiA402 時把這一行刪掉或寫 `MOTOR_PROTOCOL=cia402`（已經有這一行時改它，不要再加一行）。
 5. 先把腿支撐好、放掉力矩（第 8 節第 2 點），`sudo systemctl restart dexmart-robot`，在 IPC 上執行 `ros2 param get /dexmart_motor_driver motor_protocol`（先執行 `source /opt/ros/humble/setup.bash` 與 `export ROS_DOMAIN_ID=78`，數字換成 `robot.env` 的值；26.04 電腦上這個指令會回 `Node not found`，見 4.2 節）確認，再開安全輪詢看角度是否正確。
 
-`01-11` 與 `MOTOR_PROTOCOL` 不一致時，driver 收不到該馬達的回授。Dexmart HMI 的 MIT 控制視窗需要 `01-11`＝`6`，CiA402 頁需要 `5`。
+`01-11` 與 `MOTOR_PROTOCOL` 不一致時，driver 拿不到該馬達的正確回授（CiA402 模式下 `01-11`＝`6` 時 6041h、6064h 都讀成 0：診斷頁有回授頻率，填了換算欄位後角度固定在約 −180°，推關節也不變；2026-10-16 實測）。Dexmart HMI 的 MIT 控制視窗需要 `01-11`＝`6`，CiA402 頁需要 `5`。
 
 ## 6. 三種送訊模式
 
@@ -682,9 +682,13 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 
 1. **實體急停**要在操作者手邊，測試前先確認它有作用。
 2. **放掉力矩時關節會掉。** 下列動作都會放掉力矩：按住 1 秒「放掉力矩」、軟體急停（F12）、停止或重啟 driver（只送一次、不保證，見下段）、CiA402 模式下對仍在啟用狀態的驅動器按 Enable（先送 Disable Voltage 再重新啟用，5.3）、某顆回授中斷（MIT 模式超過 0.35 秒；CiA402 模式約 0.15～0.35 秒；GUI 通常接著放掉所有出力中的關節，見 5.3）、驅動器回報故障、MIT 模式的安全輪詢（CiA402 模式的安全輪詢只讀取位置，不放掉力矩）、出力中 driver 重新啟動（含當機後自動重啟）後 GUI 重新連上（關節頁的即時模式下，GUI 對原本出力中的關節送 Disable，5.3）、CiA402 模式下在進階 MIT 頁按住 1 秒「讓這顆出力」（第一筆命令被 driver 拒絕後 GUI 對該關節送 Disable，5.6）、出力中 GUI 的 `/motor/set_command` 呼叫失敗。做這些動作前，確認腿是懸空的或有支撐。Esc **不會**放掉力矩：關節回到零點後繼續出力。
+
    **driver 放掉力矩要靠送出停止命令。** 停止 driver（`systemctl stop`、重新開機）時，CiA402 模式的 driver 對它啟用過的驅動器送一次 Disable Voltage，不等回覆、不重送；MIT 模式送一次 FD。關機時服務的順序設定成先停 driver、再停橋接服務，讓這個命令還能送出；這些都未在實機驗證。driver 當機、被強制結束、IPC 斷電、USB2CAN 板被拔掉或橋接服務中斷時，什麼都送不出去，驅動器可能停在最後位置繼續出力（UNKNOWN），要用實體急停。driver 自動重啟後不記得之前啟用過哪些驅動器；這時對還在出力的關節按 Enable，會先放掉力矩再重新啟用。所以不要把停止或重啟 driver 當成放掉力矩的方法：先支撐好腿，依第 6 節第 0 步放掉力矩並確認，或按實體急停。
+
    **筆電或 GUI 斷線（通訊中斷）時，driver 預設不放力**：有出力的腿會保持在最後送出的位置，不會自己放掉。連線恢復後 GUI 會自動回零點（依程式；實機斷線未驗證）；driver 在斷線期間重新啟動時例外：關節頁的即時模式下 GUI 改為放掉力矩（5.3）。要放掉只能按實體急停（切斷馬達電源），或重新連上 GUI 後按住 1 秒「放掉力矩」。
+
    保持只適用位置控制（關節頁的即時與姿勢模式；進階 MIT 頁 Kp 不小於約 0.12（MIT 編碼的最小刻度 500/4095）時；CiA402 模式一律是位置控制，驅動器停在最後的目標）。保持期間速度與前饋力矩（τ_ff）為 0，靠前饋力矩撐住的關節會下沉。進階 MIT 頁 Kp 小於約 0.12（包括 0）時，斷線超過 0.35 秒 driver 會放掉力矩，關節會掉。
+
    要改回「0.35 秒沒有新命令就放掉」：把 IPC 上 `~/robot_dog/ros2_ws/src/dexmart_bringup/config/system.yaml` 的 `command_timeout_action` 改成 `release`，重跑送訊防護測試，再重啟 driver（第 10 節）。改成 `release` 後，不只斷線，任何 0.35 秒沒有新命令的情況都會放掉力矩：5.7、5.8 用 `ros2 service call` 送的單筆命令在 0.35 秒後就放掉，不論關節是否已到位（CiA402 以約每秒 10° 移動，5° 約需 0.5 秒），承重的腿會掉。要持續出力，須像 5.7 第 7 步那樣連續送 `/motor_commands`（例如 20 Hz）。
 3. **一次一顆。** 每顆馬達單獨測試過之前，不要讓多顆同時出力。
 4. **第一次出力用小角度**（5° 以內），確認方向正確再加大。
@@ -699,9 +703,9 @@ driver 接受一個關節的運動命令前，會檢查下列條件：
 | GUI 顯示沒有資料、找不到 driver | (1) 兩台是否在同一個網段：互相 `ping`。(2) `ROS_DOMAIN_ID` 是否相同。(3) driver 是否在執行：IPC 上 `systemctl status dexmart-robot`。(4) 網路是否擋多播：`ping` 通但 GUI 仍找不到時，多半是這個。改用小型專用路由器（見 4.5）。(5) driver 啟動時 IPC 還沒有位址（log 有 `no network address after 120 s`，見 4.5）：`sudo systemctl restart dexmart-robot`（不保證放掉力矩：先支撐好腿，依第 6 節第 0 步放掉力矩並確認，見第 8 節第 2 點） |
 | 看得到 IMU，看不到關節角度 | driver 只有在讀取（CiA402）或送出命令（MIT）時才收得到馬達回授。`FD_ONLY` 或 `MOTION` 下按「診斷」頁的「開始安全輪詢」（CiA402 模式只讀取位置；MIT 模式會放掉力矩）；`RX_ONLY` 下看不到 |
 | CiA402 模式：診斷頁有回授頻率，但沒有角度 | 這個關節在 `config/motors.json` 缺 `cia402_inc_at_mit_zero` 或 `cia402_inc_sign`。補上（PJI106 的預測值是 `90000` 與 `1`，未量測的新馬達在啟用出力前必須讀值確認，方法見 `MOTOR_5_6_SETUP_zh-TW.md` 3.1、3.2 節），複製到 IPC 並重啟 driver（不保證放掉力矩，先支撐好腿，第 6 節第 0 步） |
-| CiA402 模式：某顆沒有回授 | 該馬達驅動器的 `01-11` 不是 `5`。用 Dexmart HMI 改成 `5`（見 `MOTOR_5_6_SETUP_zh-TW.md` 3.1 節） |
+| CiA402 模式：某顆沒有回授，或角度固定在約 −180°、推關節不變 | 該馬達驅動器的 `01-11` 不是 `5`（`01-11`＝`6` 時 6041h、6064h 都讀成 0：診斷頁有回授頻率，填了換算欄位後角度固定在約 −180°，推關節也不變；2026-10-16 實測）。用 Dexmart HMI 改成 `5`（見 `MOTOR_5_6_SETUP_zh-TW.md` 3.1 節） |
 | 命令回覆 `Enable refused, slot not calibrated for CiA402: missing …` | `missing` 後面列出的欄位沒有值。補齊（見第 7 節與 5.8 節），複製到 IPC 並重啟 driver（不保證放掉力矩，先支撐好腿，第 6 節第 0 步） |
-| 命令回覆 `motor fault is latched`，或狀態顯示 `CiA402 fault (statusword bit 3)` | 驅動器回報故障，driver 已放掉這顆的力矩，並拒絕 Enable。(1) 依 4.7 節把轉接板移到電腦，用 Dexmart HMI 連上這顆馬達，在「監視資料」頁的「歷史紀錄（Alarm）」看故障原因並排除。(2) 在 CiA402 頁按 Prepare，再按 Fault reset（HMI 的 Fault reset 未在實機驗證；按了之後故障沒有清除，就把馬達斷電再上電）。通訊逾時故障（alarm 21）要把馬達斷電再上電才能清除。(3) 依 4.7 節第 5、6 步接回 IPC、啟動 driver |
+| 命令回覆 `motor fault is latched` 或 `drive reports a fault (statusword bit 3); Enable refused`，或「總表」的狀態是 `FAULT`（CiA402 模式下錯誤碼欄一律顯示 `0 Normal`，關節面板顯示「錯誤碼 0（Normal）・fault」；`0`／`Normal` 不代表沒有故障） | 驅動器回報故障，driver 已放掉這顆的力矩，並拒絕 Enable。(1) 依 4.7 節把轉接板移到電腦，用 Dexmart HMI 連上這顆馬達，在「監視資料」頁的「歷史紀錄（Alarm）」看故障原因並排除。(2) 在 CiA402 頁按 Prepare，再按 Fault reset（HMI 的 Fault reset 未在實機驗證；按了之後故障沒有清除，就把馬達斷電再上電）。通訊逾時故障（alarm 21）要把馬達斷電再上電才能清除。(3) 依 4.7 節第 5、6 步接回 IPC、啟動 driver |
 | 執行中某一條腿（或同一塊板的兩條腿）突然全部 `OFFLINE` | 那塊 USB2CAN 板或它的橋接服務斷了。這些關節的回授中斷，driver 會放掉它們，但停止命令可能送不到（第 8 節第 2 點），先確認腿有支撐。其他板的腿不受影響。檢查 `ls -l /dev/dexmart_usb2can*`、`systemctl status dexmart-usb2can@0`（或 `@1`）、USB 線與集線器；接回後服務會自動重啟，再重新開安全輪詢 |
 | GUI 狀態列顯示 `backend MOCK` | driver 沒有連馬達：`robot.env` 的 `MOTOR_CAN_INTERFACE` 與 `MOTOR_CAN_INTERFACES` 都是空白（4.3） |
 | IMU 頁沒有資料 | (1) IMU 線是否插在 IPC 板載 CAN 接孔。(2) `/etc/dexmart/robot.env` 的 `IMU_CAN_INTERFACE` 是否為 `can0`。(3) IPC 上 `ip -details link show can0`：要 UP、`bitrate 500000`。(4) `candump can0` 看得到 `188`、`288`、`388`、`488`。見 4.3 |

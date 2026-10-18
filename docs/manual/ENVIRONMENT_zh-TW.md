@@ -54,7 +54,7 @@
 | `ROS_DOMAIN_ID` | `78` | 啟動指令的第一個參數，例如 `dexmart_gui.sh 78` |
 | 搜尋範圍 | `SUBNET` | 啟動程式內建，不用設 |
 
-電腦上的 ROS 2 版本可以和 IPC 不同：26.04（Lyrical）的電腦連 Humble 的 IPC 在實機上測過（較早的建置）：topic 與 service 正常，GUI 只用這兩種；但從 Lyrical 電腦執行 `ros2 node list`、`ros2 param get` 看不到 IPC 的節點（回覆 `Node not found`），IPC 的 driver log 會出現 `sequence size exceeds remaining buffer`，原因都未確認，topic 與 service 仍正常（《安裝與操作說明書》4.2 節）。24.04（Jazzy）未測試。電腦不接任何 CAN 轉接頭。
+電腦上的 ROS 2 版本可以和 IPC 不同：26.04（Lyrical）的電腦連 Humble 的 IPC 在實機上測過（較早的建置）：topic 與 service 正常，GUI 只用這兩種；但從 Lyrical 電腦執行 `ros2 node list`、`ros2 param get` 看不到 IPC 的節點（回覆 `Node not found`），IPC 的 driver log 會出現 `sequence size exceeds remaining buffer`，原因都未確認，topic 與 service 仍正常（《安裝與操作說明書》4.2 節）。24.04（Jazzy）未測試。操作介面不使用 CAN 轉接頭（只有用 Dexmart HMI 時才把轉接板移到電腦，見《安裝與操作說明書》4.7 節）。
 
 ## 3. 網路
 
@@ -172,7 +172,7 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 | 介面設定 | IPC 開機時由原廠設定把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設 |
 | 供電 | 7–48 V |
 
-設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（重啟不保證放掉力矩：先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認，見第 8 節第 2 點）。
+設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（重啟不保證放掉力矩：先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認，見《安裝與操作說明書》第 8 節第 2 點）。
 
 檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 
