@@ -263,7 +263,8 @@ class NavRail(QFrame):
         for key, icon_name, text in self.ITEMS:
             b = self._nav_button(text, icon_name)
             b.setChecked(key == "pose")
-            b.setToolTip(f"{text}（換頁會釋放出力並回到預覽）")
+            b.setToolTip(f"{text}（換頁：出力中的關節以每秒最多 10° 回到 URDF 0 並繼續出力，不會放掉力矩；"
+                         "要放掉力矩請按住 1 秒「放掉力矩」；畫面回到預覽）")
             b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
             self.group.addButton(b)
             self.buttons[key] = b
@@ -350,7 +351,7 @@ class LiveEntryDialog(QDialog):
                             "原始座標＋拖曳變化量（未標定，方向未套用）"),
                            ("跟隨", "每秒最多 15°（待確認），不超過 driver 的 max_velocity"),
                            ("停止", "Esc 回零點（每顆回到 URDF 0 後保持，不送放掉）、換頁與離開即時會回零點；「放掉力矩」按住 1 秒才送 Disable；"
-                            "F12 軟體急停；連線中斷或 GUI 無回應時 driver 保持原位，恢復後回零點（要放掉：實體急停、斷電，或重新連上後按住 1 秒「放掉力矩」）；"
+                            "F12 軟體急停；連線中斷或 GUI 無回應時 driver 保持原位，恢復後回零點（driver 重啟過時改為放掉力矩；要放掉：實體急停、斷電，或重新連上後按住 1 秒「放掉力矩」）；"
                             "進階頁 Kp 為 0 或太低時，連線中斷 driver 會放掉力矩")):
             row = QHBoxLayout()
             k = label(key, "caption")
@@ -408,14 +409,16 @@ class DegradedCard(QFrame):
         self.error.setStyleSheet(f"background: {T['surface_sunken']}; border-radius: 6px; padding: 10px;")
         lay.addWidget(self.error)
         lay.addWidget(label("常見原因：沒有 EGL／OpenGL 驅動、VTK 未安裝、網格檔缺少"
-                            "（python3 -m can_control.hmi.build_assets）。有桌面時可試 DEXMART_HMI_GL=glx。", "reason",
+                            "（請重新執行安裝包）。有桌面時可試 DEXMART_HMI_GL=glx。", "reason",
                             wrap=True))
         lay.addStretch(2)
 
 
 OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不送命令；要送命令先切到「即時」。\n"
                "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
-               "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就整腿放力。\n"
+               "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就停止："
+               "失敗的那一顆不出力（Enable 逾時、傳輸失敗或回覆時條件已不成立才送 Disable），"
+               "已出力的關節回零點並繼續出力（不放掉力矩）。\n"
                "出力中：拖目標窗的這顆或按「送出目標」，馬達每秒最多 15° 跟上；放開滑鼠＝停在當下目標並繼續出力。\n"
                "Esc 回零點：出力中的關節回到 URDF 0 後保持，不送放掉；放掉力矩請按住 1 秒「放掉力矩」（MIT 模式送 FD，CiA402 模式送 Disable Voltage；承重的腿會掉）。")
 
@@ -501,7 +504,7 @@ class Inspector(QWidget):
         self.confirm_leg = HoldButton("按住 1 秒：整腿出力")
         self.confirm_leg.setMinimumHeight(38)
         self.confirm_leg.setToolTip("這條腿已標定的關節依 hip→thigh→calf 逐顆送 /motor/enable；先全部檢查（回授、限位），"
-                                    "任一顆失敗就整腿放力")
+                                    "任一顆失敗就停止：失敗的那一顆不出力，已出力的關節回零點並繼續出力")
         ol.addWidget(self.confirm_leg)
         self.send = QPushButton("送出目標（限速跟上）")
         self.send.setProperty("kind", "primary")
@@ -559,7 +562,8 @@ def member_help(source_label: str, allow_ros: bool) -> str:
         cal = ROS_CAUTION + "。"
     else:
         cal = ("接 IPC 上的 driver 時，姿勢模式預設關閉，要在啟動 GUI 時加 --allow-pose-ros 才開啟。姿勢模式沒有在實機驗證；"
-               "MIT 模式曾觀察到最後一個命令之後 driver 沒有自己送出停止命令（FD）：19 秒內都沒有，直到關閉 driver 才送出，原因未查明（UNKNOWN）。")
+               "2026-10-01 MIT 模式曾有一次在最後一個命令之後 driver 沒有自己送出停止命令（FD）：19 秒內都沒有，直到關閉 driver 才送出，"
+               "原因未查明（UNKNOWN）；現行預設 command_timeout_action=hold 在命令停止後本來就會保持出力。")
     return ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
             "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n" + cal)
 
@@ -2081,7 +2085,8 @@ class MainWindow(QMainWindow):
             self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點；"
                                          "F12＝放力（送 Disable，連線中斷時可能送不到）。筆電連不上時用實體急停")
         elif c.link_lost:
-            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點；筆電連不上時用實體急停")
+            self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點（driver 重啟過時改為放掉力矩）；"
+                                         "筆電連不上時用實體急停")
         elif only:
             self.live_banner.msg.setText(f"driver 仍在出力但這個 GUI 沒有在控制：{'、'.join(slot_joint(j) for j in only)}。"
                                          "按住 1 秒「放掉力矩」送放掉；送不到時用實體急停")
@@ -3154,9 +3159,10 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--mock", action="store_true", help="simulated driver, no ROS (MOCK)")
     src.add_argument("--ros", action="store_true", help="client of the running driver (sourced workspace)")
     ap.add_argument("--allow-pose-ros", action="store_true",
-                    help="open pose mode to the real driver (needs --ros; NOT verified on hardware: once in MIT mode the driver "
-                         "did not send the stop frame (FD) by itself after the last command, none within 19 s until it was "
-                         "shut down, cause unknown; keep the physical E-stop at hand)")
+                    help="open pose mode to the real driver (needs --ros; NOT verified on hardware: on one occasion "
+                         "(2026-10-01, MIT mode) the driver sent no stop frame (FD) after the last command until it was "
+                         "shut down 19 s later, cause unknown; the default command_timeout_action=hold keeps torque after "
+                         "the last command by design; keep the physical E-stop at hand)")
     ap.add_argument("--size", default="1366x768")
     ap.add_argument("--log-dir", type=Path, help="operation log folder (default ~/dexmart_hmi_logs)")
     args = ap.parse_args(argv)

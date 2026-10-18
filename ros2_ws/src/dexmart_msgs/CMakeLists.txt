@@ -7,7 +7,7 @@ find_package(std_msgs REQUIRED)
 
 # Keep these as native IDL inputs. The ROS Lyrical rosidl .msg/.srv adapter
 # currently corrupts generated IDL tuples when this workspace is below a
-# non-ASCII path (the repository's "桌面" directory); direct IDL is portable.
+# non-ASCII path; direct IDL is portable.
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/MotorCommand.idl"
   "msg/MotorCommandArray.idl"

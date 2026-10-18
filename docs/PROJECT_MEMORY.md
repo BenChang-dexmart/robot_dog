@@ -67,6 +67,8 @@
 | 2026-10-08 | 全部整合後，開機自啟直接以 `motor_tx_policy` `MOTION` 啟動 driver（取代稽核建議的「自啟只跑 RX_ONLY」） | 操作員決定。`MOTION` 只是允許 driver 送命令，Enable 仍要 GUI 逐顆按住 1 秒；設定 `MOTION` 的 unit／launch 行依 CLAUDE.md 由操作員自己寫（guard 也會擋 Claude 寫入），Claude 只準備其餘部分與檢查清單 | 操作員 2026-10-08 |
 | 2026-10-16 | CiA402 模式先只支援位置（Profile Position，經 SDO）；速度（PV，60FFh）與力矩（PT，6071h）模式等工研院提出需要再做 | 操作員決定。速度／力矩模式沒有目標位置可檢查，驅動器軟體限位 607Dh 目前是關的，SDO 輪詢每秒只有 5–10 次，攔不住越過關節限位；另外力矩單位要先讀 6076h（`UNKNOWN`）。估計軟體約 1 天，加桌上實機 | 操作員口述 2026-10-16 |
 | 2026-10-17 | 這次工研院緊急需求的範圍只到「打通 CiA402-CAN 的使用方式」：ROS driver `motor_protocol=cia402`、單關節位置出力、GUI 可用、交付包。多關節／承重／5000 inc/s 出力／GUI 經網路連 IPC 不在這次範圍，維持 `UNVERIFIED`，不主動排上機 | 操作員決定；工研院臨時提出，先交可用路徑 | 操作員口述 2026-10-17 |
+| 2026-10-18 | 四足控制軟體與 Dexmart HMI（mit_hmi）都改為開源 MIT License，`Copyright (c) 2026 Dexmart Co., Ltd.`；repo 根目錄 `LICENSE` 隨安裝包出貨（`build_bundle.sh` 的 SHIPPED_PATHS）。`package.xml` 的 maintainer email 用 `ben.chang@dexmart.com.tw`，`setup.py` 不寫 maintainer_email | 操作員決定（工研院交付）。fd0c885 以前標示 Proprietary、maintainer 是開發機的 `.local` 位址；IPC 上已裝的 fd0c885 版仍是舊標示，交付 README 已說明 | 操作員 2026-10-18 |
+| 2026-10-18 | 工研院 10-18 交付包只改註解／docstring、授權與套件資訊、說明文件、GUI 說明與提示文字（另改開發工具 `build_assets` 的預設來源路徑），不修行為；已知缺陷（例如 CiA402 下 GUI「放掉尚未確認」只看 `requested_enable`）寫進說明書揭露。debs／wheels 沿用 fd0c885 版、逐位元組相同；行為等價以 AST 比對（去 docstring、遮字串）證明。IPC 維持出貨時的 fd0c885 版與可出力的送訊模式，文件醒目警告 | 操作員決定：IPC 已出貨，不重裝；交付文件要讓工研院研究生只靠壓縮檔就能使用 | 操作員 2026-10-18 |
 
 ## 4. 可重現的陷阱
 

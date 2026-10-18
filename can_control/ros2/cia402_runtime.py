@@ -4,8 +4,9 @@ Same public API as ``MitMotorRuntime`` (duck typing: motor_node.py and multibus_
 different wire protocol: PJI106/OMS2 drives with 01-11 = 5 (CIA402_CAN), node n = COB 0x600+n (request) and
 0x580+n (reply), expedited 8-byte SDO frames. ``MitMotorRuntime`` is not changed. Offline-tested with a fake
 transport. Bench use so far: one joint at a time (Enable, POSITION, Disable, E-stop) on 2026-10-16 with an earlier
-revision of this file; this revision only adds the back-off for silent idle slots. Several joints at once, joints
-under load, QUICK_STOP_GRACE_S and the single 0x00 sent at shutdown are UNVERIFIED.
+revision of this file; this revision only adds the back-off for silent idle slots and a 1 ms lock yield between slots
+in _service_pass. Motion at the shipped system.yaml profile (5000 inc/s, 5000 inc/s²), several joints at once,
+joints under load, QUICK_STOP_GRACE_S and the single 0x00 sent at shutdown are UNVERIFIED.
 
 Safety rules:
 - Every frame goes through ``Cia402MotorRuntime._send_locked``, the TX fence (``frame_allowed``).

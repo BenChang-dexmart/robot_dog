@@ -5,8 +5,11 @@ Reads the original URDF and STL files READ-ONLY (outside the repo), writes:
   can_control/hmi/assets/cra373/meshes/*.stl      decimated binary STL, same file names
   can_control/hmi/assets/cra373/PROVENANCE.md     source, hashes, method, counts, fidelity checks
 
+The built assets ship with the package; this tool is only needed to rebuild them. The source model (cra373.urdf and
+meshes/) is not shipped: pass its folder with --src.
+
 Usage (from the project root, system Python with VTK):
-  /usr/bin/python3 -m can_control.hmi.build_assets [--src DIR] [--budget base_link=24000,hip=5000,...]
+  /usr/bin/python3 -m can_control.hmi.build_assets --src DIR [--budget base_link=24000,hip=5000,...]
 """
 
 from __future__ import annotations
@@ -22,8 +25,8 @@ import vtkmodules.all as vtk
 
 from .urdf_model import ASSET_DIR, UrdfModel
 
-DEFAULT_SRC = (Path(__file__).resolve().parents[3]
-               / "tech file/機器狗/中狗/02_URDF_模擬/CRA373_isaacsim")
+# The source model is not shipped with this package; pass --src with the folder that holds it.
+DEFAULT_SRC = Path(__file__).resolve().parents[3] / "CRA373_isaacsim"
 # Target triangles per mesh kind. Feet (752) are left as they are.
 DEFAULT_BUDGET = {"base_link": 20000, "hip": 4000, "thigh": 4500, "calf": 2000, "foot": 0}
 

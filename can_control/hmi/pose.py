@@ -48,11 +48,12 @@ from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa:
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
 ROS_SOURCE = "ROS"
 MOTION_POLICY = "MOTION"   # the driver reports its policy verbatim; the GUI only reads it, never sets it
-GATE_REASON = ("姿勢模式預設只開放模擬（MOCK）：未在實機驗證；MIT 模式曾觀察到最後一個命令之後 driver 沒有自己送出停止命令（FD）：19 秒內都沒有，直到關閉 driver 才送出，原因未查明（UNKNOWN）。"
+GATE_REASON = ("姿勢模式預設只開放模擬（MOCK）：未在實機驗證；2026-10-01 MIT 模式曾有一次在最後一個命令之後 driver 沒有自己送出停止命令（FD）："
+               "19 秒內都沒有，直到關閉 driver 才送出，原因未查明（UNKNOWN）；現行預設 command_timeout_action=hold 在命令停止後本來就會保持出力。"
                "連 driver 要在啟動 GUI 時加 --allow-pose-ros 明確開啟")
-ROS_CAUTION = ("實機・未驗證：F12／放掉力矩可能不會放力（MIT 模式曾在最後一個命令之後 19 秒內都沒有自己送出 FD，直到關閉 driver 才送出，"
-               "原因未查明；CiA402 也未驗證），"
-               "以實體急停為準")
+ROS_CAUTION = ("實機・未驗證：F12／放掉力矩可能不會放力（2026-10-01 MIT 模式曾有一次在最後一個命令之後 19 秒內都沒有自己送出 FD，"
+               "直到關閉 driver 才送出，原因未查明；放掉力矩與急停走同一個送 FD 的程式；CiA402 也未驗證）。"
+               "現行預設 command_timeout_action=hold 在命令停止後本來就會保持出力。以實體急停為準")
 NO_TX_REASON = "driver 的 TX policy 不是出力模式（MOTION）或沒有 TX 授權：不送命令"
 EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
 

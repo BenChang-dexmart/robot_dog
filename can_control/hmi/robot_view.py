@@ -75,7 +75,7 @@ class RobotAssets:
 
     def __init__(self, model: UrdfModel | None = None) -> None:
         t0 = time.perf_counter()
-        hint = "run: python3 -m can_control.hmi.build_assets"
+        hint = "reinstall the package (meshes ship in can_control/hmi/assets/cra373)"
         if model is None and not URDF_PATH.exists():
             raise FileNotFoundError(f"HMI model missing: {URDF_PATH}; {hint}")
         self.model = model or UrdfModel()

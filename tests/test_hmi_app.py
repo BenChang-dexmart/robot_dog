@@ -154,6 +154,7 @@ def test_live_dialog_states_the_release_rules_and_the_coordinate_frame(app):
     assert "一次只有一顆" not in texts(raw) and "斷線都會釋放" not in texts(raw)
     assert "連線中斷或 GUI 無回應時 driver 保持原位" in texts(raw) and "原始座標＋拖曳變化量（未標定" in texts(raw)
     assert "進階頁 Kp 為 0 或太低時，連線中斷 driver 會放掉力矩" in texts(raw)
+    assert "恢復後回零點（driver 重啟過時改為放掉力矩" in texts(raw)
     cal = LiveEntryDialog("FR_calf_joint", "", "", "", None, calibrated=True)
     assert "關節座標 q（driver 已套用方向與零點）" in texts(cal) and "原始座標" not in texts(cal)
 

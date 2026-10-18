@@ -19,7 +19,8 @@ Rules:
   (``return_to_zero``, ``_zero_held``) at most RETURN_ZERO_RAD_S per joint, then hold there; a new target interrupts it;
 - a stale /motor_status (link loss) sends NO Disable and no targets: the driver holds the last position
   (``link_lost``) and freezes each goal at the last commanded position; when the link is back the
-  return to zero starts by itself;
+  return to zero starts by itself (a driver restarted meanwhile reports requested_enable False or refuses the target:
+  those joints are released with a Disable, see below);
 - a held joint whose own feedback is missing: nothing is released and every held joint stays in place (``feedback_lost``);
   a joint the driver itself drops (requested_enable False for 1 s) leaves its hold alone, the others keep holding;
 - a refused /motor/set_command does NOT release torque while the fresh /motor_status says requested_enable: the
@@ -375,8 +376,11 @@ class LiveController:
 
     def confirm_enable_leg(self, joint: str) -> str | None:
         """The operator held 「整腿出力」 for 1 s: Enable every commissioned joint of the leg, one after the other.
-        Every joint is checked BEFORE the first Enable, so a leg is never half enabled by a known refusal; any later
-        failure releases the whole leg (as for several joints in general)."""
+        Every joint is checked BEFORE the first Enable, so a leg is never half enabled by a known refusal. Any later
+        failure ends the chain: the failed joint is not held (it gets a Disable only after an Enable timeout, a transport
+        failure or a reply that no longer qualifies; a driver refusal leaves it disabled, a joint not yet requested gets
+        nothing), and the joints already holding return to URDF 0 and keep holding (no Disable). While the link is lost
+        they keep holding in place."""
         with self._lock:
             reason = self.why_not_leg(joint)
             if reason:
@@ -676,7 +680,7 @@ class LiveController:
                 del self._release_pending[joint]
                 self._release_flagged.discard(joint)
                 self._event("release_confirmed", joint=joint, origin="driver", success=True,
-                            message=f"driver 已確認放掉：{slot_joint(joint)}")
+                            message=f"driver 已接受放掉（停止命令是否已送出看 /diagnostics 的 armed_ids）：{slot_joint(joint)}")
                 continue
             if now - since > RELEASE_UNCONFIRMED_S and joint not in self._release_flagged:
                 self._release_flagged.add(joint)
