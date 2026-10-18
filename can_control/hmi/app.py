@@ -136,7 +136,7 @@ def set_row(t: QTableWidget, r: int, values: list[str], stale: bool = False) -> 
 
 
 class GlobalKeys(QObject):
-    """Esc = return to URDF 0 (keeps holding, no Disable), F12 = software E-stop, for EVERY receiver: modal dialogs,
+    """Esc = return to URDF 0 (holding joints keep holding, no Disable; an Enable still unanswered is cancelled with a Disable), F12 = software E-stop, for EVERY receiver: modal dialogs,
     open menus, popups, editors.
 
     A QShortcut on the main window does not fire while a modal dialog blocks that window, and an open menu
@@ -919,7 +919,7 @@ class AdvancedPage(QWidget):
         lay.setSpacing(SP["l"])
         form, fl = card("Raw MIT 五參數")
         fl.addWidget(label("五個值都由 driver 驗證（限位、Kp／Kd／速度／力矩上限、回授新鮮度），被拒時顯示原文。"
-                           "位置以每秒最多 15° 從目前位置跟上（不跳）。mode＝RAW_MIT。", "secondary", wrap=True))
+                           "位置以每秒最多 15° 從目前位置跟上（不跳；在限位外 3° 以內時先移到最近的限位）。mode＝RAW_MIT。", "secondary", wrap=True))
         jrow = QHBoxLayout()
         jrow.addWidget(label("關節", "section"))
         self.combo = QComboBox()
@@ -1816,7 +1816,7 @@ class MainWindow(QMainWindow):
 
     def release(self, reason: str) -> None:
         """A normal stop (Esc, the banner and top-bar buttons, page change, leaving live or pose mode): every holding
-        joint returns to URDF 0 and keeps holding. Only 「放掉力矩」 sends Disable. An idle pose
+        joint returns to URDF 0 and keeps holding. Only 「放掉力矩」 sends Disable (besides cancelling an Enable still unanswered). An idle pose
         mode (nothing holding) just ends."""
         self.controller.return_to_zero(reason)
         if self.pose.held:

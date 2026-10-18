@@ -12,15 +12,17 @@ Rules:
   known (re-checked on every send and every tick); everything
   else is preview only. From ROS, motor_from_msg reads MotorStatus.frame_active/direction/zero_offset/
   mapping_confirmed; a driver slot without an active frame does not qualify (fail closed);
-- one 1 s hold-to-confirm Enables the members; each joint's first command is its current position;
+- one 1 s hold-to-confirm Enables the members; each joint's first command is its current position, or the nearest limit when it rests up to OUTSIDE_OK_RAD outside the limits;
 - a send is a synchronized ramp: one progress fraction for all joints, duration set by the slowest one,
   per-joint speed <= min(15 deg/s, max_velocity), goals clamped to the driver's raw limits, soft Kp/Kd;
 - Esc ramps every member back to URDF 0 in one synchronized ramp (``zero_all``, at most
   RETURN_ZERO_RAD_S and each member's max_velocity), then holds there; a new pose interrupts it. F12 = software E-stop
-  plus a Disable per joint; 「放掉力矩」 = ``release_all`` (a Disable per joint). A frozen GUI, a feedback loss of one
-  member and a stale status freeze the ramp and send no Disable; a stale status is a link loss,
+  plus a Disable per joint; 「放掉力矩」 = ``release_all`` (a Disable per joint). A frozen GUI and a stale status freeze the
+  ramp and send no Disable; a stale status is a link loss,
   as in live mode (``link_lost``): no targets, no Disable, and when the link is back every member
-  returns to zero by itself. The frozen ramp resumes towards zero when the feedback or the GUI is back. A refused or
+  returns to zero by itself. A frozen GUI's ramp resumes towards zero when the GUI is back. A feedback loss of one member
+  also freezes the ramp and the GUI sends no Disable at first, but the driver releases that member and its next refused
+  /motor/set_command releases every member (_hold_stopped -> release_all). A refused or
   timed-out Enable round cancels only the members still pending (a driver refusal: no Disable for it); the members
   already holding return to zero. Still released with a Disable (kept from before): a rejected /motor/set_command
   (live mode keeps holding while requested_enable is True), a member that stops qualifying, a missing TX policy.

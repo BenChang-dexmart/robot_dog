@@ -150,10 +150,10 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 systemctl status dexmart-robot
 journalctl -u dexmart-robot -f
 
-# 這次開機先停掉（下次開機仍會啟動）。不保證放掉力矩：先支撐好腿、在 GUI 按住 1 秒「放掉力矩」並確認
+# 這次開機先停掉（下次開機仍會啟動）。不保證放掉力矩：先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認
 sudo systemctl stop dexmart-robot
 
-# 停用開機自動啟動（--now 也會立刻停掉 driver，不保證放掉力矩：先支撐好腿、在 GUI 放掉力矩並確認）
+# 停用開機自動啟動（--now 也會立刻停掉 driver，不保證放掉力矩：先支撐好腿，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認）
 sudo systemctl disable --now dexmart-robot dexmart-can
 
 # 重新啟用

@@ -59,7 +59,7 @@ STIFFNESS = {"soft": (2.9, 1.0), "mid": None, "hard": None}   # only soft is def
 FOLLOW_MAX_RAD_S = math.radians(15.0)    # 15 deg/s, "待確認"
 STATUS_STALE_S = 0.5                     # GUI clock; "待確認"
 TICK_S = 0.05                            # 20 Hz
-GUI_STALE_S = 1.0                        # Qt refresh silent this long while holding = GUI frozen: release
+GUI_STALE_S = 1.0                        # Qt refresh silent this long while holding = GUI frozen: holds freeze (no Disable), back to zero on recovery
 ENABLE_REPLY_TIMEOUT_S = 2.0             # no /motor/enable reply this long: give up and Disable
 TRANSPORT_FAILED = "傳輸失敗："           # reply-text prefix when the call itself failed (no driver answer)
 REJECT_REPEAT_S = 1.0                    # a second refusal of the same joint this soon after the first: pause the re-send

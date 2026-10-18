@@ -65,7 +65,7 @@ slot 5 沒有 `motor_id` 和 MIT 範圍；slot 4、5、6 都沒有 CiA402 換算
    4. CiA402 頁按 Prepare，讀出 6064h（inc）。
    5. 與 `90000 + p × 180000 / 2π` 比較。兩次讀值之間（包括斷電上電時）腿保持自然下垂、不要碰腿，關節不可移動。交付前量過的 11 顆，差在 −67～+458 inc（約 0.016 rad）之內（前腿 4 顆 −18～+107 inc）。
 
-   判斷：第 2 步讀到的 p 的絕對值要大於 0.05 rad（不然先用手把關節轉到別的角度、放手不再碰，從第 2 步重做）。差的絕對值在 500 inc（約 0.017 rad；交付前 11 顆最大 458 inc）以內，才填 `90000`／`1`。方向相反時差至少是 2 × 0.05 × 180000 / 2π ≈ 2865 inc，一定超過 500，所以這一個條件也檢查了方向。差超過 500 inc 時不要填：記錄兩個讀值，洽 Dexmart。
+   判斷：第 2 步讀到的 p 的絕對值要大於 0.05 rad（不然先用手把關節轉到別的角度、放手不再碰，從第 1 步重做；重做後 p 的絕對值仍不大於 0.05 rad 時不要填：記錄讀值，洽 Dexmart）。差的絕對值在 500 inc（約 0.017 rad；交付前 11 顆最大 458 inc）以內，才填 `90000`／`1`。方向相反時，差至少約 2 × 0.05 × 180000 / 2π − 500 ≈ 2365 inc，一定超過 500，所以這一個條件也檢查了方向。差超過 500 inc 時不要填：記錄兩個讀值，洽 Dexmart。
 4. **（建議）讀出全部參數存檔。** 用 Dexmart HMI 讀出 5、6 號的全部驅動器參數，與交付的 10 顆比對（3.4 節）。
 
 **3.2 在電腦上改設定檔。** 先把 IPC 上**目前**的設定檔拉到電腦，不要直接用電腦上的舊檔（舊檔可能沒有 `bus` 欄位）。電腦上原來的檔案先另存：
@@ -215,7 +215,7 @@ ssh -t aaeon@<IPC> 'sudo sed -i "s/^MOTOR_TX_POLICY=.*/MOTOR_TX_POLICY=MOTION/" 
 | 命令回覆出現 `Enable refused, slot not calibrated for CiA402: missing …` | `missing` 後面列出的欄位沒有值。`cia402_*` 照 3.2 節補；方向、零點、限位照第 5 節校準；補完複製到 IPC 並重啟 driver |
 | 命令回覆出現 `Enable refused, profile velocity … above max_velocity …` | 這個關節的 `max_velocity` 小於驅動器的移動速度（預設約 0.175 rad/s）。`max_velocity` 至少填 `0.2`（校準頁預設填 `1.0`） |
 | 命令回覆出現 `motor fault is latched` | 驅動器回報故障。處理方式見《安裝與操作說明書》第 9 節 |
-| 命令回覆出現 `motor_protocol cia402 supports POSITION only` | 用了進階 MIT 頁。CiA402 模式只接受位置命令，用關節頁的「即時」操作 |
+| 命令回覆出現 `motor_protocol cia402 supports POSITION only` | 用了進階 MIT 頁。CiA402 模式只接受位置命令；GUI 收到這個拒絕後已對該關節送 Disable（放掉力矩）。改用關節頁的「即時」操作 |
 | 診斷頁整條 `FR` 腿都是 OFFLINE，`RL` 或 `RR` 卻有流量 | 右前腿的線接到後腿轉接板（板 1）。`FR` 要接前腿板（板 0，序號 `394F354B3035`）的通道 1（第 2 節） |
 | 想回到修改前 | 把 `motors.json.bak-<時間>` 複製回 `motors.json`，再複製到 IPC 並重啟 driver |
 

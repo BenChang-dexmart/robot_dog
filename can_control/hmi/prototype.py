@@ -711,7 +711,7 @@ class MainWindow(QMainWindow):
 
     def release(self) -> None:
         """Esc (global). Phase 1 holds nothing, so this does nothing; in phase 2 (app.py on_esc) every holding joint
-        returns to URDF 0 and keeps holding; only 「放掉力矩」 and F12 send Disable. It never closes a dialog."""
+        returns to URDF 0 and keeps holding (an Enable still unanswered is cancelled with a Disable); otherwise only 「放掉力矩」 and F12 send Disable. It never closes a dialog."""
 
     def software_estop(self) -> None:
         """F12. Phase 1: display only (MOCK); the live design calls /motor/e_stop."""
