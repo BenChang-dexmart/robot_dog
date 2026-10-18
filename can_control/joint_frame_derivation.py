@@ -50,7 +50,7 @@ READ_BASES = frozenset({"PREFLIGHT", "A_HMI_2026-09-30"})
 # ID 3 calf: 46400 = extended end, 33283 = folded end (operator-stated mechanical limits, 1523 samples).
 ID3_EXTENDED_END_CODE = 46400
 # ID 6 calf: hand-scan raw p envelope, extended end = low p (p increases = flex), inner envelope
-# common to 5 scans (ID 6 bench joint-limit record 2026-09-29, section 2).
+# common to 5 scans (ID 6 bench hand scans, 2026-09-29).
 ID6_EXTENDED_END_RAD = -1.0627
 # Direction of p relative to the leg motion: ID 3 p+ = extend (oral), ID 6 p+ = flex (manual scan).
 CALF_DIRECTION_FACTS = {3: ("extend", "ORAL_OPERATOR"), 6: ("flex", "MANUAL_SCAN")}

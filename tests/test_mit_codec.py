@@ -1,7 +1,8 @@
 """Offline tests for the pure Raw MIT codec (no CAN, no hardware).
 
-The 7F FF 81 F0 00 33 37 FF vector is the documented Motor 6 regression vector
-(p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0) from the vendor MIT-mode document.
+The 7F FF 81 F0 00 33 37 FF vector is the Motor 6 regression vector (p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0)
+of the 2026-09-24 manual bench test, encoded with the vendor MIT-mode formula. The vendor document's own
+example 1 (p=0, v=5 rad/s, Kp=0, Kd=1, tau=0) encodes to 7F FF 89 D0 00 33 37 FF.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from can_control.mit_codec import (
 
 def test_documented_regression_vector():
     assert encode_mit_command(0.0, 1.0, 0.0, 1.0, 0.0).hex(" ").upper() == "7F FF 81 F0 00 33 37 FF"
+    assert encode_mit_command(0.0, 5.0, 0.0, 1.0, 0.0).hex(" ").upper() == "7F FF 89 D0 00 33 37 FF"   # vendor example 1
 
 
 def test_special_payloads_are_the_documented_bytes():

@@ -135,7 +135,7 @@ def test_derived_frame_values_would_load_into_motorconfig():
     assert lo < hi and cfg.frame_active
 
 
-# ---- review 2026-09-30: input validation and the A_HMI-verified drive ranges
+# ---- input validation and the A_HMI-verified drive ranges
 @pytest.mark.parametrize("bad", [{13: 1}, {0: 1}, {2: 0}, {2: 2}, {2: True}, {2: 1.0}])
 def test_bad_known_directions_are_rejected_not_ignored(bad):
     with pytest.raises(ValueError):

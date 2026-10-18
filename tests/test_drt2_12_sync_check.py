@@ -38,7 +38,7 @@ def test_a_missing_topic_fails():
 
 
 def test_repeated_joint_stamps_count_once():
-    """10 Hz feedback republished at 50 Hz: repeats measure feedback age, not delivery (review 2026-10-08)."""
+    """10 Hz feedback republished at 50 Hz: repeats measure feedback age, not delivery."""
 
     joint = [(i // 5 * 0.1 + 0.004, i * 0.02 + 0.006) for i in range(100)]   # each stamp sent 5 times, 20 ms apart
     report = sync.summarize(_stream(50, 2), joint)

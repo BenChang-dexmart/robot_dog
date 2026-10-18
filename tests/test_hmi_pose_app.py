@@ -197,7 +197,7 @@ def test_strip_shows_the_fixed_keys_only_in_pose_mode(app, win):
 
 
 def test_esc_returns_to_zero_and_keeps_holding(app, win):
-    # operator 2026-10-14 decision 1 (pose app): Esc ramps the member to URDF 0 and it keeps holding there
+    # pose app: Esc ramps the member to URDF 0 and it keeps holding there
     w, src = win
     _hold(app, w)
     w.set_target(J, math.radians(30))
@@ -232,7 +232,7 @@ def test_f12_estop_and_disable(app, win):
 
 
 def test_page_change_returns_pose_mode_to_zero_and_keeps_holding(app, win):
-    # operator 2026-10-14 decision 3: leaving the page with a member holding is a normal stop (zero, not Disable)
+    # leaving the page with a member holding is a normal stop (zero, not Disable)
     w, src = win
     _hold(app, w)
     w.set_page("table")
@@ -241,7 +241,7 @@ def test_page_change_returns_pose_mode_to_zero_and_keeps_holding(app, win):
 
 
 def test_close_with_a_member_holding_returns_to_zero_and_sends_no_disable(app, tmp_path):
-    # operator 2026-10-14 decision 8 (pose): the window closes after the return, with no Disable
+    # pose mode: the window closes after the return, with no Disable
     src2 = CountingSim()
     w2 = _window(app, tmp_path, src2)
     _hold(app, w2)
@@ -254,7 +254,7 @@ def test_close_with_a_member_holding_returns_to_zero_and_sends_no_disable(app, t
 
 
 def test_stale_status_pauses_pose_mode_without_a_disable(app, win):
-    """Link loss (operator 2026-10-13): pose mode stays, no Disable is sent, the joints keep their last position."""
+    """Link loss: pose mode stays, no Disable is sent, the joints keep their last position."""
     w, src = win
     _hold(app, w)
     n = src.sends["enable"]
@@ -264,7 +264,7 @@ def test_stale_status_pauses_pose_mode_without_a_disable(app, win):
 
 
 def test_link_lost_banner_shows_in_pose_mode(app, win):
-    """The banner covers pose mode too: driver keeps holding, no release was sent (operator 2026-10-13)."""
+    """The banner covers pose mode too: driver keeps holding, no release was sent."""
     w, src = win
     _hold(app, w)
     n = src.sends["enable"]
@@ -272,7 +272,7 @@ def test_link_lost_banner_shows_in_pose_mode(app, win):
     pump(app, 0.8)
     assert w.pose.link_lost and not w.live_banner.isHidden()
     assert "連線中斷：driver 保持原位，沒有送放掉" in w.live_banner.msg.text()
-    # audit 2026-10-14 K: in pose mode Esc stops (keeps holding), F12 releases; the live-mode wording is wrong here
+    # in pose mode Esc stops (keeps holding), F12 releases; the live-mode wording is wrong here
     assert "連線恢復後自動回零點" in w.live_banner.msg.text() and "F12＝放力" in w.live_banner.msg.text()
     assert "Esc 仍會送放掉" not in w.live_banner.msg.text()
     assert src.sends["enable"] == n
@@ -377,7 +377,7 @@ def test_modes_exclude_each_other_in_the_toolbar(app, win):
 
 
 def test_entering_pose_mode_sets_member_targets_to_actual(app, win):
-    """§18.4 step 1: after entry the first send goes nowhere (target preview = calibrated actual)."""
+    """After entry the first send goes nowhere (target preview = calibrated actual)."""
     w, src = win
     w.set_target(J, math.radians(25))                    # an old preview value from before the mode
     w.mode_clicked("pose")
@@ -393,7 +393,7 @@ def test_entering_pose_mode_sets_member_targets_to_actual(app, win):
 
 
 def test_viewer_close_notifies_driver_enabled_joints_and_releases_nothing(app, tmp_path):
-    # Review 2026-10-14 D: this GUI powers nothing; closing only notifies (operator 2026-10-14), it never Disables
+    # this GUI powers nothing; closing only notifies, it never Disables
     src = CountingSim()
     w = _window(app, tmp_path, src)
     src.state["FR_calf"]["enabled"] = True
@@ -412,7 +412,7 @@ def test_viewer_close_notifies_driver_enabled_joints_and_releases_nothing(app, t
 
 
 def test_signal_path_closes_the_window_and_quits_the_loop(app, tmp_path, monkeypatch):
-    # coordinator 2026-10-14: SIGINT/SIGTERM/SIGHUP close the window AND quit, so a notice cannot keep exec() alive
+    # SIGINT/SIGTERM/SIGHUP close the window AND quit, so a notice cannot keep exec() alive
     import signal
 
     from can_control.hmi import app as app_mod
@@ -428,7 +428,7 @@ def test_signal_path_closes_the_window_and_quits_the_loop(app, tmp_path, monkeyp
 
 
 def test_signal_while_a_member_holds_returns_to_zero_before_the_loop_quits(app, tmp_path, monkeypatch):
-    # operator 2026-10-14 decision 8: the signal path closes through the same return; the loop is not quit under it
+    # the signal path closes through the same return; the loop is not quit under it
     import signal
 
     from can_control.hmi import app as app_mod

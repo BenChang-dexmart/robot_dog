@@ -1,4 +1,4 @@
-"""Offline: save_motor_configs writes through a temp file and os.replace (review 2026-10-13); no CAN."""
+"""Offline: save_motor_configs writes through a temp file and os.replace; no CAN."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def test_save_goes_through_os_replace_from_a_sibling_tmp_file(tmp_path, monkeypa
 
 
 def test_save_through_a_symlink_updates_the_real_file_and_keeps_the_link(tmp_path):
-    """Review 2026-10-14: the driver's config is a colcon --symlink-install link; os.replace must not replace the link."""
+    """The driver's config is a colcon --symlink-install link; os.replace must not replace the link."""
     real_dir = tmp_path / "config"
     real_dir.mkdir()
     real = real_dir / "motors.json"

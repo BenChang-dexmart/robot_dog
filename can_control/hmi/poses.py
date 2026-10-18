@@ -1,4 +1,4 @@
-"""Named pose files under config/poses/ (design note §18.6). No Qt, no ROS; loading never sends anything.
+"""Named pose files under config/poses/. No Qt, no ROS; loading never sends anything.
 
 A pose is URDF joint angles in rad keyed by URDF joint name, plus where they came from: the URDF file (path and
 sha256), the data source and the calibration the GUI had when it was saved. All of it is PROVISIONAL.

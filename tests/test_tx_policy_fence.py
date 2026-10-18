@@ -55,7 +55,7 @@ def test_socketcan_default_policy_is_rx_only():
     assert runtime.tx_policy == "RX_ONLY"
 
 
-# Exact strings only: a folded spelling ("motion", " FD_ONLY") must not select a TX policy (audit 2026-10-07 A#2).
+# Exact strings only: a folded spelling ("motion", " FD_ONLY") must not select a TX policy.
 @pytest.mark.parametrize("policy", ["motion_please", "", "ALL", "FD", "motion", "Motion", " MOTION",
                                     "MOTION ", "fd_only", "rx_only"])
 def test_unknown_policy_is_rejected(policy):
@@ -138,7 +138,7 @@ def test_the_repo_motor_config_still_loads():
     assert len(load_motor_configs(ROOT / "config/motors.json")) == 12
 
 
-# --- 2026-10-08 (audit 2026-10-07 #5, #6): degraded bus still releases; staged targets move in bounded steps ------
+# --- degraded bus still releases; staged targets move in bounded steps ------
 def _world(**kwargs):
     from test_enable_keepalive import World   # one fixture for the driver tests (slot 6, feedback p ~ 0)
 
@@ -192,7 +192,7 @@ def test_staged_position_step_is_bounded():
 
 
 def test_stagings_between_two_ticks_cannot_walk_the_target_away():
-    """The reference is the last MIT position that went out, not the last staged target (review 2026-10-08)."""
+    """The reference is the last MIT position that went out, not the last staged target."""
 
     world = _world()
     world.enable()

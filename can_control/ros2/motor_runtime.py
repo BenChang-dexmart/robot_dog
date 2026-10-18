@@ -61,7 +61,7 @@ class MitMotorRuntime:
     # flight when the FD went out must not count; the reply to the 10 Hz FD retry does.
     _FD_CONFIRM_MIN_S = 0.05
     # Enable is refused when the feedback is further than this outside the raw range (same rule as the GUI's
-    # OUTSIDE_OK_RAD, operator 2026-10-06: a hanging calf rests on its hard stop, past the inset limit).
+    # OUTSIDE_OK_RAD: a hanging calf rests on its hard stop, past the inset limit).
     ENABLE_OUTSIDE_OK_RAD = math.radians(3.0)
     # CAN states in which a frame can still go out: FD (release) is sent in all of them, MIT/FC only in ERROR-ACTIVE.
     _FD_CAN_STATES = frozenset({"ERROR-ACTIVE", "ERROR-WARNING", "ERROR-PASSIVE"})
@@ -106,7 +106,7 @@ class MitMotorRuntime:
         if backend == "mock":
             self.tx_policy = "MOCK"
         else:
-            policy = "RX_ONLY" if tx_policy is None else tx_policy   # exact match only (audit 2026-10-07 A#2)
+            policy = "RX_ONLY" if tx_policy is None else tx_policy   # exact match only: a folded spelling selects no policy
             if policy not in {"RX_ONLY", "FD_ONLY", "MOTION"}:
                 raise MotorRuntimeError("tx_policy must be RX_ONLY, FD_ONLY, or MOTION")
             self.tx_policy = policy
@@ -131,7 +131,7 @@ class MitMotorRuntime:
         self._running = threading.Event()
         self._transmit_ready = backend == "mock"
         # FD may go out (a superset of _transmit_ready): the bus is degraded (ERROR-WARNING/PASSIVE) but not off.
-        # Releasing a motor must not wait for ERROR-ACTIVE (audit 2026-10-07 #5, operator 2026-10-08).
+        # Releasing a motor must not wait for ERROR-ACTIVE: a degraded bus still transmits.
         self._fd_ready = backend == "mock"
         self._bus_healthy = backend == "mock"
         self._rx_failed = False
@@ -155,7 +155,7 @@ class MitMotorRuntime:
         self._fd_unconfirmed: dict[int, float] = {}   # virtual bus: FD sent at this time, no later feedback yet
         self._fd_send_failed: set[int] = set()   # IDs whose latest FD send raised (an older sent FD does not hide it)
         # Motors that got an FC and no FD since. Whoever clears requested_enable (stale feedback in a status
-        # read, a stale command check, a bus fault), the scheduler still owes these an FD (2026-10-04, C2).
+        # read, a stale command check, a bus fault), the scheduler still owes these an FD.
         self._armed: set[int] = set()
         self._last_explicit_fd: dict[int, float] = {}   # rate limit of explicit Disable FD, see _explicit_exit_locked
         self._rx_total = 0
@@ -326,8 +326,8 @@ class MitMotorRuntime:
             record = self._record_by_joint(joint_name)
             if self._discovery_thread is not None and self._discovery_thread.is_alive():
                 raise MotorRuntimeError("stop discovery before Enable")
-            # The FD-only safe poll is what keeps the feedback fresh. It keeps running after this Enable (2026-10-06,
-            # replaces decision A1): request_enable below sets requested_enable under this same lock, and the poll
+            # The FD-only safe poll is what keeps the feedback fresh. It keeps running after this Enable (an Enable
+            # used to stop it): request_enable below sets requested_enable under this same lock, and the poll
             # skips every motor with requested_enable or a staged command, so no FD can interleave with the FC.
             self._check_fresh_feedback(record)
             if record.command.mode is not ControlMode.DISABLED:
@@ -357,7 +357,7 @@ class MitMotorRuntime:
                 except Exception as exc:
                     self.manager.request_disable(record.config.slot_index)
                     # The FC may still have reached the drive: best-effort FD, retried by
-                    # _retry_pending_fd_locked if this send fails too (GUI phase-2 review, 2026-10-01).
+                    # _retry_pending_fd_locked if this send fails too.
                     motor_id = record.config.motor_id
                     self._last_disabled.discard(motor_id)
                     self._send_exit_locked(motor_id)   # a failed send lands in _fd_pending (retried)
@@ -459,7 +459,7 @@ class MitMotorRuntime:
             }
 
     def _check_position_step_locked(self, record: MotorRecord, command: MotorCommand) -> None:
-        """A staged position target may move at most ``max_position_step_rad`` from the previous one (audit #6).
+        """A staged position target may move at most ``max_position_step_rad`` from the previous one.
 
         Reference: the previous staged POSITION/RAW_MIT target, else (first command after Enable, or after VELOCITY)
         the latest feedback. A program client must ramp like the GUI does (15 deg/s at 20 Hz = 0.75 deg/step).
@@ -471,11 +471,11 @@ class MitMotorRuntime:
             return
         previous = record.command
         if self.backend == "mock" and previous.mode in {ControlMode.POSITION, ControlMode.RAW_MIT} and previous.position is not None:
-            # the mock backend never runs the scheduler, so nothing is ever "sent": the staged target is the reference (review 2026-10-14)
+            # the mock backend never runs the scheduler, so nothing is ever "sent": the staged target is the reference
             reference = previous.position
         elif previous.mode in {ControlMode.POSITION, ControlMode.RAW_MIT} and record.config.slot_index in self._position_sent:
             # what the drive last received, not the staged target: several stagings between two scheduler ticks
-            # must not walk the target away step by step (review 2026-10-08); a never-sent target is no reference
+            # must not walk the target away step by step; a never-sent target is no reference
             reference = self._last_sent_position[record.config.slot_index]
         else:
             reference = record.state.position_rad
@@ -780,7 +780,7 @@ class MitMotorRuntime:
         return sent
 
     def _keepalive_locked(self, record: MotorRecord, now: float) -> None:
-        """Enabled with no staged command: keep the feedback fresh (option A1, 2026-09-30).
+        """Enabled with no staged command: keep the feedback fresh.
 
         Nothing is sent while the feedback is fresh. Once it is older than ``_KEEPALIVE_AFTER_S`` the
         documented Enter Motor Mode frame (FC) is re-sent at no more than ``keepalive_hz``; this path can

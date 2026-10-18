@@ -4,7 +4,7 @@ RX (always): frames the adapter receives on CAN channel 1/2 are re-injected into
 so the DEXMART drivers, candump and the TX fence keep working on SocketCAN.  Without ``--tx`` the tty is opened
 read-only (flock-ed, so it cannot run next to a TX instance) and nothing is ever written to the adapter.
 
-TX (``--tx``, operator-approved 2026-10-12, off by default): frames written to a bridged vcan are forwarded to the
+TX (``--tx``, off by default): frames written to a bridged vcan are forwarded to the
 adapter channel that vcan maps to.  Only classic standard-ID data frames with DLC 0-8 are forwarded (the adapter
 length byte carries the DLC); extended frames (CAN_EFF_FLAG), RTR (CAN_RTR_FLAG), error frames (CAN_ERR_FLAG) and
 DLC > 8 are dropped and counted (``tx_dropped``).  UNVERIFIED on hardware: DLC < 8 frames through the adapter.

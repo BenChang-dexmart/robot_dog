@@ -1,7 +1,7 @@
 """Offline: the FD-only safe poll keeps running for the motors that are NOT enabled (2026-10-06).
 
 Hardware run 2026-10-06 11:00-11:17 (RR leg): the first
-Enable stopped the safe poll (decision A1, 2026-09-30); the drives answer only when polled, so every other
+Enable stopped the safe poll (the behaviour then); the drives answer only when polled, so every other
 joint went stale after 0.35 s and its Enable was refused "motor is offline; fresh feedback is required". The fake
 drive below answers ONLY a frame addressed to it, like the real one; the older fakes kept feedback fresh forever,
 which is why the multi-joint live mode passed offline and failed on the bench.
@@ -204,7 +204,7 @@ def test_an_old_poll_thread_exits_when_a_new_poll_starts():
 
 
 def test_start_while_polling_and_a_motor_is_enabled_keeps_the_poll():
-    """Review 2026-10-06 🟢: a repeated start must not raise (multibus rollback would stop a running poll)."""
+    """A repeated start must not raise (multibus rollback would stop a running poll)."""
     w = World()
     w.poll_cycles(1)
     w.rt._known_supported_ids = lambda: {1, 2, 3}  # type: ignore[method-assign]

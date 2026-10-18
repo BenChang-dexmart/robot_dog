@@ -30,8 +30,8 @@ NEAR_P_MAX_RAD = 0.3  # a reference or stop this close to the drive's +-mit_p_ma
 WRAP_JUMP_RAD = math.pi  # a raw-p jump larger than this between samples cannot be a hand movement
 SHORT_TRAVEL_RAD = math.radians(10)   # a sweep shorter than this was probably not a full sweep
 MARGIN_DEG = 5.0
-# Directions inferred for the RR leg from the 2026-10-01 FD_ONLY hand scans and the URDF axes
-# (design note 2026-10-02 on URDF limits from the bench). DERIVED_UNVERIFIED: the bench measures them.
+# Directions inferred for the RR leg from the 2026-10-01 FD_ONLY hand scans and the URDF axes.
+# DERIVED_UNVERIFIED: the bench measures them.
 DERIVED_DIRECTIONS = {"RR_hip": -1, "RR_thigh": 1, "RR_calf": 1}
 
 

@@ -198,7 +198,7 @@ def test_blank_roles_do_nothing(tmp_path: Path) -> None:
 
 
 def test_one_silent_adapter_both_wanted_becomes_motor(tmp_path: Path) -> None:
-    # IMU wanted but not heard and the only adapter in the system: it is taken as the motor bus (2026-10-12 rule)
+    # IMU wanted but not heard and the only adapter in the system: it is taken as the motor bus
     sysfs = make_sysfs(tmp_path, {"can1": "gs_usb"}, hears=set())
     res, calls = run(tmp_path, sysfs)
     assert res.returncode == 0, res.stdout + res.stderr

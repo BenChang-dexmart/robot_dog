@@ -85,7 +85,7 @@ def ensure_held(app: QApplication, win: MainWindow, joint: str = "FR_calf_joint"
     if joint in c.held:
         return
     if not c.status.motors[joint].fresh or c.anchors.actual(joint, c.status) is None:
-        # the release sent Disable and the idle sim drive went silent (note §4 step 6): poll, then re-align,
+        # the release sent Disable and the idle sim drive went silent: poll, then re-align,
         # exactly the operator's recovery (MOCK only; nothing leaves this process)
         win.source.send_poll(True, lambda *_: None)
         pump_fresh(app, win)
@@ -108,7 +108,7 @@ def ensure_pose_held(app: QApplication, win: MainWindow) -> None:
     pump_fresh(app, win)
     if pz.active and pz.members and set(pz.held) == set(pz.members):
         return
-    win.source.send_poll(True, lambda *_: None)   # a released sim drive goes silent (note §4 step 6)
+    win.source.send_poll(True, lambda *_: None)   # a released sim drive goes silent
     pump_fresh(app, win)
     pump(app, 0.1)
     if not pz.active:
@@ -211,7 +211,7 @@ def main(argv=None) -> int:
                 report.append(f"dark diff pose_preview_1280: {frozen_dark_diff(app, win, src)}")
             win.close()
 
-    if want("small"):   # 1280x720 is where clipping shows first (design note §16)
+    if want("small"):   # 1280x720 is where clipping shows first
         win, src = new_window(app, (1280, 720), args.log_dir)
         pump_fresh(app, win)
         win.controller.enter_live("sync")
@@ -467,7 +467,7 @@ def main(argv=None) -> int:
         dlg.close()
         win.close()
 
-    if want("calib"):   # design note §19; MOCK: the sweep below moves the simulated positions by hand
+    if want("calib"):   # MOCK: the sweep below moves the simulated positions by hand
         def shot(win, name, dark=False):
             settle(app, win)
             if dark:

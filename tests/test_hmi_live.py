@@ -202,7 +202,7 @@ def test_two_commissioned_joints_hold_together_and_move_independently():
 
 
 def test_feedback_loss_of_one_joint_holds_every_joint_in_place_with_a_notice_and_no_disable():
-    # operator 2026-10-14 decision 5: nothing is released; the lost joint keeps its last command, the others stop too
+    # feedback loss: nothing is released; the lost joint keeps its last command, the others stop too
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     r.step(3)
@@ -250,7 +250,7 @@ def test_release_one_joint_keeps_the_others_holding():
 
 
 def test_drop_torque_releases_every_held_joint():
-    # operator 2026-10-14 decision 7: the 「放掉力矩」 button is the old release path (Disable per joint)
+    # the 「放掉力矩」 button is the old release path (Disable per joint)
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     r.c.release_all()
@@ -288,7 +288,7 @@ def test_estop_stops_holds_and_calls_service():
     r = Rig().live_and_hold()
     r.c.estop()
     assert r.estops == [True] and not r.c.hold.holding() and not r.c.live
-    assert r.enables[-1] == ("FR_calf", False)            # a Disable per joint after the E-stop (design 3.8)
+    assert r.enables[-1] == ("FR_calf", False)            # a Disable per joint after the E-stop, as a precaution
 
 
 def test_rejected_hold_disables_that_joint_but_live_stays():
@@ -309,7 +309,7 @@ def test_lost_service_releases_and_reports_gui_origin():
 
 
 def test_stale_status_keeps_the_hold_and_sends_no_disable():
-    # operator 2026-10-13: a stale /motor_status only stops the targets; the driver holds, the GUI sends no Disable
+    # a stale /motor_status only stops the targets; the driver holds, the GUI sends no Disable
     r = Rig().live_and_hold()
     n_enables = len(r.enables)
     r.clock.t += 0.6
@@ -323,7 +323,7 @@ def test_stale_status_keeps_the_hold_and_sends_no_disable():
 
 
 def test_fresh_status_after_link_loss_returns_to_zero_without_a_new_target():
-    # operator 2026-10-14 decision 4: the restored link starts the return to URDF 0 by itself (no target sent)
+    # the restored link starts the return to URDF 0 by itself (no target sent)
     r = Rig(members=True).live_and_hold()
     r.clock.t += 0.6
     r.c.tick()
@@ -387,7 +387,7 @@ def test_ramp_does_not_run_ahead_while_replies_are_stalled():
 
 
 def test_feedback_gap_drops_anchor_but_holds_in_place():
-    # a gap drops the anchor for good (no automatic re-anchor); the hold stays where it is, no release (decision 5)
+    # a gap drops the anchor for good (no automatic re-anchor); the hold stays where it is, no release
     r = Rig().live_and_hold()
     r.feed(fresh=False)
     r.c.tick()
@@ -549,7 +549,7 @@ def test_refused_target_while_driver_released_the_joint_still_releases():
 
 
 def test_refused_target_while_status_is_stale_keeps_holding_and_pauses_that_joint():
-    # reviewer 2026-10-14 item 3 (decision 1): a refusal during the link loss stops only that joint's re-send; no Disable
+    # a refusal during the link loss stops only that joint's re-send; no Disable
     r = Rig().live_and_hold()
 
     def refuse_and_let_status_age(fields):
@@ -672,7 +672,7 @@ def test_late_reply_of_an_old_hold_does_not_change_p_ok_of_the_new_hold():
 
 
 def test_frozen_gui_holds_in_place_and_returns_to_zero_when_the_gui_recovers():
-    # operator 2026-10-14 decision 3: GUI hung = hold in place, no Disable; recovery = return to URDF 0
+    # GUI hung = hold in place, no Disable; recovery = return to URDF 0
     r = Rig(members=True).live_and_hold()
     r.c.gui_heartbeat = r.clock.t
     for _ in range(25):                                 # 1.25 s without a Qt refresh
@@ -755,7 +755,7 @@ def test_frame_active_joint_anchors_to_absolute_q():
 
 
 def test_release_all_after_a_failure_also_cancels_a_pending_enable():
-    # review 2026-10-05: A holds, B's Enable is in flight, A fails -> B's late success must not start a hold
+    # A holds, B's Enable is in flight, A fails -> B's late success must not start a hold
     r = Rig(auto=False, members=True)
     r.c.enter_live("sync")
     r.c.confirm_enable(J)
@@ -781,18 +781,18 @@ def test_enable_transport_failure_cancels_only_that_joint_and_zeroes_the_holding
     r.c.confirm_enable(H)
     hcb = r.waiting.pop()
     hcb[0](False, TRANSPORT_FAILED + "timeout")
-    # decision 3: the hip's transport failure cancels only the hip; the calf holds and returns to zero
+    # the hip's transport failure cancels only the hip; the calf holds and returns to zero
     assert r.c.held == (J,) and r.c.joint(J).zeroing and ("FR_hip", False) in r.enables
     assert ("FR_calf", False) not in r.enables
     r = Rig(members=True).live_and_hold()
     r.up = False                                        # the Enable request for B cannot even be issued
     assert r.c.confirm_enable(H).startswith("service 不可用")
-    assert r.c.held == (J,) and r.c.joint(J).zeroing    # decision 3: the holding joint returns to zero
+    assert r.c.held == (J,) and r.c.joint(J).zeroing    # the holding joint returns to zero
     assert ("FR_calf", False) not in r.enables and ("FR_hip", False) not in r.enables
 
 
 def test_release_not_confirmed_is_reported_only_after_a_second_without_confirmation():
-    # audit 2026-10-14 A: a Disable that cannot reach the driver must stay visible (banner), not look like a release
+    # a Disable that cannot reach the driver must stay visible (banner), not look like a release
     r = Rig().live_and_hold()
     r.up = False                                        # the Disable cannot be issued
     r.c.release_all()
@@ -807,7 +807,7 @@ def test_release_not_confirmed_is_reported_only_after_a_second_without_confirmat
 
 
 def test_a_restarted_gui_cannot_power_a_second_joint_the_driver_still_enables():
-    # audit 2026-10-14 H: an uncalibrated joint the driver reports requested_enable counts as "other" joint
+    # an uncalibrated joint the driver reports requested_enable counts as "other" joint
     r = Rig(members=True)
     assert r.c.enter_live("sync") is None
     r.feed()
@@ -819,7 +819,7 @@ def test_a_restarted_gui_cannot_power_a_second_joint_the_driver_still_enables():
 
 
 def test_estop_also_disables_a_joint_the_driver_enables_without_a_gui_hold():
-    # audit 2026-10-14 I: estop uses the same resend set as release_all
+    # estop uses the same resend set as release_all
     r = Rig()
     r.requested_override = True
     r.feed()
@@ -828,7 +828,7 @@ def test_estop_also_disables_a_joint_the_driver_enables_without_a_gui_hold():
 
 
 def test_link_loss_freezes_the_goal_and_the_restored_link_returns_to_zero_not_to_the_old_target():
-    # audit 2026-10-14 J (kept) + operator 2026-10-14 decision 4: the old target is dropped; the link restore goes to 0
+    # the old target is dropped; the link restore goes to 0
     r = Rig(members=True).live_and_hold()
     assert r.c.commit(J, 0.3, final=True) is None       # q 0.3 = p -0.1 (anchor q 0 <-> p -0.4)
     r.step(2)
@@ -844,7 +844,7 @@ def test_link_loss_freezes_the_goal_and_the_restored_link_returns_to_zero_not_to
 
 
 def test_refused_first_command_is_released_when_the_driver_never_staged_it():
-    # audit 2026-10-14 G: the driver has no staged position (mode DISABLED): nothing to hold, so release
+    # the driver has no staged position (mode DISABLED): nothing to hold, so release
     r = Rig(staged=False, members=True)
     r.requested_override = True                         # driver reports requested_enable True
     r.feed()
@@ -860,7 +860,7 @@ ZERO_RATE = math.radians(10.0)
 
 
 def test_esc_ramps_the_held_joint_to_urdf_zero_at_most_10_deg_s_and_keeps_holding():
-    # decision 1: every holding joint ramps to q = 0 at <= 10 deg/s and then holds there
+    # every holding joint ramps to q = 0 at <= 10 deg/s and then holds there
     r = Rig(members=True).live_and_hold()                # calf at -0.4 rad, zero_offset 0.0
     r.c.return_to_zero("回零點（Esc）")
     assert not r.c.live and r.c.held == (J,) and r.c.joint(J).zeroing
@@ -874,7 +874,7 @@ def test_esc_ramps_the_held_joint_to_urdf_zero_at_most_10_deg_s_and_keeps_holdin
 
 
 def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice():
-    # decision 2: q = 0 is outside the driver's range now -> the nearest point inside, and the notice
+    # q = 0 is outside the driver's range now -> the nearest point inside, and the notice
     r = Rig(members=True).live_and_hold()
     r.feed(lo=0.1, hi=0.5)
     r.c.return_to_zero("回零點（Esc）")
@@ -886,7 +886,7 @@ def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice():
 
 
 def test_a_new_target_interrupts_the_return_to_zero():
-    # decision 6: a new operator target during the return replaces the zero goal
+    # a new operator target during the return replaces the zero goal
     r = Rig(members=True).live_and_hold()
     r.c.return_to_zero("回零點（Esc）")
     r.step(3)
@@ -899,7 +899,7 @@ def test_a_new_target_interrupts_the_return_to_zero():
 
 
 def test_zero_left_lists_the_joints_until_each_is_within_one_degree_of_zero():
-    # decision 8 (close countdown): what the window waits for
+    # close countdown: what the window waits for
     r = Rig(members=True).live_and_hold()
     r.c.return_to_zero()
     assert r.c.zero_left() == (J,)
@@ -908,7 +908,7 @@ def test_zero_left_lists_the_joints_until_each_is_within_one_degree_of_zero():
 
 
 def test_zero_one_joint_returns_it_alone_and_the_other_keeps_holding():
-    # decision 3: 「放這顆」 returns only that joint to zero
+    # 「放這顆」 returns only that joint to zero
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     assert r.c.zero_joint(H) is None
@@ -929,7 +929,7 @@ def test_an_uncalibrated_joint_holds_in_place_on_return_to_zero_and_says_why():
 
 
 def test_refused_enable_with_a_fresh_link_zeroes_the_holding_joint_and_cancels_only_the_pending_one():
-    # decision 3: a refused Enable cancels only the joint not yet holding; the holding one returns to zero
+    # a refused Enable cancels only the joint not yet holding; the holding one returns to zero
     r = Rig(auto=False, members=True)
     r.c.enter_live("sync")
     r.c.confirm_enable(J)
@@ -965,7 +965,7 @@ def test_return_to_zero_resumes_a_paused_hold():
 
 
 def test_raw_mit_return_to_zero_keeps_the_operator_torque_ff_on_the_first_command():
-    # reviewer 2026-10-14 item 2 (live): a joint held in RAW_MIT with torque_ff 3 Nm must not see its feed-forward stepped
+    # live mode: a joint held in RAW_MIT with torque_ff 3 Nm must not see its feed-forward stepped
     # to 0 when the return to zero starts (the joint would drop about 0.6 rad); only position and velocity follow the ramp
     r = Rig(members=True)
     r.c.page = "advanced"

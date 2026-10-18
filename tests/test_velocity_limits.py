@@ -125,7 +125,7 @@ def test_scheduler_disables_a_held_velocity_command_once_feedback_leaves_the_ran
     assert runtime.metrics().scheduler_faults == 1
 
 
-# --- POSITION / RAW_MIT with kp == 0 drive like VELOCITY: same boundary rule (audit 2026-10-07 #2) ---------------
+# --- POSITION / RAW_MIT with kp == 0 drive like VELOCITY: same boundary rule ---------------
 def _no_kp(mode: ControlMode, v: float = 0.0, tff: float = 0.0) -> MotorCommand:
     return MotorCommand(mode=mode, position=0.0, velocity=v, kp=0.0, kd=1.0, torque_ff=tff)
 

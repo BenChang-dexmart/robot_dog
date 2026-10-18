@@ -183,7 +183,7 @@ def validate_motor_command(
         # kp is quantized to 12 bits with truncation: below one LSB (0.12 for 0..500) it reaches the drive as 0.
         if command.kp < limits.kp[0] + (limits.kp[1] - limits.kp[0]) / 4095:
             # With no position term, v and torque_ff drive the joint like a velocity/torque command: the target
-            # alone does not bound the travel, so the VELOCITY boundary rule applies (audit 2026-10-07 #2).
+            # alone does not bound the travel, so the VELOCITY boundary rule applies.
             _check_boundary(config, state, push=(command.velocity, command.torque_ff),
                             mode_text="POSITION/RAW_MIT with kp == 0")
 

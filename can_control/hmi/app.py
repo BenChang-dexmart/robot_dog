@@ -67,7 +67,7 @@ def num(v, digits: int = 3, unit: str = "") -> str:
 def build_views():
     """(assets, the one draggable target view). Any VTK / EGL / mesh error propagates; shown verbatim.
 
-    The separate read-only 「實際」 view was removed (operator 2026-10-02: little use, takes half the stage);
+    The separate read-only 「實際」 view was removed (little use, and it took half the stage);
     its warnings live on this view and the actual values in the inspector and the curves."""
     from .robot_view import RobotAssets, RobotView
     assets = RobotAssets()
@@ -169,7 +169,7 @@ class TopBar(QFrame):
         lay.addWidget(self.title)
         lay.addSpacing(SP["s"])
         # mode first and always shown; then one merged 「系統正常」 chip while every item is normal, else every
-        # abnormal item as its own chip (design note §16.1). Chips are Fixed: the worst case (offline at 1280)
+        # abnormal item as its own chip. Chips are Fixed: the worst case (offline at 1280)
         # is covered by tests/test_hmi_app.py so release / E-stop are never pushed out.
         self.mode, self.conn, self.tx, self.estop, self.imu, self.system = (Chip() for _ in range(6))
         for c in (self.mode, self.conn, self.tx, self.estop, self.imu, self.system):
@@ -431,7 +431,7 @@ def section_card() -> tuple[QFrame, QVBoxLayout]:
 
 
 class Inspector(QWidget):
-    """Right panel on the pose page (§16.2), trimmed 2026-10-05 at the operator's request (3D gets the room):
+    """Right panel on the pose page, kept narrow so the 3D view gets the room:
     joint, one actual/target line with the slider, output block (hold-to-confirm, send, 放這顆, reasons, error).
     Raw feedback values are on the 總表 page; command vs actual of the selected joint in 「曲線」 (a page change
     releases every hold, so the table cannot show a live command echo)."""
@@ -544,8 +544,8 @@ class CurveDrawer(QFrame):
             lay.addWidget(c, stretch)
 
 
-# ---- pose mode (design note §18) -------------------------------------------------------------------
-POSE_KEYS = "Esc＝回零點　F12＝放力（會倒）"   # operator 2026-10-02 (Esc: 2026-10-14 return to URDF 0): fixed on screen
+# ---- pose mode -------------------------------------------------------------------------------------
+POSE_KEYS = "Esc＝回零點　F12＝放力（會倒）"   # always on screen (Esc returns to URDF 0, F12 releases torque)
 POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各自從目前位置開始 20 Hz 保持（不跳）。\n"
              "送出姿勢：全部同時出發、同時到達；每顆每秒最多 min(15°, driver max_velocity)，目標夾進 driver 原始限位。\n"
              "拖移、載入姿勢、重置都只改預覽；只有「送出姿勢」會送命令。\n"
@@ -559,13 +559,13 @@ def member_help(source_label: str, allow_ros: bool) -> str:
         cal = ROS_CAUTION + "。"
     else:
         cal = ("接 IPC 上的 driver 時，姿勢模式預設關閉，要在啟動 GUI 時加 --allow-pose-ros 才開啟。姿勢模式沒有在實機驗證；"
-               "MIT 模式曾觀察到停止命令（FD）延遲最多約 19 秒才送出，原因未查明（UNKNOWN）。")
+               "MIT 模式曾觀察到最後一個命令之後 driver 沒有自己送出停止命令（FD）：19 秒內都沒有，直到關閉 driver 才送出，原因未查明（UNKNOWN）。")
     return ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
             "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n" + cal)
 
 
 class PoseStrip(QFrame):
-    """The fixed key legend of pose mode: dark, unlike the orange single-mode live banner (§18.3)."""
+    """The fixed key legend of pose mode: dark, unlike the orange single-mode live banner."""
 
     def __init__(self, source_label: str, caution: str | None = None, parent=None) -> None:
         super().__init__(parent)
@@ -989,7 +989,7 @@ class LogPage(QWidget):
         lay.addWidget(self.table, 1)
 
 
-# ---- calibration page (design note §19; logic in calibrate.py; read-only, never sends) ------------------------------
+# ---- calibration page (logic in calibrate.py; read-only, never sends) -----------------------------------------------
 CALIB_LEGS = ("RR", "RL")
 CALIB_KINDS = ("hip", "thigh", "calf")
 CALIB_PROPOSAL = Path(__file__).resolve().parents[2] / "config" / "motors.urdf_limits_proposal.json"
@@ -1048,9 +1048,9 @@ SWEEP_CONVENTION = "把 3D 模型拖到和實際的腿一樣，填 3D 顯示的�
 
 class CalibPage(QWidget):
     """Three-capture calibration of one joint on top (2026-10-14); below, folded, the leg stand pose / direction /
-    travel flow of §19. Nothing here sends a command; the only write to config/motors.json is the approved sweep."""
+    travel flow (URDF stand). Nothing here sends a command; the only write to config/motors.json is the approved sweep."""
 
-    LEGACY_OPEN = False    # the §19 flow starts folded (tests of that flow open it)
+    LEGACY_OPEN = False    # the URDF-stand flow starts folded (tests of that flow open it)
 
     HEAD = ("關節", "目前 p（原始）", "站立 p", "方向", "實測 p 範圍", "實測 q 範圍", "模擬提案 q 範圍", "有效限位",
             "旗標", "")
@@ -1070,7 +1070,7 @@ class CalibPage(QWidget):
         top.setContentsMargins(SP["l"], SP["l"], SP["l"], SP["l"])
         top.setSpacing(SP["m"])
         top.addWidget(self._build_sweep())
-        # the URDF-stand flow (§19) stays available, folded (operator 2026-10-05: the hand sweep replaces it)
+        # the URDF-stand flow stays available, folded (the hand sweep replaces it)
         self.legacy_btn = QToolButton()
         self.legacy_btn.setProperty("kind", "disclosure")
         self.legacy_btn.setCheckable(True)
@@ -1293,13 +1293,13 @@ class MainWindow(QMainWindow):
         self.oplog = oplog or OpLog(source=source.label)
         self.controller = LiveController(source.send_enable, source.send_command, source.send_estop,
                                          self.event_signal.emit)
-        # pose mode (§18): its own controller and hold on the same send callbacks; the two modes exclude each other
+        # pose mode: its own controller and hold on the same send callbacks; the two modes exclude each other
         self.pose = PoseController(source.send_enable, source.send_command, source.send_estop, self.event_signal.emit,
                                    source_label=source.label, single=self.controller,
                                    allow_ros=allow_pose_ros)
         self.poses_dir = Path(poses_dir)
         self.loaded_pose = None
-        # calibration page (§19): one session per leg, kept across page and leg switches; files go to the op-log folder
+        # calibration page: one session per leg, kept across page and leg switches; files go to the op-log folder
         # backend / interface are filled from the status on every capture and observation (_calib_stamp)
         self.calib = {leg: CalibrationSession([f"{leg}_{k}" for k in CALIB_KINDS], DERIVED_DIRECTIONS)
                       for leg in CALIB_LEGS}
@@ -1655,7 +1655,7 @@ class MainWindow(QMainWindow):
 
     def preview_range(self, joint: str) -> tuple[float, float]:
         """Slider, target clamp and 3D drag range. A joint the driver calibrated (frame_active: its limits are joint q)
-        uses the measured limits; the URDF range is only the fallback (operator 2026-10-06: URDF is not ground truth)."""
+        uses the measured limits; the URDF range is only the fallback (the URDF limits are not the real joint's ground truth)."""
         mv = self.mv(joint)
         if mv is not None and mv.frame_active and mv.min_position is not None and mv.max_position is not None:
             return mv.min_position, mv.max_position
@@ -1733,7 +1733,7 @@ class MainWindow(QMainWindow):
             self.side_panel.setMaximumWidth(hi)
 
     def zero_selected(self) -> None:
-        """「這顆回零點」 (the former 「放這顆」, operator 2026-10-14): only the selected joint returns to URDF 0; the
+        """「這顆回零點」 (the former 「放這顆」): only the selected joint returns to URDF 0; the
         others keep holding. No Disable."""
         if self.selected and (why := self.controller.zero_joint(self.selected)) is not None:
             self.event_signal.emit({"event": "refused", "service": "/motor/enable(false)", "success": False,
@@ -1774,7 +1774,7 @@ class MainWindow(QMainWindow):
         if key == "pose":
             if not self.pose.active and self.pose.enter() is None:   # sends nothing; refusals go to the reply bar
                 self.loaded_pose = None           # the targets are overwritten below: the loaded file is gone
-                for j in self.pose.candidates():   # §18.4 step 1: target preview = actual, so a send never jumps
+                for j in self.pose.candidates():   # on entry the target preview = actual, so a send never jumps
                     if (a := self.pose.actual_q(j)) is not None:
                         self.target[j] = a
             self.refresh()
@@ -1783,7 +1783,7 @@ class MainWindow(QMainWindow):
             self.refresh()   # already live: never reopen the entry dialog over a holding joint
             return
         if key == "preview":
-            if self._powering():   # a viewer GUI sends nothing (operator 2026-10-14); the banner names the driver's joints
+            if self._powering():   # a viewer GUI sends nothing; the banner names the driver's joints
                 self.release("結束姿勢模式（預覽）" if self.pose.active else "回到預覽")
             else:
                 self.refresh()
@@ -1809,7 +1809,7 @@ class MainWindow(QMainWindow):
 
     def release(self, reason: str) -> None:
         """A normal stop (Esc, the banner and top-bar buttons, page change, leaving live or pose mode): every holding
-        joint returns to URDF 0 and keeps holding (operator 2026-10-14). Only 「放掉力矩」 sends Disable. An idle pose
+        joint returns to URDF 0 and keeps holding. Only 「放掉力矩」 sends Disable. An idle pose
         mode (nothing holding) just ends."""
         self.controller.return_to_zero(reason)
         if self.pose.held:
@@ -1819,14 +1819,14 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def drop_torque(self) -> None:
-        """「放掉力矩」 (按住 1 秒, operator 2026-10-14): the old release path, Disable for every joint this GUI holds or
+        """「放掉力矩」 (按住 1 秒): the old release path, Disable for every joint this GUI holds or
         the driver still enables. F12 and the physical E-stop are separate and release at once."""
         self.controller.release_all("放掉力矩（按住 1 秒）")
         self.pose.release_all("放掉力矩（按住 1 秒）")   # no-op (nothing logged) when pose mode is off
         self.refresh()
 
     def on_esc(self, reason: str) -> None:
-        """Esc and the top-bar button: every holding joint returns to URDF 0 and keeps holding, in single and pose mode (operator 2026-10-14)."""
+        """Esc and the top-bar button: every holding joint returns to URDF 0 and keeps holding, in single and pose mode."""
         if self.pose.active:
             self.pose.stop()
             self.refresh()
@@ -1840,7 +1840,7 @@ class MainWindow(QMainWindow):
             self.controller.estop()
         self.refresh()
 
-    # ---- pose mode (§18) ---------------------------------------------------------------------------
+    # ---- pose mode ---------------------------------------------------------------------------------
     def send_pose(self) -> None:
         """Explicit trigger: synchronized move of the members to the current target preview."""
         reason = self._pose_file_block()
@@ -2067,7 +2067,7 @@ class MainWindow(QMainWindow):
                 a, h = c.anchors.map.get(j), c.joint(j)
                 if a is not None and h is not None:
                     self.target[j] = a[0] + (h.goal - a[1])
-        if closing:   # decision 8: the window waits for the return; a countdown instead of a dialog
+        if closing:   # closing waits for the return to URDF 0; a countdown instead of a dialog
             secs = max(0, math.ceil(self.close_cap_s - (time.monotonic() - self._close_t0)))
             self.live_banner.msg.setText(f"關閉中：回零點中（{'、'.join(slot_joint(j) for j in left) or '無'}），最多再等 {secs} 秒，"
                                          "然後關窗、不送放掉（driver 保持原位）。F12＝放力")
@@ -2161,7 +2161,7 @@ class MainWindow(QMainWindow):
         tv, c, s = self.target_view, self.controller, self.status
         fresh = self.fresh_status()
         tilt = triad = None
-        if self._imu_fresh(now):   # PROVISIONAL: HI14 mounting assumed REP-103 (operator, unverified)
+        if self._imu_fresh(now):   # PROVISIONAL: HI14 mounting assumed REP-103 (unverified)
             roll, pitch = (round(v * 2) / 2 for v in self.imu_view.rpy_deg[:2])   # 0.5 deg steps: fewer renders
             tilt = (roll, pitch)
             rot = axis_angle(np.array([1.0, 0, 0]), math.radians(pitch)) @ \
@@ -2256,7 +2256,7 @@ class MainWindow(QMainWindow):
         if sel is None:
             return
         mv = self.mv(sel)
-        # single mode never applies a calibration (MOCK has one, §18.2); a driver frame_active status is already joint q
+        # single mode never applies a calibration (MOCK has one); a driver frame_active status is already joint q
         ins.calib.setVisible(mv is not None and not mv.frame_active)
         ok = mv is not None and mv.fresh and self.fresh_status()
         a = actual.get(sel)
@@ -2594,7 +2594,7 @@ class MainWindow(QMainWindow):
                                  "" if ev.get("success") is None else ("成功" if ev["success"] else "失敗"),
                                  ev.get("origin", ""), ev.get("message", "")])
 
-    # ---- calibration page (§19): reads /motor_status, writes files, never calls a send_* --------------------------
+    # ---- calibration page: reads /motor_status, writes files, never calls a send_* --------------------------------
     @staticmethod
     def _calib_views(s: DriverStatus) -> dict:
         return {slot_joint(j): mv for j, mv in s.motors.items()}
@@ -3062,7 +3062,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e) -> None:  # noqa: N802
         if self._finished:   # a second close (Ctrl-C twice) must not shut the source down twice
             return super().closeEvent(e)
-        if self._powering() and not self._closed:   # decision 8: return to URDF 0 first; the window stays open meanwhile
+        if self._powering() and not self._closed:   # return to URDF 0 first; the window stays open meanwhile
             if not self._closing:
                 self._closing, self._close_t0 = True, time.monotonic()
                 self.controller.return_to_zero("關閉視窗：回零點")
@@ -3098,7 +3098,7 @@ class MainWindow(QMainWindow):
 
     def _close_step(self) -> None:
         """Called from refresh (20 Hz) while closing: the window closes once every joint is at URDF 0 (within 1 deg),
-        nothing powers any more (F12), or the cap ran out (operator 2026-10-14, decision 8)."""
+        nothing powers any more (F12), or the cap ran out."""
         if not self.returning_to_zero:
             return
         waiting = self.controller.zero_left() + self.pose.zero_left()
@@ -3154,8 +3154,9 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--mock", action="store_true", help="simulated driver, no ROS (MOCK)")
     src.add_argument("--ros", action="store_true", help="client of the running driver (sourced workspace)")
     ap.add_argument("--allow-pose-ros", action="store_true",
-                    help="open pose mode to the real driver (needs --ros; NOT verified on hardware: a stop frame was once "
-                         "delayed up to ~19 s in MIT mode, cause unknown; keep the physical E-stop at hand)")
+                    help="open pose mode to the real driver (needs --ros; NOT verified on hardware: once in MIT mode the driver "
+                         "did not send the stop frame (FD) by itself after the last command, none within 19 s until it was "
+                         "shut down, cause unknown; keep the physical E-stop at hand)")
     ap.add_argument("--size", default="1366x768")
     ap.add_argument("--log-dir", type=Path, help="operation log folder (default ~/dexmart_hmi_logs)")
     args = ap.parse_args(argv)

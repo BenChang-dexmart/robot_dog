@@ -486,7 +486,7 @@ def test_fence_refuses_a_hold_frame_under_fd_only_and_rx_only(policy):
 
 
 def test_stagings_after_a_velocity_frame_cannot_walk_the_target_away():
-    """Review 2026-10-13: the step limit keeps the last sent p as its reference after a VELOCITY frame."""
+    """The step limit keeps the last sent p as its reference after a VELOCITY frame."""
     world = World()
     world.enable()
     world.rt.apply_command("FR_calf", VELOCITY_CMD)
@@ -499,7 +499,7 @@ def test_stagings_after_a_velocity_frame_cannot_walk_the_target_away():
 
 
 def test_stagings_after_enable_cannot_walk_the_target_away():
-    """Review 2026-10-13: Enable pops the last sent p; the first staged target must not become the step reference."""
+    """Enable pops the last sent p; the first staged target must not become the step reference."""
     world = World()
     world.enable()
     world.rt.apply_command("FR_calf", replace(POSITION, position=-0.157))  # 9 deg from the feedback (0.0), nothing sent yet
@@ -508,7 +508,7 @@ def test_stagings_after_enable_cannot_walk_the_target_away():
 
 
 def test_mock_backend_ramp_is_accepted_and_one_big_jump_is_refused():
-    """Review 2026-10-14: the mock backend never runs the scheduler; the staged target counts as sent (step reference)."""
+    """The mock backend never runs the scheduler; the staged target counts as sent (step reference)."""
     now = [100.0]
     rt = MitMotorRuntime(_configs(), backend="mock", clock=lambda: now[0])
     rt.mock_feedback_tick(now=now[0])
@@ -522,7 +522,7 @@ def test_mock_backend_ramp_is_accepted_and_one_big_jump_is_refused():
 
 
 def test_kp_below_one_lsb_is_released_not_held():
-    """Review 2026-10-13: kp under one 12-bit LSB (500/4095) packs as 0, so it must not be held with no stiffness."""
+    """kp under one 12-bit LSB (500/4095) packs as 0, so it must not be held with no stiffness."""
     world = _held_world(replace(POSITION, kp=0.05))
     _stall(world, 0.6)
     assert FD in world.payloads()
@@ -537,7 +537,7 @@ def test_kp_of_one_and_a_half_lsb_is_still_held():
 
 
 def test_safe_poll_loop_clears_its_flag_when_the_bus_drops_out():
-    """Review 2026-10-13: the loop returned on a dropped bus and left _safe_poll_active True (discovery then refused)."""
+    """The loop returned on a dropped bus and left _safe_poll_active True (discovery then refused)."""
     world = World()
     world.rt._running.set()
     stop = world.rt._safe_poll_stop = threading.Event()

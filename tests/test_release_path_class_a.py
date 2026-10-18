@@ -1,7 +1,7 @@
-"""Offline (mock/fake transport): driver release path, class A segment of the 2026-10-05 goal.
+"""Offline (mock/fake transport): driver release path.
 
-1a explicit Disable always sends FD; 1b Enable needs a fully commissioned slot; 1c VELOCITY needs kp == 0;
-1d release outcome and armed IDs are visible; 1e ERROR-WARNING behaviour is pinned (operator option B).
+Explicit Disable always sends FD; Enable needs a fully commissioned slot; VELOCITY needs kp == 0;
+release outcome and armed IDs are visible; a degraded bus (ERROR-WARNING/PASSIVE) releases at once, MIT stays locked.
 Not hardware verification.
 """
 
@@ -22,7 +22,7 @@ from test_tx_policy_fence import VIRTUAL_UP
 HOLD = MotorCommand(mode=ControlMode.RAW_MIT, position=0.1, velocity=0.0, kp=2.9, kd=1.0, torque_ff=0.0)
 
 
-# --- 1a -------------------------------------------------------------------------------------------------------
+# --- explicit Disable always sends FD -------------------------------------------------------------------------------------------------------
 def test_explicit_disable_sends_fd_even_when_an_fd_already_went_out():
     world = World()
     world.enable()
@@ -44,7 +44,7 @@ def test_disabled_command_sends_fd_every_time():
 
 
 def test_explicit_fd_is_rate_limited_to_10_hz_per_id():
-    """A GUI hold that re-stages DISABLED at 20 Hz must not send FD at 20 Hz (review 2026-10-05)."""
+    """A GUI hold that re-stages DISABLED at 20 Hz must not send FD at 20 Hz."""
 
     world = World()
     world.enable()
@@ -56,7 +56,7 @@ def test_explicit_fd_is_rate_limited_to_10_hz_per_id():
 
 
 def test_explicit_disable_on_a_degraded_bus_sends_fd_at_once():
-    """ERROR-PASSIVE still transmits: a release must not wait for ERROR-ACTIVE (audit 2026-10-07 #5, 2026-10-08)."""
+    """ERROR-PASSIVE still transmits: a release must not wait for ERROR-ACTIVE."""
 
     world = World()
     world.enable()
@@ -89,7 +89,7 @@ def test_scheduler_still_coalesces_its_own_duplicate_fd():
     assert world.payloads() == []
 
 
-# --- 1b -------------------------------------------------------------------------------------------------------
+# --- Enable needs a fully commissioned slot -------------------------------------------------------------------------------------------------------
 def _world_with(**over) -> World:
     world = World()
     world.rt.manager.records[6].config = replace(world.rt.manager.records[6].config, **over)
@@ -116,7 +116,7 @@ def test_enable_accepted_for_a_commissioned_slot():
     assert world.payloads() == [FC]
 
 
-# --- 1c -------------------------------------------------------------------------------------------------------
+# --- VELOCITY needs kp == 0 -------------------------------------------------------------------------------------------------------
 def test_velocity_with_nonzero_kp_is_refused():
     world = World()
     world.enable()
@@ -127,7 +127,7 @@ def test_velocity_with_nonzero_kp_is_refused():
         validate_motor_command(config, command, state, estop_latched=False, feedback_timeout_s=0.35, now=world.t)
 
 
-# --- 1d -------------------------------------------------------------------------------------------------------
+# --- release outcome and armed IDs are visible -------------------------------------------------------------------------------------------------------
 def test_release_status_reports_whether_fd_can_go_out():
     world = World()
     world.enable()
@@ -181,7 +181,7 @@ def test_release_status_virtual_bus_becomes_sent_once_feedback_confirms_the_fd()
 
 
 def test_release_status_virtual_bus_send_that_raised_stays_pending_after_an_earlier_sent_fd():
-    """Safety floor: a sent-but-unconfirmed FD must not hide a later send that raised (review 2026-10-13)."""
+    """Safety floor: a sent-but-unconfirmed FD must not hide a later send that raised."""
     world = World(policy="MOTION")
     world.rt.set_bus_health(**VIRTUAL_UP)
     world.enable()
@@ -275,7 +275,7 @@ def test_metrics_report_armed_ids_and_clear_them_after_fd():
     assert world.rt.metrics().armed_ids == ()
 
 
-# --- 1e (operator 2026-10-08 replaces option B: a degraded bus releases at once, MIT stays locked) -----------------
+# --- a degraded bus releases at once, MIT stays locked -----------------
 @pytest.mark.parametrize("state", ["ERROR-WARNING", "ERROR-PASSIVE"])
 def test_degraded_bus_locks_mit_clears_enable_and_sends_one_fd(state):
     world = World()
@@ -303,7 +303,7 @@ def test_degraded_bus_send_path_passes_fd_only():
     assert world.payloads() == [FD]
 
 
-# --- 3c (set_mapping never confirms) ---------------------------------------------------------------------------
+# --- set_mapping never confirms ---------------------------------------------------------------------------
 def test_set_mapping_never_sets_mapping_confirmed():
     world = World()
     assert world.rt.manager.records[6].config.mapping_confirmed is True        # fixture slot is commissioned

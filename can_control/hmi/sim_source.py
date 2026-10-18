@@ -27,7 +27,7 @@ KP_LSB = (DEFAULT_LIMITS.kp[1] - DEFAULT_LIMITS.kp[0]) / ((1 << _FIELD_WIDTHS["k
 MAX_POSITION_STEP_RAD = 0.1745   # node parameter max_position_step_rad (motor_node.py)
 ENABLE_OUTSIDE_OK_RAD = math.radians(3.0)   # MitMotorRuntime.ENABLE_OUTSIDE_OK_RAD
 POSITION, RAW_MIT = 1, 3   # dexmart_msgs/MotorCommand mode values, as in live.py
-# MOCK calibration (direction, zero_offset) for a slot whose config has none (design note §18.2). Invented, NOT
+# MOCK calibration (direction, zero_offset) for a slot whose config has none. Invented, NOT
 # hardware values: used only when the config's direction/zero_offset are null.
 MOCK_CALIBRATION = {"FR_calf": (1, -0.40)}
 
@@ -268,7 +268,7 @@ class SimSource(BaseSource):
                                "the safety range; Enable refused")
         if not s.get("enabled_in_config"):
             return self._reply("/motor/enable", cb, False, "motor slot is disabled in config")
-        st["enabled"] = True                  # the FD-only poll keeps the other drives live (2026-10-06; A1 retired)
+        st["enabled"] = True                  # the FD-only poll keeps the other drives live
         return self._reply("/motor/enable", cb, True, "Enable requested; actual servo state is not reported by MIT feedback.")
 
     def send_command(self, fields: dict, cb) -> bool:

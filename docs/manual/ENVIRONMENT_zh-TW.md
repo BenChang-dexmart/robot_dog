@@ -27,7 +27,7 @@
 | `MOTOR_CAN_INTERFACES` | `FR=vcan01,FL=vcan02,RL=vcan11,RR=vcan12` | 四條腿各走哪個介面。左邊的名字要和 `motors.json` 的 `bus` 相同 |
 | `MOTOR_CAN_INTERFACE` | 空白 | 用上面那一行時必須空白；兩行都有值時 driver 不啟動 |
 | `IMU_CAN_INTERFACE` | `can0` | IPC 板載 CAN 接孔，HI14 接在這裡。空白時 IMU driver 不啟動 |
-| `MOTOR_TX_POLICY` | `MOTION` | driver 可以送出力命令；開機後馬達不會自己動，每個關節要在 GUI 上按住確認（或呼叫 `/motor/enable`）才會出力。**同一個網路上 `ROS_DOMAIN_ID` 相同的任何電腦都能讓已啟用的關節出力**，請用獨立的網路。只觀察時可以改成 `FD_ONLY`（CiA402 模式只讀取；MIT 模式只送 FD），driver 完全不送用 `RX_ONLY`；這兩個模式下 CiA402 的軟體停止命令送不出去。USB2CAN 橋接服務不看這個設定。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
+| `MOTOR_TX_POLICY` | `MOTION` | driver 可以送出力命令；開機後馬達不會自己動，每個關節要在 GUI 上按住確認（或呼叫 `/motor/enable`）才會出力。**同一個網路上 `ROS_DOMAIN_ID` 相同的任何電腦都能呼叫 `/motor/enable`、`/motor/set_command`、`/motor/e_stop`、`/motor/set_mapping`：讓設定檔中已啟用的關節出力並移動、讓出力中的關節放掉力矩（承重的腿會掉）、解除軟體急停，或修改 IPC 上儲存的關節對應**，請用獨立的網路。只觀察時可以改成 `FD_ONLY`（CiA402 模式只讀取；MIT 模式只送 FD），driver 完全不送用 `RX_ONLY`；這兩個模式下 CiA402 的軟體停止命令送不出去。USB2CAN 橋接服務不看這個設定。見 `USER_MANUAL_zh-TW.md` 第 6 節 |
 | `MOTOR_PROTOCOL` | （沒有這一行） | 沒有時是 `cia402`；`mit` 切換為 MIT 模式（`USER_MANUAL_zh-TW.md` 5.9 節） |
 | `MOTOR_CAN_BITRATE`、`IMU_CAN_BITRATE` | `1000000`、`500000` | 馬達與 IMU 的鮑率。馬達的 USB2CAN 板固定 1 Mbps，`MOTOR_CAN_BITRATE` 對它沒有作用 |
 | `ROS_DOMAIN_ID` | `78` | 要和電腦相同 |
@@ -35,7 +35,7 @@
 | `DEXMART_ROOT` | `/home/aaeon/robot_dog` | 軟體位置 |
 | `ROS_SETUP` | `/opt/ros/humble/setup.bash` | ROS 2 的環境檔 |
 
-改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`；改的是 `IMU_CAN_*` 時用 `sudo systemctl restart dexmart-can dexmart-robot`（各種設定怎麼生效見 `USER_MANUAL_zh-TW.md` 4.3 節）。重啟時馬達會放掉力矩，先確認沒有關節在撐重量。
+改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`；改的是 `IMU_CAN_*` 時用 `sudo systemctl restart dexmart-can dexmart-robot`（各種設定怎麼生效見 `USER_MANUAL_zh-TW.md` 4.3 節）。重啟 driver 不保證放掉力矩（CiA402 模式只對它啟用過的驅動器送一次 Disable Voltage，不等回覆、不重送；MIT 模式送 FD；見《安裝與操作說明書》第 8 節第 2 點）：重啟前先把腿支撐好，在 GUI 按住 1 秒「放掉力矩」並確認已放掉，或按實體急停。
 
 **轉接板與腿的對應：**
 
@@ -148,7 +148,7 @@ python3 -m pip list --user                # IPC 上現有的 pip 套件
 systemctl status dexmart-robot
 journalctl -u dexmart-robot -f
 
-# 這次開機先停掉（下次開機仍會啟動）。會放掉力矩，先確認沒有關節在撐重量
+# 這次開機先停掉（下次開機仍會啟動）。不保證放掉力矩：先支撐好腿、在 GUI 按住 1 秒「放掉力矩」並確認
 sudo systemctl stop dexmart-robot
 
 # 停用開機自動啟動
@@ -170,7 +170,7 @@ sudo systemctl enable --now dexmart-can dexmart-robot
 | 介面設定 | IPC 開機時由原廠設定把 `can0` 設成 500 kbps。`dexmart-can` 只在 `can0` 沒 up、鮑率不是 `IMU_CAN_BITRATE` 或處於 listen-only 時重設 |
 | 供電 | 7–48 V |
 
-設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（會放掉力矩）。
+設定：`/etc/dexmart/robot.env` 設 `IMU_CAN_INTERFACE=can0`，再 `sudo systemctl restart dexmart-can dexmart-robot`（重啟不保證放掉力矩，先支撐好腿；見《安裝與操作說明書》第 8 節第 2 點）。
 
 檢查：`ip -details link show can0` 是 UP、`bitrate 500000`；`candump can0` 看得到 `188`、`288`、`388`、`488`；GUI 的 IMU 頁有資料，`/imu/data` 50 Hz。
 

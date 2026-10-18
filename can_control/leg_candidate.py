@@ -37,7 +37,7 @@ LIMIT_FIELDS = ("max_velocity", "max_torque", "max_kp", "max_kd")
 # candidate cannot be written enabled or mapping-confirmed: those two switches follow a physical check the data must back.
 UNVERIFIED_FLAGS = frozenset({"NO_REFERENCE", "NO_DIRECTION", "DIRECTION_NOT_MEASURED", "NO_TRAVEL", "SHORT_TRAVEL",
                               "FRAME_ACTIVE_SKIPPED", "EFFECTIVE_LIMIT_EXCLUDES_REFERENCE", "WRAP_SUSPECT", "NEAR_P_MAX"})
-# OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT is a warning, not a blocker (design choice 2026-10-04): the effective limit is
+# OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT is a warning, not a blocker: the effective limit is
 # still the proposal intersected with the measured travel; a URDF narrower than the real joint says the model is off.
 WARNING_FLAGS = frozenset({"OBSERVED_TRAVEL_OUTSIDE_URDF_LIMIT", "OBSERVED_TRAVEL_INSIDE_PROPOSAL"})
 
@@ -161,7 +161,7 @@ def build_candidate(base: list[MotorConfig], session: CalibrationSession, propos
             "enabled_by_operator_flag": name in enable, "copied_limits_confirmed": bool(copied) and confirm_copied_limits and name in enable,
         }
     # Only this leg may be enabled in a candidate file: one motor at a time is guaranteed by the file, not only by
-    # cutting power to the other slots (design choice 2026-10-04). motors.json itself is untouched.
+    # cutting power to the other slots. motors.json itself is untouched.
     disabled = sorted(s for s, cfg in out.items() if cfg.joint_name not in names and cfg.enabled_in_config)
     for slot in disabled:
         out[slot] = replace(out[slot], enabled_in_config=False)

@@ -117,7 +117,7 @@ def test_range_reason_names_how_far_outside():
 
 
 def test_a_refused_enable_in_the_middle_ends_the_chain_and_zeroes_the_hip_without_a_disable():
-    # operator 2026-10-14 decision 3: the hip already powered returns to URDF 0 and keeps holding; nothing is released
+    # the hip already powered returns to URDF 0 and keeps holding; nothing is released
     r = live(Rig(refuse={"RR_thigh"}))
     r.c.confirm_enable_leg(HIP)
     assert r.ons() == ["RR_hip", "RR_thigh"]               # calf is never asked
@@ -165,7 +165,7 @@ def test_the_chain_keeps_holding_after_ticks():
 
 
 def test_a_transport_failure_of_the_first_joint_ends_the_chain():
-    """Review 2026-10-06 🔴: a later unrelated Enable success must not resume the abandoned leg chain."""
+    """A later unrelated Enable success must not resume the abandoned leg chain."""
     from can_control.hmi.live import TRANSPORT_FAILED
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
@@ -179,7 +179,7 @@ def test_a_transport_failure_of_the_first_joint_ends_the_chain():
 
 
 def test_a_joint_resting_on_its_stop_just_outside_the_limit_may_enable_and_starts_at_the_limit():
-    """Operator 2026-10-06: the hanging calf rests on its hard stop (the calf's swept ends are its stops), past the inset
+    """The hanging calf rests on its hard stop (the calf's swept ends are its stops), past the inset
     limit. Up to 3 deg outside, Enable is allowed and the first command is the nearest limit (a move of < 3 deg at the
     soft gain); further outside it is refused as before."""
     r = Rig()
@@ -204,7 +204,7 @@ def test_below_the_lower_limit_starts_at_the_lower_limit():
 
 
 def test_a_joint_moved_far_outside_during_the_enable_reply_is_released_not_pulled_back():
-    """Review 2026-10-06 🔴: the 3 deg allowance is checked again when the Enable reply arrives."""
+    """The 3 deg allowance is checked again when the Enable reply arrives."""
     r = live(Rig(auto=False))
     assert r.c.confirm_enable(HIP) is None
     r.p[HIP] = 0.8                                         # pushed by hand while the reply was on its way
@@ -223,7 +223,7 @@ def test_nan_position_is_refused():
 
 
 def test_link_loss_during_the_chain_cancels_only_the_pending_enable_and_keeps_the_powered_joints():
-    # audit 2026-10-14 D: the Enable reply timeout happens while the status is stale: no release of the powered hip
+    # the Enable reply timeout happens while the status is stale: no release of the powered hip
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -240,7 +240,7 @@ def test_link_loss_during_the_chain_cancels_only_the_pending_enable_and_keeps_th
 
 
 def test_enable_reply_timeout_with_fresh_status_during_the_chain_cancels_only_the_pending_thigh():
-    # decision 3: the timed-out thigh is cancelled; the hip it already powered returns to URDF 0 and keeps holding
+    # the timed-out thigh is cancelled; the hip it already powered returns to URDF 0 and keeps holding
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -254,7 +254,7 @@ def test_enable_reply_timeout_with_fresh_status_during_the_chain_cancels_only_th
 
 
 def test_a_refused_enable_in_the_chain_zeroes_every_holding_joint_and_disables_none_of_them():
-    # audit 2026-10-14 E (kept: the chain ends at THIGH) + operator 2026-10-14 decision 3: CALF and the powered HIP both
+    # the chain ends at THIGH; CALF and the powered HIP both
     # return to URDF 0 and keep holding; a refusal releases nothing
     r = live(Rig(refuse={"RR_thigh"}))                    # the Rig matches slot names
     assert r.c.confirm_enable(CALF) is None
@@ -267,7 +267,7 @@ def test_a_refused_enable_in_the_chain_zeroes_every_holding_joint_and_disables_n
 
 
 def test_release_one_joint_during_the_chain_ends_it_and_cancels_the_pending_enable():
-    # audit 2026-10-14 F: 「放這顆」 on the hip while the thigh Enable is pending
+    # 「放這顆」 on the hip while the thigh Enable is pending
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -280,7 +280,7 @@ def test_release_one_joint_during_the_chain_ends_it_and_cancels_the_pending_enab
 
 
 def test_link_loss_then_the_pending_thigh_succeeds_cancels_only_the_thigh():
-    # Review 2026-10-14 A: a reply during the link loss must not release the hip that is already powered
+    # a reply during the link loss must not release the hip that is already powered
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -297,7 +297,7 @@ def test_link_loss_then_the_pending_thigh_succeeds_cancels_only_the_thigh():
 
 
 def test_link_loss_then_the_pending_thigh_is_refused_sends_no_disable_for_it():
-    # reviewer 2026-10-14 item 2: a driver refusal ends the chain; the refused motor stays disabled, so no Disable
+    # a driver refusal ends the chain; the refused motor stays disabled, so no Disable
     r = live(Rig(auto=False, refuse={"RR_thigh"}))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -312,7 +312,7 @@ def test_link_loss_then_the_pending_thigh_is_refused_sends_no_disable_for_it():
 
 
 def test_link_loss_cancels_the_pending_thigh_at_the_transition_and_a_late_success_is_revoked():
-    # reviewer 2026-10-14 item 1: cancelled at the link-loss transition, not when its reply comes; no calf after reconnect
+    # cancelled at the link-loss transition, not when its reply comes; no calf after reconnect
     r = live(Rig(auto=False))
     r.c.confirm_enable_leg(HIP)
     cb, ok, msg = r.waiting.pop(0)
@@ -331,8 +331,8 @@ def test_link_loss_cancels_the_pending_thigh_at_the_transition_and_a_late_succes
 
 
 def test_link_loss_hold_failure_stops_only_that_joint_and_it_returns_to_zero_when_the_link_is_back():
-    # reviewer 2026-10-14 item 3: a /motor/set_command failure while the status is stale releases nothing; decision 4
-    # (operator 2026-10-14): when the link is back the joints return to URDF 0 by themselves, the refused one included
+    # a /motor/set_command failure while the status is stale releases nothing;
+    # when the link is back the joints return to URDF 0 by themselves, the refused one included
     r = live(Rig())
     assert r.c.confirm_enable_leg(HIP) is None and r.c.held == (HIP, THIGH, CALF)
     r.defer = True

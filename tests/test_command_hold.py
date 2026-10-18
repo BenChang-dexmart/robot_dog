@@ -215,7 +215,7 @@ def test_never_queues_behind_a_pending_request_but_retries_after_reply_timeout()
 
 
 def test_default_reply_timeout_resends_before_the_driver_command_timeout():
-    """A lost reply must not pause the re-send past the driver's 0.35 s command timeout (audit 2026-10-07 #9)."""
+    """A lost reply must not pause the re-send past the driver's 0.35 s command timeout."""
 
     t = {"now": 0.0}
     sent: list[dict] = []
@@ -267,7 +267,7 @@ def test_send_exception_fails_closed():
 
 
 def test_late_reject_of_an_old_request_does_not_release_a_restarted_hold():
-    """Review 2026-10-13: a reply to the request sent before stop()+start() must not release the new hold."""
+    """A reply to the request sent before stop()+start() must not release the new hold."""
     replies = []
     stopped = []
     hold = CommandHold(lambda fields, on_result: replies.append(on_result) or True,

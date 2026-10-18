@@ -1,4 +1,4 @@
-"""Offscreen tests of the calibration page (design note §19). Hand-built /motor_status, no ROS, no CAN, no driver.
+"""Offscreen tests of the calibration page. Hand-built /motor_status, no ROS, no CAN, no driver.
 
 The numbers are synthetic; they check what the page shows, captures, records and saves, and that it never sends.
 """
@@ -37,7 +37,7 @@ def app():
 
 @pytest.fixture(autouse=True)
 def _legacy_open(monkeypatch):
-    """These tests cover the §19 leg flow, which the page now shows folded under the hand sweep."""
+    """These tests cover the URDF-stand leg flow, which the page now shows folded under the hand sweep."""
     from can_control.hmi.app import CalibPage
     monkeypatch.setattr(CalibPage, "LEGACY_OPEN", True)
 
@@ -374,7 +374,7 @@ def test_missing_stand_angle_keeps_earlier_references_and_disables_the_button(pa
     assert "站立角度" in win.calib_result and "沒有擷取" in win.calib_result
 
 
-# ---- review follow-up 2026-10-04 -------------------------------------------------------------------------------------
+# ---- regression checks -----------------------------------------------------------------------------------------------
 POS = {"RR_hip": 0.1, "RR_thigh": 0.2, "RR_calf": 0.3}
 
 

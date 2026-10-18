@@ -621,7 +621,7 @@ class RobotView(QWidget):
             w = theme.chip_width(self.offline_text, "plug")
             self._chip(p, (r.width() - w) / 2, r.height() / 2 - 13, self.offline_text, "stale", "plug")
         # stale joints: faded ghost (see _apply_colours), the timer is listed in the notes; no box around them
-        # (operator 2026-10-05: the dashed frames around every offline joint were noise)
+        # (dashed frames around every offline joint were visual noise)
         if self.triad is not None:
             paint_triad(self, p)
         if self.selected and (self.draggable or (self.selected not in self.unknown and not self.offline_text)):

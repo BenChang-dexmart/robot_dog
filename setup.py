@@ -17,7 +17,7 @@ setup(
     install_requires=["setuptools", "python-can>=4.6,<5"],
     zip_safe=True,
     maintainer="Dexmart",
-    description="Raw MIT PJI106 and HI14 ROS 2 drivers with a commissioning GUI",
+    description="PJI106/OMS2 joint and HI14 IMU ROS 2 drivers over SocketCAN (CiA402 Profile Position over SDO by default, or Raw MIT) with an operator GUI",
     license="MIT",
     entry_points={"console_scripts": [
         "dexmart_motor_driver = can_control.ros2.motor_node:main",

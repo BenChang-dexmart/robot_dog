@@ -600,7 +600,7 @@ class MainWindow(QMainWindow):
         return None
 
     def preview_range(self, joint: str) -> tuple[float, float]:
-        """Every joint is draggable in preview within its URDF limits (design choice 2026-10-01)."""
+        """Every joint is draggable in preview within its URDF limits."""
         j = self.model.joints[joint]
         return j.lower, j.upper
 
@@ -711,7 +711,7 @@ class MainWindow(QMainWindow):
 
     def release(self) -> None:
         """Esc = release (global). Phase 1 holds nothing, so this does nothing; the phase-2 design stops the
-        20 Hz hold and sends Disable for every held joint (design note §8). It never closes a dialog."""
+        20 Hz hold and sends Disable for every held joint. It never closes a dialog."""
 
     def software_estop(self) -> None:
         """F12. Phase 1: display only (MOCK); the live design calls /motor/e_stop."""

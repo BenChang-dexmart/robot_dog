@@ -7,7 +7,7 @@ Receive-only ROS 2 subscriber; it sends nothing on CAN and calls no service. Run
     /usr/bin/python3 docs/checklists/drt2_12_sync_check.py --seconds 30 --output <dir>/drt2_12_sync.json
 
 Reports per topic the message rate and the stamp lag (arrival time on this host minus header.stamp), and for
-every /joint_states message the distance to the nearest /imu/data stamp. PASS (operator 2026-10-08, tolerance
+every /joint_states message the distance to the nearest /imu/data stamp. PASS (tolerance
 10 ms): both topics present; p95 of the joint-to-nearest-IMU distance <= 10 ms (the timestamp alignment); p95
 stamp lag <= 50 ms on both topics. The lag is delivery latency (driver queue drain, DDS), not stamping error; the
 50 ms bound only shows that both topics are stamped on this host's ROS clock (a foreign time base is off by far
@@ -22,7 +22,7 @@ import json
 import time
 from pathlib import Path
 
-TOLERANCE_S = 0.010        # alignment between the topics (operator 2026-10-08)
+TOLERANCE_S = 0.010        # PASS bound for the p95 joint-to-nearest-IMU alignment
 SAME_CLOCK_LAG_S = 0.050   # stamp-to-arrival bound that shows one shared clock
 
 

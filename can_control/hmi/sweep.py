@@ -40,7 +40,7 @@ PLATEAU_SPREAD_RAD = math.radians(0.5)  # stillness tolerance of a capture (the 
 STILL_WINDOW_S = 0.5
 MIN_CAPTURE_SAMPLES = 3
 NEAR_P_MAX_RAD = 0.3                    # as calibrate.NEAR_P_MAX_RAD: the drive may wrap near +-p_max (UNKNOWN)
-# filled only where the slot has null (operator 2026-10-05: copy slot 6, same motor type); shown before approval
+# filled only where the slot has null (copied from slot 6, same motor type); shown before approval
 DEFAULTS = {"max_velocity": 1.0, "max_torque": 3.0, "max_kp": 20.0, "max_kd": 2.0}
 
 
@@ -110,7 +110,7 @@ def solve(joint: str, *, p_plus: float | None, p_minus: float | None, p_zero: fl
         return r
     r.direction = 1 if p_plus > p_minus else -1
     r.min_position, r.max_position = round(min(p_plus, p_minus), 4), round(max(p_plus, p_minus), 4)
-    if p_max is not None:   # feedback is not usable at +-p_max (saturates or wraps, UNKNOWN): limits stay NEAR_P_MAX_RAD inside (operator 2026-10-13)
+    if p_max is not None:   # feedback is not usable at +-p_max (saturates or wraps, UNKNOWN): limits stay NEAR_P_MAX_RAD inside
         inner_lo, inner_hi = round(-p_max + NEAR_P_MAX_RAD, 4), round(p_max - NEAR_P_MAX_RAD, 4)
         if r.min_position < inner_lo:
             r.min_position = inner_lo

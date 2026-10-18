@@ -451,7 +451,7 @@ def test_sim_only_candidate_refuses_a_proposed_limit_that_misses_the_stand_pose(
         build_candidate(base_configs(), s, narrow, "RR", allow_sim_only=True)
 
 
-# ---- review follow-up 2026-10-04 -------------------------------------------------------------------------------------
+# ---- regression checks -----------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("interface", ["vcan0", "vxcan1", "VCAN9"])
 def test_virtual_can_is_never_bench_data(interface):
     s = full_session()
@@ -539,7 +539,7 @@ def test_a_stand_pose_on_the_edge_of_the_effective_limit_is_refused(edge):
 
 
 def test_travel_outside_the_urdf_limit_is_a_warning_not_a_blocker():
-    # Design choice 2026-10-04: RR_thigh's measured travel (155.7 deg, 2026-10-01) is wider than the URDF range
+    # A warning, not a blocker: RR_thigh's measured travel (155.7 deg, 2026-10-01) is wider than the URDF range
     # (135 deg), so this flag would block the whole leg forever; the effective limit is still clipped by the proposal.
     s = full_session(direction=1, span=(-0.7, 0.7))
     s.joints["RR_thigh"].p_min = 0.1 - 1.7                       # q -1.7 < the URDF limit -1.5708

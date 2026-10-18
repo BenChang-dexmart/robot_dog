@@ -3,7 +3,8 @@
 The motor driver stages one validated command per ``/motor/set_command`` call.
 When that command is older than ``command_timeout_sec`` (0.35 s by default),
 the driver's ``command_timeout_action`` decides: ``hold`` (default) keeps the
-last position under torque, ``release`` disables the motor (FD).
+last position under torque, ``release`` disables the motor (MIT: Exit Motor Mode, FD;
+CiA402: controlword 0x00, Disable Voltage).
 ``CommandHold`` re-sends the
 operator's command at a fixed rate so the driver timeout only trips on a real
 loss of the GUI, the network or the tunnel.

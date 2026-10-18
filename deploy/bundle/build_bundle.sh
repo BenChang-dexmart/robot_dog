@@ -83,7 +83,7 @@ echo "== 4/5 manifest and checksums"
 cp "$HERE/install.sh" "$PAY/install.sh"
 {
   echo "# Dexmart offline bundle"
-  if [ "$TARGET" = pc ]; then OTHER="other Ubuntu versions: online mode, see install.sh --help"; else OTHER="offline only, no other Ubuntu version"; fi
+  if [ "$TARGET" = pc ]; then OTHER="Ubuntu 24.04 / 26.04: online mode (needs internet), other versions not supported; options: bash dexmart-pc-*.run --help"; else OTHER="offline only, no other Ubuntu version"; fi
   echo "target: $TARGET ($ARCH, Ubuntu 22.04 jammy, ROS 2 Humble); $OTHER"
   echo "version: $VERSION"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"

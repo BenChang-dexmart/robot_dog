@@ -354,7 +354,7 @@ def test_release_status_unconfirmed_bus_outranks_a_sent_bus():
 
 
 def test_release_status_of_one_joint_is_not_the_worst_of_its_bus():
-    """Review 2026-10-13: with a joint name, the owning bus must answer for that joint only."""
+    """With a joint name, the owning bus must answer for that joint only."""
     t = 100.0
     rt = MultiBusMotorRuntime(_configs(bus_front="front", bus_rear="front"), buses={"front": "can0", "rear": "can1"},
                               backend="socketcan", tx_policy="MOTION", clock=lambda: t)

@@ -245,7 +245,7 @@ def test_motor_diagnostics_keys_are_unique_and_include_scheduler_faults(harness)
 
 
 @pytest.mark.parametrize("bus_state, level", [
-    ("RX ERROR", DiagnosticStatus.ERROR),         # a dead receive thread is an ERROR, not a WARN (2026-09-30 review #9)
+    ("RX ERROR", DiagnosticStatus.ERROR),         # a dead receive thread is an ERROR, not a WARN
     ("ERROR-PASSIVE", DiagnosticStatus.WARN),
     ("ERROR-ACTIVE", DiagnosticStatus.OK),
 ])

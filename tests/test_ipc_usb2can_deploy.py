@@ -60,9 +60,10 @@ def test_bundle_allowlist_ships_code_and_manual_but_no_internal_docs() -> None:
     for shipped in ("ros2_ws", "config", "resource", "setup.py", "setup.cfg", "package.xml"):
         assert shipped in paths   # the ROS 2 package the robot driver is built from
     assert "LICENSE" in paths
-    # of docs/ only the manual and two checklist files ship; no dot-directory (tool settings) ships
+    # only these top-level entries ship (no internal top-level file, no dot-directory); of docs/ only the manual and
+    # two checklist files
+    assert {p.split("/")[0] for p in paths} == {
+        "can_control", "ros2_ws", "config", "deploy", "tests", "resource", "setup.py",
+        "setup.cfg", "package.xml", "requirements.txt", "LICENSE", "docs"}, paths
     for p in paths:
-        assert not p.startswith("."), p
         assert p.split("/")[0] != "docs" or p == "docs/manual" or p.startswith("docs/checklists/"), p
-    for excluded in ("docs/internal_notes.md", "docs/records/x.json", ".tool/settings.json"):
-        assert not any(excluded == p or excluded.startswith(p + "/") for p in paths), excluded

@@ -81,7 +81,7 @@ def test_degraded_live_flow_via_panel(app, degraded):
 
 
 def test_page_change_returns_to_zero_and_keeps_holding(app, degraded):
-    # operator 2026-10-14 decision 3: leaving the page is a normal stop: the joint returns to URDF 0, it does not drop
+    # leaving the page is a normal stop: the joint returns to URDF 0, it does not drop
     win, src = degraded
     win.controller.enter_live("sync")
     win.controller.confirm_enable("FR_calf_joint")
@@ -201,7 +201,7 @@ def test_esc_from_spinbox_and_open_menu(app, degraded):
     assert win.controller.held == ()
     win.set_page("pose")
     assert "FR_calf_joint" not in win.controller.anchors.map or not src.state["FR_calf"]["online"]
-    src.send_poll(True, lambda *_: None)           # after Disable the idle drive is silent: poll again (note §4.6)
+    src.send_poll(True, lambda *_: None)           # after Disable the idle drive is silent: poll again
     pump(app, 0.2)
     _hold(app, win)
     from PySide6.QtWidgets import QMenu
@@ -223,7 +223,7 @@ def test_live_click_while_live_does_not_reopen_dialog(app, degraded):
     assert win.controller.held == ("FR_calf_joint",)
 
 
-# ---- 「重置」 (design note §15.1): preview only, never sends, disabled while a joint holds or an Enable waits ----
+# ---- 「重置」: preview only, never sends, disabled while a joint holds or an Enable waits ------------------------
 
 class CountingSim(SimSource):
     """SimSource that counts every send; the window binds these methods at construction."""
@@ -271,7 +271,7 @@ def test_reset_sends_nothing_and_logs_nothing_in_live_mode(app, counted):
     win.reset_btn.click()
     pump(app, 0.2)
     assert src.sends == before
-    assert len(win.log_rows) == rows                         # §15.1: preview actions are not logged
+    assert len(win.log_rows) == rows                         # preview actions are not logged
     assert win.controller.held == () and win.controller.live
     assert win.target["FR_thigh_joint"] == 0.0 and win.target["FL_calf_joint"] == 0.0
 
@@ -332,7 +332,7 @@ def test_reset_disabled_while_enable_pending(app, counted):
 
 
 def test_esc_while_holding_says_drop_torque_not_esc(app, counted):
-    # operator 2026-10-14: Esc returns to zero and keeps holding, so no hint may send the operator back to Esc
+    # Esc returns to zero and keeps holding, so no hint may send the operator back to Esc
     win, _ = counted
     _hold(app, win)
     win.on_esc("回零點（Esc）")
@@ -359,7 +359,7 @@ def test_reset_camera_and_quick_view_buttons(app, tmp_path):
         win.resize(1366, 768)
         win.show()
         pump(app, 0.3)
-        assert not hasattr(win, "actual_view")              # one 3D view only (operator 2026-10-02)
+        assert not hasattr(win, "actual_view")              # one 3D view only
         av, seg = win.target_view, win.views_seg
         win.quick_view("oblique")
         home = av.camera.GetPosition()
@@ -376,7 +376,7 @@ def test_reset_camera_and_quick_view_buttons(app, tmp_path):
         win.close()
 
 
-# ---- IMU in the window (design note §15.2–15.4): stale never shows an old value, NaN is not data ----------
+# ---- IMU in the window: stale never shows an old value, NaN is not data -----------------------------------
 
 def _imu_values(win):
     return [w.text() for vals in win.imu_page.values.values() for w in vals]
@@ -449,7 +449,7 @@ def test_imu_triad_hidden_when_stale(app, tmp_path):
         win.close()
 
 
-# ---- top bar (design note §16.1): one quiet chip while all is normal, every abnormal item its own chip ---------
+# ---- top bar: one quiet chip while all is normal, every abnormal item its own chip -----------------------------
 
 def _shown(chip):
     return chip.isVisibleTo(chip.parentWidget())
@@ -553,7 +553,7 @@ def test_top_bar_mode_chip_in_live_and_held(app, degraded):
     assert _shown(win.top.mode) and win.top.mode._text == "出力中 FR_calf"
 
 
-# ---- inspector (design note §16.2): actions visible without scrolling at 1280x720, 詳細 collapsible -------------
+# ---- inspector: actions visible without scrolling at 1280x720, 詳細 collapsible ---------------------------------
 
 def _inside_viewport(w):
     from PySide6.QtCore import QPoint, QRect
@@ -581,7 +581,7 @@ def test_inspector_hold_and_send_visible_without_scrolling_at_1280(app, degraded
 
 def test_trimmed_inspector_has_no_details_block(app, degraded):
     win, _ = degraded
-    assert not hasattr(win.inspector, "details") and not hasattr(win.inspector, "echo")   # operator 2026-10-05
+    assert not hasattr(win.inspector, "details") and not hasattr(win.inspector, "echo")   # trimmed inspector: no details/echo block
     _hold(app, win)
     win.refresh()
     assert win.inspector.release_one.isVisibleTo(win)
@@ -615,7 +615,7 @@ def test_inspector_keeps_reasons_visible(app, degraded):
     win.release("Esc")
 
 
-# ---- 3D overlays (design note §16.3): fewer labels, stale and re-align stay explicit -----------------------------
+# ---- 3D overlays: fewer labels, stale and re-align stay explicit -------------------------------------------------
 
 def test_view_overlays_are_condensed_but_keep_warnings(app, tmp_path):
     pytest.importorskip("vtkmodules")
@@ -656,7 +656,7 @@ def test_view_overlays_are_condensed_but_keep_warnings(app, tmp_path):
 
 
 def test_faded_joints_stay_draggable_on_the_single_view(app, tmp_path):
-    """Operator 2026-10-01: joints without a motor or slot stay draggable (preview); the driver refuses.
+    """Joints without a motor or slot stay draggable (preview); the driver refuses.
     Fading on the one 3D view (since 2026-10-02) is visual only: it must not block a drag or hide the selection."""
     pytest.importorskip("vtkmodules")
     from PySide6.QtCore import QEvent
@@ -703,7 +703,7 @@ def test_refresh_survives_a_status_that_reached_the_controller_before_the_window
 
 
 def test_stale_joints_get_no_box_in_the_3d_view(app, tmp_path, monkeypatch):
-    """Operator 2026-10-05: offline joints are faded, not framed with a dashed rectangle."""
+    """Offline joints are faded, not framed with a dashed rectangle."""
     pytest.importorskip("vtkmodules")
     from PySide6.QtCore import Qt as _Qt
     from PySide6.QtGui import QPainter, QPixmap
@@ -756,7 +756,7 @@ def test_zero_one_button_returns_only_the_selected_joint_to_zero(app, degraded):
 
 
 def test_calibrated_joint_range_comes_from_the_measured_limits_not_the_urdf(app, degraded):
-    """Operator 2026-10-06: URDF values are not ground truth; a joint the driver has calibrated (frame_active) uses
+    """URDF values are not ground truth; a joint the driver has calibrated (frame_active) uses
     its measured limits for the slider, the target clamp and the 3D drag. Uncalibrated joints keep the URDF range."""
     from dataclasses import replace
     win, src = degraded
@@ -813,7 +813,7 @@ def _hold_one(app, win, joint=J):
 
 
 def test_release_the_driver_does_not_confirm_is_shown_in_the_banner_and_reply_bar(app, tmp_path):
-    # audit 2026-10-14 A: a Disable that is not confirmed stays visible; the banner is not hidden
+    # a Disable that is not confirmed stays visible; the banner is not hidden
     src = IgnoringDisable()
     win = _window(app, tmp_path, src)
     try:
@@ -828,7 +828,7 @@ def test_release_the_driver_does_not_confirm_is_shown_in_the_banner_and_reply_ba
 
 
 def test_viewer_gui_sends_nothing_on_preview_or_close(app, tmp_path):
-    # audit 2026-10-14 C: this GUI powers nothing; the driver's enabled joint is only reported by the banner
+    # this GUI powers nothing; the driver's enabled joint is only reported by the banner
     src = CountingSim()
     win = _window(app, tmp_path, src)
     src.state["FR_calf"]["enabled"] = True
@@ -841,7 +841,7 @@ def test_viewer_gui_sends_nothing_on_preview_or_close(app, tmp_path):
 
 
 def test_esc_does_not_disable_what_the_driver_enables_for_a_viewer_but_drop_torque_does(app, tmp_path):
-    # operator 2026-10-14 decision 7: Esc sends no Disable; 「放掉力矩」 is the release that does (driver-only joints too)
+    # Esc sends no Disable; 「放掉力矩」 is the release that does (driver-only joints too)
     src = CountingSim()
     win = _window(app, tmp_path, src)
     try:
@@ -858,7 +858,7 @@ def test_esc_does_not_disable_what_the_driver_enables_for_a_viewer_but_drop_torq
 
 
 def test_close_returns_to_zero_first_then_closes_without_a_disable(app, tmp_path, monkeypatch):
-    # operator 2026-10-14 decision 8: the window stays open while the joint returns to URDF 0 (progress in the banner),
+    # the window stays open while the joint returns to URDF 0 (progress in the banner),
     # closes at the cap, and sends no Disable on the way
     src = CountingSim()
     win = _window(app, tmp_path, src)
@@ -892,7 +892,7 @@ def test_close_after_the_joint_arrived_at_zero_closes_at_once_without_a_disable(
 
 
 def test_paused_hold_says_the_driver_holds_the_last_position(app, counted):
-    # audit 2026-10-14 G: a paused hold is not 「出力中・20 Hz 保持」
+    # a paused hold is not 「出力中・20 Hz 保持」
     win, _ = counted
     _hold_one(app, win)
     win.controller.joint(J).paused = True
@@ -901,7 +901,7 @@ def test_paused_hold_says_the_driver_holds_the_last_position(app, counted):
 
 
 def test_link_loss_sets_the_displayed_target_to_the_frozen_position(app, tmp_path):
-    # audit 2026-10-14 J: the target shown for a held joint follows the goal that link loss freezes
+    # the target shown for a held joint follows the goal that link loss freezes
     src = CountingSim()
     win = _window(app, tmp_path, src)
     try:

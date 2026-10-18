@@ -1,4 +1,4 @@
-"""IMU view model (design note §15.2): /imu/data unit conversion and message conversion. No ROS node, no CAN."""
+"""IMU view model: /imu/data unit conversion and message conversion. No ROS node, no CAN."""
 
 import math
 from types import SimpleNamespace

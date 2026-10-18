@@ -2,7 +2,7 @@
 <package format="3">
   <name>can_control</name>
   <version>0.2.0</version>
-  <description>Reusable Raw MIT, SocketCAN, HI14 and ROS 2 driver application.</description>
+  <description>ROS 2 drivers over SocketCAN for PJI106/OMS2 joint motors (CiA402 Profile Position over SDO by default, or Raw MIT) and the HI14 IMU (CANopen TPDO), with an operator GUI.</description>
   <maintainer email="ben.chang@dexmart.com.tw">Dexmart</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>

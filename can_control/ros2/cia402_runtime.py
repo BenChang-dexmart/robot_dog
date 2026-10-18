@@ -53,7 +53,7 @@ CW_SETPOINT_CLEAR = 0x2F   # bit 4 (new set-point) low, bit 5 (change immediatel
 CW_SETPOINT_NEW = 0x3F     # bit 4 new set-point, bit 5 change immediately, plus enable operation
 
 SW_FAULT = 1 << 3
-# CiA402 statusword states (mask, value, name): a copy of _STATES in the Dexmart HMI tool's cia402 module (§17.1.4.2)
+# CiA402 statusword states (mask, value, name): a copy of _STATES in the Dexmart HMI tool's cia402 module (DEXMART CANopen Rev 8 §17.1.4.2)
 _STATES = (
     (0x4F, 0x00, "not_ready_to_switch_on"),
     (0x4F, 0x40, "switch_on_disabled"),

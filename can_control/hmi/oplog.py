@@ -1,4 +1,4 @@
-"""Operation log: one JSON Lines file per local day in ~/dexmart_hmi_logs/ (operator 2026-10-01). Not evidence.
+"""Operation log: one JSON Lines file per local day in ~/dexmart_hmi_logs/. Not evidence.
 
 A failed write never raises into the GUI; ``error`` keeps the text so the window can show it.
 """

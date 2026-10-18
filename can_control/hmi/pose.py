@@ -1,9 +1,9 @@
-"""Pose mode: every commissioned and calibrated joint moves to a saved pose together (design note §18).
+"""Pose mode: every commissioned and calibrated joint moves to a saved pose together.
 
 No Qt, no ROS: send functions, event sink and clock are injected, like live.LiveController (the single-joint
 commit path, which stays unchanged). The 20 Hz re-send is a second CommandHold on the same send callbacks.
 
-Rules (2026-10-02):
+Rules:
 - MOCK source only (POSE_SOURCES) until the MIT-mode "no FD for 19 s after the last MIT" bench finding is solved;
   the ROS source opens only with the operator's explicit allow_ros (GUI flag --allow-pose-ros, default off) and
   then also needs the driver to report the motion policy with tx_authorized on every send and tick (the GUI never sets a TX policy);
@@ -15,11 +15,11 @@ Rules (2026-10-02):
 - one 1 s hold-to-confirm Enables the members; each joint's first command is its current position;
 - a send is a synchronized ramp: one progress fraction for all joints, duration set by the slowest one,
   per-joint speed <= min(15 deg/s, max_velocity), goals clamped to the driver's raw limits, soft Kp/Kd;
-- Esc (operator 2026-10-14) ramps every member back to URDF 0 in one synchronized ramp (``zero_all``, at most
+- Esc ramps every member back to URDF 0 in one synchronized ramp (``zero_all``, at most
   RETURN_ZERO_RAD_S and each member's max_velocity), then holds there; a new pose interrupts it. F12 = software E-stop
   plus a Disable per joint; 「放掉力矩」 = ``release_all`` (a Disable per joint). A frozen GUI, a feedback loss of one
-  member and a stale status freeze the ramp and send no Disable (operator 2026-10-14); a stale status is a link loss,
-  as in live mode (operator 2026-10-13, ``link_lost``): no targets, no Disable, and when the link is back every member
+  member and a stale status freeze the ramp and send no Disable; a stale status is a link loss,
+  as in live mode (``link_lost``): no targets, no Disable, and when the link is back every member
   returns to zero by itself. The frozen ramp resumes towards zero when the feedback or the GUI is back. A refused or
   timed-out Enable round cancels only the members still pending (a driver refusal: no Disable for it); the members
   already holding return to zero. Still released with a Disable (kept from before): a rejected /motor/set_command
@@ -48,9 +48,10 @@ from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa:
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
 ROS_SOURCE = "ROS"
 MOTION_POLICY = "MOTION"   # the driver reports its policy verbatim; the GUI only reads it, never sets it
-GATE_REASON = ("姿勢模式預設只開放模擬（MOCK）：未在實機驗證，MIT 模式曾觀察到停止命令（FD）延遲最多約 19 秒才送出，原因未查明。"
+GATE_REASON = ("姿勢模式預設只開放模擬（MOCK）：未在實機驗證；MIT 模式曾觀察到最後一個命令之後 driver 沒有自己送出停止命令（FD）：19 秒內都沒有，直到關閉 driver 才送出，原因未查明（UNKNOWN）。"
                "連 driver 要在啟動 GUI 時加 --allow-pose-ros 明確開啟")
-ROS_CAUTION = ("實機・未驗證：F12／放掉力矩可能不會立即放力（MIT 模式曾延遲最多約 19 秒，原因未查明；CiA402 也未驗證），"
+ROS_CAUTION = ("實機・未驗證：F12／放掉力矩可能不會放力（MIT 模式曾在最後一個命令之後 19 秒內都沒有自己送出 FD，直到關閉 driver 才送出，"
+               "原因未查明；CiA402 也未驗證），"
                "以實體急停為準")
 NO_TX_REASON = "driver 的 TX policy 不是出力模式（MOTION）或沒有 TX 授權：不送命令"
 EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
@@ -103,7 +104,7 @@ class PoseController:
         self.rejected: dict[str, str] = {}           # kept after the automatic release; cleared on the next entry
         self.last_release = ""
         self.link_lost = False                       # /motor_status stale while in pose mode: targets stop, no Disable
-        self.zeroing = False                         # returning to URDF 0 (operator 2026-10-14); a new pose clears it
+        self.zeroing = False                         # returning to URDF 0; a new pose clears it
         self._resume_zero = False                    # the ramp was frozen (feedback / GUI) while returning: resume it
         self._gui_frozen = False                     # GUI heartbeat stale while holding: frozen, back to zero on recovery
         self._feedback_lost: tuple[str, ...] = ()    # members whose own feedback is missing: all frozen meanwhile
@@ -259,14 +260,14 @@ class PoseController:
                     self._event("reply", joint=joint, service="/motor/enable", success=False, origin="GUI",
                                 message="service 不可用" + self.last_send_error)
                     why = f"{slot_joint(joint)} 的 Enable 沒有送出"
-                    self._cancel_round(set(), why)           # decision 3: the other pending ones are cancelled
+                    self._cancel_round(set(), why)           # a failed Enable cancels the other pending ones
                     self.zero_all(f"{why}：保持的關節回零點")
                 return "service 不可用"
         return None
 
     def _cancel_round(self, joints: set[str], reason: str) -> None:
         """Cancel the Enable round (call under the lock): every member still pending is cancelled with a Disable, the held
-        members keep holding, and members shrink to the held ones, so a new pose can be sent to them (operator 2026-10-14:
+        members keep holding, and members shrink to the held ones, so a new pose can be sent to them (they
         wait for a new target). Used for a link loss, a refused or timed-out Enable, and zero_all (window close, Esc,
         GUI recovery). _gen moves on: a late reply of this round is undone or ignored."""
         self._gen += 1
@@ -284,7 +285,7 @@ class PoseController:
                     self._disable(joint, "Enable 回覆時已放力")
                 return
             self.pending.discard(joint)
-            if not self.status_fresh():   # link lost (operator 2026-10-14): the round ends, the held members keep holding
+            if not self.status_fresh():   # link lost: the round ends, the held members keep holding
                 reason = "Enable 回覆時 /motor_status 超時：取消這一輪，已出力的關節保持"
                 if not ok:
                     self.rejected[joint] = message
@@ -294,7 +295,7 @@ class PoseController:
                 else:
                     self._cancel_round(set(), reason)
                 return
-            if not ok:   # decision 3: this round is cancelled, the members already holding return to URDF 0
+            if not ok:   # refused: this round is cancelled, the members already holding return to URDF 0
                 self.rejected[joint] = message
                 if transport:                     # only then may the request have reached the driver (single rule)
                     self.enabled.add(joint)
@@ -312,14 +313,14 @@ class PoseController:
                 why = f"{slot_joint(joint)} Enable 後沒有新鮮回授"
             elif (outside := _outside_reason(joint, mv)) is not None:   # checked again: the joint may have moved
                 why = outside
-            if why is not None:   # decision 3: this joint is cancelled (it is enabled: Disable), the others return to zero
+            if why is not None:   # this joint is cancelled (it is enabled: Disable), the others return to zero
                 self._cancel_round({joint}, why)
                 self.zero_all(f"{why}：保持的關節回零點")
                 return
             p = mv.position                       # first command = where the motor is: no jump
             if mv.min_position is not None and mv.max_position is not None:
                 # resting just outside its limits (the hanging calf on its stop, <= OUTSIDE_OK_RAD): start at the
-                # nearest limit, as LiveController does; the driver refuses a target outside (audit 2026-10-07 #15)
+                # nearest limit, as LiveController does; the driver refuses a target outside
                 p = min(mv.max_position - EDGE, max(mv.min_position + EDGE, p))
             self.p_cmd[joint] = self.start[joint] = self.goal[joint] = p
             self.velocity[joint] = 0.0
@@ -328,7 +329,7 @@ class PoseController:
 
     def send_pose(self, targets: dict[str, float]) -> str | None:
         """Explicit trigger: synchronized move of every member to its URDF angle in ``targets``. A new pose interrupts a
-        return to zero (operator 2026-10-14, decision 6)."""
+        return to zero."""
         with self._lock:
             reason = self.why_not_send() or self._plan(self.members, targets, FOLLOW_MAX_RAD_S)
             if reason:
@@ -375,11 +376,11 @@ class PoseController:
         return None
 
     def zero_all(self, reason: str = "回零點（Esc）") -> None:
-        """Every held member returns to URDF 0 in one synchronized ramp (operator 2026-10-14, decisions 1-2): each at most
+        """Every held member returns to URDF 0 in one synchronized ramp: each at most
         RETURN_ZERO_RAD_S and its max_velocity; a goal outside the driver's limits stops at the nearest limit with a
         notice. The members keep holding (no Disable). An Enable round still unanswered is cancelled first, with a Disable
         for its members, also when no member holds yet (the window close relies on it). Without a fresh status only the
-        flag is set: the ramp is frozen and the link restore starts it (decision 4)."""
+        flag is set: the ramp is frozen and the link restore starts it."""
         with self._lock:
             if self.pending:
                 self._cancel_round(set(), reason)
@@ -395,7 +396,7 @@ class PoseController:
                 return
             joints = tuple(sorted(self.p_cmd))
             if (why := self._plan(joints, {j: 0.0 for j in joints}, RETURN_ZERO_RAD_S)) is not None:
-                self.release_all(f"{why}：全部放力")   # decision 9: a member that stops qualifying is released as before
+                self.release_all(f"{why}：全部放力")   # a member that stops qualifying is released as before
                 return
             self._event("zero", origin="GUI", success=True, message=reason,
                         q_target_deg={slot_joint(j): 0.0 for j in joints}, duration_s=round(self.duration, 3))
@@ -424,7 +425,7 @@ class PoseController:
             return tuple(out)
 
     def stop(self) -> bool:
-        """Esc (operator 2026-10-14): every member returns to URDF 0 and keeps holding (was: freeze at the last command)."""
+        """Esc: every member returns to URDF 0 and keeps holding (was: freeze at the last command)."""
         with self._lock:
             if not self.active:
                 return False
@@ -443,7 +444,7 @@ class PoseController:
                 return
             busy = bool(self.p_cmd or self.pending)
             gui_stale = busy and self.gui_heartbeat is not None and now - self.gui_heartbeat > self.gui_stale_s
-            if gui_stale and not self._gui_frozen:          # GUI hung: frozen in place, no Disable (decision 3)
+            if gui_stale and not self._gui_frozen:          # GUI hung: frozen in place, no Disable
                 self._gui_frozen = True
                 self._event("gui_stale", origin="GUI", success=False,
                             message=f"GUI 超過 {self.gui_stale_s:.0f} 秒沒有回應：出力中的關節保持原位，沒有送放掉")
@@ -466,19 +467,19 @@ class PoseController:
             if self.link_lost:
                 self.link_lost = False
                 self._event("link_restored", origin="GUI", success=True, message="/motor_status 恢復：回零點")
-                self.zero_all("/motor_status 恢復：回零點")   # operator 2026-10-14: the return starts by itself
+                self.zero_all("/motor_status 恢復：回零點")   # the return starts by itself
             if busy and (why := self._why_no_tx()) is not None:
                 self.release_all(why)
                 return
             for joint in self.held:
                 mv = self.mv(joint)
                 if mv is not None and (why := why_not_member(mv)) is not None:   # e.g. calibration or limits gone mid-move
-                    self.release_all(f"{slot_joint(joint)} 不再符合參與條件（{why}）：全部放力")   # decision 9: as before
+                    self.release_all(f"{slot_joint(joint)} 不再符合參與條件（{why}）：全部放力")   # released with a Disable, as before
                     return
             lost = tuple(j for j in self.held if not (self.mv(j) is not None and self.mv(j).fresh))
             if lost != self._feedback_lost:
                 self._feedback_lost = lost
-                if lost:                                    # decision 5: nothing is released, every member stays
+                if lost:                                    # feedback loss: nothing is released, every member stays
                     self._event("feedback_lost", joint=lost[0], origin="GUI", success=False,
                                 message=f"出力中的關節回授中斷：{'、'.join(slot_joint(j) for j in lost)}。"
                                         "全部保持原位，沒有放掉；回授回來後接著回零點")
@@ -534,7 +535,7 @@ class PoseController:
             gui_side = reason == "service unavailable" or reason.startswith("send failed")   # CommandHold's own
             self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
                         origin="GUI" if gui_side else "driver")
-            if not self.status_fresh():   # link lost (rule 1): only this joint stops; the others keep holding
+            if not self.status_fresh():   # link lost: only this joint stops; the others keep holding
                 self._freeze()            # the ramp must not run on past this joint while tick may already see fresh status
                 return                    # CommandHold already dropped this slot; the next send_pose restarts it
             self.release_all(f"{slot_name} 的保持停止：全部放力")

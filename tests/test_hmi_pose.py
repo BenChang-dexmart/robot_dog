@@ -195,7 +195,7 @@ def test_first_command_outside_the_limits_starts_at_the_nearest_limit():
 
 
 def test_confirm_refused_when_a_member_is_far_outside_the_limits():
-    """More than OUTSIDE_OK_RAD outside: clamping would be a jump (review 2026-10-08), so nothing is enabled."""
+    """More than OUTSIDE_OK_RAD outside: clamping would be a jump, so nothing is enabled."""
 
     r = Rig()
     r.measured["FR_calf_joint"] = SLOTS["FR_calf_joint"]["limits"][0] - 0.2
@@ -259,7 +259,7 @@ def test_send_needs_every_member_holding():
 
 # ---- Esc / F12 / stops ------------------------------------------------------------------------------------
 def test_esc_returns_every_member_to_urdf_zero_at_most_10_deg_s_and_keeps_holding():
-    # operator 2026-10-14 decision 1 (pose): Esc ramps the members to q = 0, synchronized, each <= 10 deg/s (and its
+    # pose mode: Esc ramps the members to q = 0, synchronized, each <= 10 deg/s (and its
     # max_velocity), then holds there; no Disable
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
@@ -288,8 +288,8 @@ def test_f12_estop_then_disable_every_joint():
 
 
 def test_stale_status_while_holding_sends_nothing_and_the_restored_link_returns_to_zero():
-    """Link loss (operator 2026-10-13, as live mode): no Disable, no targets. The ramp freezes at the last command during
-    the loss; when the link is back the members return to URDF 0 by themselves (operator 2026-10-14, decision 4)."""
+    """Link loss (as in live mode): no Disable, no targets. The ramp freezes at the last command during
+    the loss; when the link is back the members return to URDF 0 by themselves."""
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(3)
@@ -360,7 +360,7 @@ def test_release_is_resent_until_the_driver_confirms_requested_enable_false():
 
 
 def test_feedback_loss_on_one_member_holds_every_member_in_place_and_sends_no_disable():
-    # operator 2026-10-14 decision 5 (pose): nothing is released; the members stop where they are
+    # pose mode, feedback loss: nothing is released; the members stop where they are
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(3)
@@ -399,7 +399,7 @@ def test_enable_refusal_zeroes_the_others_and_disables_neither_the_refused_one()
     r.waiting.clear()
     cb1(True, "Enable requested")                                            # FR_calf holds
     cb2(False, "motor slot is disabled in config")                           # RR_hip refused by the driver
-    # operator 2026-10-14 decision 3 (pose): the refused member is cancelled (a driver refusal: no Disable); the member
+    # pose mode: the refused member is cancelled (a driver refusal: no Disable); the member
     # already holding returns to URDF 0
     assert r.c.active and r.c.held == ("FR_calf_joint",) and r.c.zeroing
     assert not any(on is False for _, on in r.enables)
@@ -506,7 +506,7 @@ def test_pose_file_checks(tmp_path, urdf):
         load_pose(tmp_path / "broken.json", urdf, RANGES)
 
 
-# ---- reviewer round 1 (2026-10-03) ------------------------------------------------------------------------
+# ---- regression checks ------------------------------------------------------------------------------------
 def test_unconfirmed_mapping_is_preview_only():
     d = dict(SLOTS["FR_calf_joint"], mapped=False)
     assert why_not_member(motor("FR_calf_joint", d, -0.4)) == "對應未確認"
@@ -639,7 +639,7 @@ def test_mock_frame_still_converts_once():
     assert to_q(mv, to_p(mv, 0.2)) == pytest.approx(0.2)
 
 
-# ---- review 2026-10-14 C: link loss cancels only the pending member ---------------------------------------
+# ---- link loss cancels only the pending member ---------------------------------------
 @pytest.mark.parametrize("ok", [True, False])
 def test_link_loss_reply_of_a_pending_member_cancels_only_that_member(ok):
     r = Rig(auto=False)
@@ -669,7 +669,7 @@ def test_link_loss_enable_timeout_cancels_only_the_pending_member():
 
 
 def test_link_loss_cancel_shrinks_members_so_a_new_pose_is_accepted_after_reconnect():
-    # coordinator 2026-10-14 (decision 4, pose mode): after the cancel the held member takes a new pose on reconnect
+    # pose mode: after the cancel the held member takes a new pose on reconnect
     r = Rig(auto=False)
     r.c.enter()
     assert r.c.confirm_enable() is None
@@ -710,7 +710,7 @@ def test_link_loss_cancels_the_whole_round_not_only_the_replying_member():
 
 
 def test_link_loss_cancels_the_pending_round_at_the_transition_and_a_late_success_is_revoked():
-    # reviewer 2026-10-14 item 1 (pose): cancelled at the link-loss transition; the late success is revoked, never held
+    # pose mode: cancelled at the link-loss transition; the late success is revoked, never held
     r = Rig(auto=False)
     r.c.enter()
     assert r.c.confirm_enable() is None
@@ -729,7 +729,7 @@ def test_link_loss_cancels_the_pending_round_at_the_transition_and_a_late_succes
 
 
 def test_link_loss_hold_failure_stops_only_that_joint_and_the_next_pose_restarts_it():
-    # reviewer 2026-10-14 item 3 (pose): a /motor/set_command failure during the link loss releases nothing
+    # pose mode: a /motor/set_command failure during the link loss releases nothing
     r = Rig(auto=False)
     r.c.enter()
     assert r.c.confirm_enable() is None
@@ -758,7 +758,7 @@ def test_link_loss_hold_failure_stops_only_that_joint_and_the_next_pose_restarts
 
 
 def test_a_hold_failure_seen_stale_freezes_the_ramp_even_if_the_next_tick_is_fresh():
-    # reviewer 2026-10-14 round 2: the reply callback sees stale status, the next tick already fresh; the ramp must not
+    # the reply callback sees stale status, the next tick already fresh; the ramp must not
     # run on for the stopped joint, or the next send_pose would start from a p_cmd the driver never reached (a jump)
     r = Rig()
     r.c.enter()
@@ -777,7 +777,7 @@ def test_a_hold_failure_seen_stale_freezes_the_ramp_even_if_the_next_tick_is_fre
 
 # ---- return to URDF 0 (2026-10-14, pose mode) -------------------------------------------------------------------
 def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice(monkeypatch):
-    # decision 2 (pose): URDF 0 (raw -0.40) lies 1.1 deg below the range: nearest limit + notice
+    # pose mode: URDF 0 (raw -0.40) lies 1.1 deg below the range: nearest limit + notice
     monkeypatch.setitem(SLOTS["FR_calf_joint"], "limits", (-0.38, 0.29, 1.0))
     r = Rig().hold_all()
     r.step(3)
@@ -788,7 +788,7 @@ def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice(monkey
 
 
 def test_a_new_pose_interrupts_the_return_to_zero():
-    # decision 6 (pose)
+    # pose mode: a new pose interrupts the return to zero
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(3)
@@ -801,7 +801,7 @@ def test_a_new_pose_interrupts_the_return_to_zero():
 
 
 def test_zero_left_lists_the_members_until_each_is_within_one_degree_of_zero():
-    # decision 8 (pose): what the window close waits for (the rig starts the members AT their zero: move them first)
+    # pose mode: what the window close waits for (the rig starts the members AT their zero: move them first)
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(30)                # RR_hip is only 10 deg from its zero: let it move well away
@@ -812,7 +812,7 @@ def test_zero_left_lists_the_members_until_each_is_within_one_degree_of_zero():
 
 
 def test_gui_stale_holds_in_place_and_returns_to_zero_when_the_gui_recovers():
-    # decision 3 (pose): GUI hung = hold in place, no Disable; recovery = return to URDF 0
+    # pose mode: GUI hung = hold in place, no Disable; recovery = return to URDF 0
     r = Rig().hold_all()
     r.c.gui_heartbeat = r.clock.t
     for _ in range(25):                    # 1.25 s without a Qt refresh
@@ -831,9 +831,9 @@ def test_gui_stale_holds_in_place_and_returns_to_zero_when_the_gui_recovers():
     assert not any(on is False for _, on in r.enables)
 
 
-# ---- reviewer 2026-10-14 round 1: window close while an Enable is still pending -----------------------------------
+# ---- window close while an Enable is still pending -----------------------------------
 def test_close_while_an_enable_is_pending_cancels_it_with_a_disable():
-    # reviewer 2026-10-14 item 1 (pose): MainWindow.closeEvent calls zero_all. With no member holding yet, an Enable still
+    # pose mode: MainWindow.closeEvent calls zero_all. With no member holding yet, an Enable still
     # unanswered must be cancelled with a Disable there and a late success revoked; otherwise the window closes while the
     # driver keeps a member enabled that nobody releases
     r = Rig(auto=False)

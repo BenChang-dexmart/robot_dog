@@ -1,6 +1,6 @@
 """Offline: Enable leaves an active safe poll running, and an enabled but idle motor keeps its feedback alive.
 
-Option A1 (2026-09-30) had ``enable_motor`` stop the FD-only safe poll; since 2026-10-06 the
+An earlier version had ``enable_motor`` stop the FD-only safe poll; since 2026-10-06 the
 poll keeps running and skips enabled motors (tests/test_safe_poll_with_enabled.py). ``enable_motor`` checks
 feedback freshness and sends FC under one lock. While a motor is enabled with no staged command, the
 scheduler re-sends FC (never a MIT control frame) at no more than ``keepalive_hz`` once the feedback is
