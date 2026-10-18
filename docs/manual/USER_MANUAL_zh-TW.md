@@ -36,7 +36,7 @@
 | `*.MANIFEST.txt` | 安裝包內全部套件與版本（也可以用 `bash dexmart-*.run --list` 列出）。主要套件見報告《軟體套件清單與系統架構說明》 | 參考用 |
 | `*.run.sha256` | 檢查檔案有沒有損壞：`sha256sum -c <檔名>.run.sha256` | 參考用 |
 | `VERIFICATION_zh-TW.txt` | 本版安裝包交付前的驗證結果（實機、離線分開列） | 參考用 |
-| 本說明書 | 交付資料夾 `1_四足控制軟體/manual/`。用本交付資料夾的安裝包安裝後，`~/robot_dog/docs/manual/` 內的版本與它相同。2026-10-18 之前安裝的電腦與 IPC（包括交付時的 IPC）上是舊版說明書：其中「交付時為 `FD_ONLY`」等送訊模式的敘述不正確，交付的 IPC 是 `MOTION`。內容不同時以交付資料夾為準 | 參考用 |
+| 本說明書 | 交付資料夾 `1_四足控制軟體/manual/`。用本交付資料夾的安裝包安裝後，`~/robot_dog/docs/manual/` 內的版本與它相同 | 參考用 |
 | 維修用工具 | 舊版 ROS GUI（`can_control/ros2/gui.py`）、`can_control/mit_panel.py`、`can_control/node6_cli.py`。**一般操作只用新 GUI**；這些只給維修人員排查用，不在本說明書的操作步驟內。與送訊模式的關係見第 6 節最後 | 安裝包內（`~/robot_dog/can_control/`） |
 | Dexmart HMI（mit_hmi） | 直接連接馬達驅動器的維修工具：讀寫驅動器參數、修改馬達 ID、清除驅動器故障。用法見 4.7 節與 `2_馬達工具_mit_hmi/README.md` | 交付資料夾 `2_馬達工具_mit_hmi/`，在 Linux 或 Windows 電腦上執行 |
 
@@ -292,7 +292,7 @@ grep -m1 'version:' ~/robot_dog/INSTALL_REPORT.txt
 - 交付時的 IPC 顯示 `itri-delivery-20261014-32-gfd0c885-20261016`。
 - 用本交付資料夾的 IPC 安裝包重新安裝後，顯示的是交付資料夾中安裝包檔名裡的版本（`dexmart-ipc-<版本>.run` 的 `<版本>`）。
 
-交付的 IPC 已裝好並設定好，可以直接使用。本交付資料夾的安裝包與 IPC 上的版本相比，只改了文件、註解、GUI 文字等不影響行為的部分（完整清單見交付資料夾 `VERIFICATION_zh-TW.txt` 的「版本說明」）；driver 與 GUI 的行為相同，內含的系統與 Python 套件也相同，所以不一定要重新安裝。本版 IPC 安裝包沒有在任何機器上安裝過（未在實機驗證，`VERIFICATION_zh-TW.txt` 第 7 節）。不重新安裝時，IPC 上 `~/robot_dog/docs/manual/` 是舊版說明書（第 2 節表格「本說明書」）。
+交付的 IPC 已裝好並設定好，可以直接使用。本交付資料夾的安裝包與 IPC 上的版本相比，只改了文件、註解、GUI 文字等不影響行為的部分（完整清單見交付資料夾 `VERIFICATION_zh-TW.txt` 的「版本說明」）；driver 與 GUI 的行為相同，內含的系統與 Python 套件也相同，所以不一定要重新安裝。本版 IPC 安裝包沒有在任何機器上安裝過（未在實機驗證，`VERIFICATION_zh-TW.txt` 第 7 節）。說明書請看交付資料夾 `1_四足控制軟體/manual/`。
 
 第一次使用前，照《環境設定總表》（`ENVIRONMENT_zh-TW.md`）第 5 節確認：兩塊 USB2CAN 轉接板都插在集線器的 1、2 孔，`ls -l /dev/dexmart_usb2can*` 兩個裝置都在，四個服務都是 `active`。交付前轉接板曾拔下來接到其他電腦，之後是否接回、服務是否重啟沒有紀錄。
 

@@ -48,6 +48,3 @@
 
 操作方式見交付資料夾的 1_四足控制軟體/manual/USER_MANUAL_zh-TW.md；用這個安裝包
 安裝後，Ubuntu 裡的 ~/robot_dog/docs/manual/ 內是同一份。
-2026-10-18 之前安裝的 IPC（包括交付時的 IPC）上，~/robot_dog/docs/manual/ 是舊版
-說明書：其中送訊模式的敘述（交付時為 FD_ONLY）不正確，交付的 IPC 是 MOTION（可以
-送出力命令）。以交付資料夾的說明書為準。
