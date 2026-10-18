@@ -360,7 +360,8 @@ def test_release_is_resent_until_the_driver_confirms_requested_enable_false():
 
 
 def test_feedback_loss_on_one_member_holds_every_member_in_place_and_sends_no_disable():
-    # pose mode, feedback loss: nothing is released; the members stop where they are
+    # pose mode, feedback loss with a fake driver that keeps accepting: the GUI sends no Disable; the members stop
+    # where they are (the real driver drops the lost member itself, see PoseController._hold_stopped)
     r = Rig().hold_all()
     assert r.c.send_pose(targets()) is None
     r.step(3)
@@ -369,7 +370,8 @@ def test_feedback_loss_on_one_member_holds_every_member_in_place_and_sends_no_di
     r.step(10)
     assert r.c.p_cmd == before and set(r.c.held) == set(MEMBERS)
     assert not any(on is False for _, on in r.enables)
-    assert "feedback_lost" in [e["event"] for e in r.events]
+    lost_msg = next(e["message"] for e in r.events if e["event"] == "feedback_lost")
+    assert "GUI 沒有送放掉" in lost_msg and "會被 driver 放掉力矩" in lost_msg
 
 
 def test_rejection_releases_all_with_disable_and_keeps_the_text():

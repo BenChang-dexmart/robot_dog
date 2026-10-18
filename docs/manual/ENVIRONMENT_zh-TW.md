@@ -35,7 +35,7 @@
 | `DEXMART_ROOT` | `/home/aaeon/robot_dog` | 軟體位置 |
 | `ROS_SETUP` | `/opt/ros/humble/setup.bash` | ROS 2 的環境檔 |
 
-改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`；改的是 `IMU_CAN_*` 時用 `sudo systemctl restart dexmart-can dexmart-robot`（各種設定怎麼生效見 `USER_MANUAL_zh-TW.md` 4.3 節）。重啟 driver 不保證放掉力矩（CiA402 模式只對它啟用過的驅動器送一次 Disable Voltage，不等回覆、不重送；MIT 模式送 FD；見《安裝與操作說明書》第 8 節第 2 點）：重啟前先把腿支撐好，在 GUI 按住 1 秒「放掉力矩」並確認 `/diagnostics` 的 `armed_ids` 是 `none`（見《安裝與操作說明書》第 6 節第 0 步），或按實體急停。
+改完 `robot.env` 要重啟 driver：`sudo systemctl restart dexmart-robot`；改的是 `IMU_CAN_*` 時用 `sudo systemctl restart dexmart-can dexmart-robot`（各種設定怎麼生效見 `USER_MANUAL_zh-TW.md` 4.3 節）。重啟 driver 不保證放掉力矩（CiA402 模式只對它啟用過的驅動器送一次 Disable Voltage，不等回覆、不重送；MIT 模式送 FD；見《安裝與操作說明書》第 8 節第 2 點）：重啟前先把腿支撐好，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認，或按實體急停。
 
 **轉接板與腿的對應：**
 
@@ -54,7 +54,7 @@
 | `ROS_DOMAIN_ID` | `78` | 啟動指令的第一個參數，例如 `dexmart_gui.sh 78` |
 | 搜尋範圍 | `SUBNET` | 啟動程式內建，不用設 |
 
-電腦上的 ROS 2 版本可以和 IPC 不同：26.04（Lyrical）的電腦連 Humble 的 IPC 在實機上測過（較早的建置）：topic 與 service 正常，GUI 只用這兩種；但從 Lyrical 電腦執行 `ros2 node list`、`ros2 param get` 看不到 IPC 的節點（回覆 `Node not found`；《安裝與操作說明書》4.2 節），原因未確認。24.04（Jazzy）未測試。電腦不接任何 CAN 轉接頭。
+電腦上的 ROS 2 版本可以和 IPC 不同：26.04（Lyrical）的電腦連 Humble 的 IPC 在實機上測過（較早的建置）：topic 與 service 正常，GUI 只用這兩種；但從 Lyrical 電腦執行 `ros2 node list`、`ros2 param get` 看不到 IPC 的節點（回覆 `Node not found`），IPC 的 driver log 會出現 `sequence size exceeds remaining buffer`，原因都未確認，topic 與 service 仍正常（《安裝與操作說明書》4.2 節）。24.04（Jazzy）未測試。電腦不接任何 CAN 轉接頭。
 
 ## 3. 網路
 
@@ -82,7 +82,7 @@ IPC 連 Wi-Fi 的步驟見《安裝與操作說明書》（`USER_MANUAL_zh-TW.md
 | 在全新的 IPC 上安裝 | `robot.env` 是預設值（`can_motor`、`can_imu`），要照第 1 節的表改成 `vcan` 那一組。udev 規則已含兩塊轉接板的序號，只有換了轉接板才要改 |
 | 換一台電腦 | 在新電腦上執行電腦安裝包即可，不用改 IPC |
 
-表中的重啟 driver 不保證放掉力矩（見《安裝與操作說明書》第 8 節第 2 點）：重啟前先把腿支撐好，在 GUI 按住 1 秒「放掉力矩」並確認 `/diagnostics` 的 `armed_ids` 是 `none`（見《安裝與操作說明書》第 6 節第 0 步），或按實體急停。電腦看不到 driver 時 GUI 的「放掉力矩」送不到，改按實體急停。
+表中的重啟 driver 不保證放掉力矩（見《安裝與操作說明書》第 8 節第 2 點）：重啟前先把腿支撐好，依《安裝與操作說明書》第 6 節第 0 步放掉力矩並確認，或按實體急停。電腦看不到 driver 時 GUI 的「放掉力矩」送不到，改按實體急停。
 
 ## 5. 快速檢查
 

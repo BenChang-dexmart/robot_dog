@@ -202,7 +202,8 @@ def test_two_commissioned_joints_hold_together_and_move_independently():
 
 
 def test_feedback_loss_of_one_joint_holds_every_joint_in_place_with_a_notice_and_no_disable():
-    # feedback loss: nothing is released; the lost joint keeps its last command, the others stop too
+    # feedback loss with a fake driver that keeps the joint enabled: the GUI sends no Disable; the lost joint keeps its
+    # last command, the others stop too (the real driver drops the lost joint itself, see LiveController._hold_stopped)
     r = Rig(members=True).live_and_hold()
     r.c.confirm_enable(H)
     r.step(3)
@@ -214,7 +215,8 @@ def test_feedback_loss_of_one_joint_holds_every_joint_in_place_with_a_notice_and
     assert r.c.held == (J, H) and r.c.feedback_lost == (J,)
     assert {j: r.c.joint(j).p_cmd for j in (J, H)} == before
     assert not any(on is False for _, on in r.enables)
-    assert "feedback_lost" in [e["event"] for e in r.events]
+    lost_msg = next(e["message"] for e in r.events if e["event"] == "feedback_lost")
+    assert "GUI 沒有送放掉" in lost_msg and "會被 driver 放掉力矩" in lost_msg
 
 
 def test_rejected_command_of_one_joint_does_not_release_while_the_driver_holds_it():

@@ -17,14 +17,14 @@ LEGS = ("RR", "FR", "RL", "FL")
 @pytest.fixture(scope="module")
 def model() -> UrdfModel:
     # Missing assets are a failure, not a skip: the GUI cannot run without them.
-    assert URDF_PATH.exists(), "HMI assets missing: run python3 -m can_control.hmi.build_assets"
+    assert URDF_PATH.exists(), "HMI assets missing (they ship in can_control/hmi/assets/cra373; reinstall the package)"
     return UrdfModel()
 
 
 def test_every_mesh_asset_exists(model):
     missing = [str(model.mesh_path(link)) for link in model.link_order
                if model.mesh_path(link) is not None and not model.mesh_path(link).exists()]
-    assert not missing, f"run python3 -m can_control.hmi.build_assets; missing {missing}"
+    assert not missing, f"HMI meshes missing (they ship in can_control/hmi/assets/cra373; reinstall the package): {missing}"
 
 
 def test_inline_urdf_rpy_and_visual_checks(tmp_path):

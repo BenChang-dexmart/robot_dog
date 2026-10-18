@@ -136,7 +136,8 @@ def set_row(t: QTableWidget, r: int, values: list[str], stale: bool = False) -> 
 
 
 class GlobalKeys(QObject):
-    """Esc = release, F12 = software E-stop, for EVERY receiver: modal dialogs, open menus, popups, editors.
+    """Esc = return to URDF 0 (keeps holding, no Disable), F12 = software E-stop, for EVERY receiver: modal dialogs,
+    open menus, popups, editors.
 
     A QShortcut on the main window does not fire while a modal dialog blocks that window, and an open menu
     swallows Esc; an application event filter sees every key press first. Auto-repeat is ignored; the event
@@ -184,7 +185,9 @@ class TopBar(QFrame):
         self.stop = QPushButton("軟體急停　F12")
         self.stop.setProperty("kind", "danger")
         self.stop.setIcon(theme.icon("stop", T["on_solid"]))
-        self.stop.setToolTip("呼叫 /motor/e_stop。軟體急停不是實體急停；實體急停按鈕仍需在手邊。")
+        self.stop.setToolTip("呼叫 /motor/e_stop，接著對每個出力中的關節送 Disable：放掉力矩，承重的腿會掉"
+                             "（MIT 模式送 FD；CiA402 模式先 Quick stop，緊接著 Disable Voltage）。"
+                             "driver 鎖住，直到按住 1 秒「重設急停」。軟體急停不是實體急停；實體急停按鈕仍需在手邊。")
         self.stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         lay.addWidget(self.stop)
         lay.addWidget(label("非實體急停", "caption"))
@@ -415,7 +418,7 @@ class DegradedCard(QFrame):
 
 
 OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不送命令；要送命令先切到「即時」。\n"
-               "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
+               "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳；在限位外 3° 以內時先移到最近的限位）。\n"
                "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就停止："
                "失敗的那一顆不出力（Enable 逾時、傳輸失敗或回覆時條件已不成立才送 Disable），"
                "已出力的關節回零點並繼續出力（不放掉力矩）。\n"
@@ -435,9 +438,9 @@ def section_card() -> tuple[QFrame, QVBoxLayout]:
 
 class Inspector(QWidget):
     """Right panel on the pose page, kept narrow so the 3D view gets the room:
-    joint, one actual/target line with the slider, output block (hold-to-confirm, send, 放這顆, reasons, error).
+    joint, one actual/target line with the slider, output block (hold-to-confirm, send, 這顆回零點, reasons, error).
     Raw feedback values are on the 總表 page; command vs actual of the selected joint in 「曲線」 (a page change
-    releases every hold, so the table cannot show a live command echo)."""
+    ends live mode and returns every holding joint to URDF 0, so the table cannot show a live command echo)."""
 
     def __init__(self, joints: list[str], parent=None) -> None:
         super().__init__(parent)
@@ -499,7 +502,7 @@ class Inspector(QWidget):
         ol.addLayout(out_head)
         self.confirm = HoldButton("按住 1 秒：讓這顆出力")
         self.confirm.setMinimumHeight(38)
-        self.confirm.setToolTip("送 /motor/enable；成功後從目前位置開始 20 Hz 保持（不跳）")
+        self.confirm.setToolTip("送 /motor/enable；成功後從目前位置開始 20 Hz 保持（不跳；在限位外 3° 以內時先移到最近的限位）")
         ol.addWidget(self.confirm)
         self.confirm_leg = HoldButton("按住 1 秒：整腿出力")
         self.confirm_leg.setMinimumHeight(38)
@@ -549,7 +552,7 @@ class CurveDrawer(QFrame):
 
 # ---- pose mode -------------------------------------------------------------------------------------
 POSE_KEYS = "Esc＝回零點　F12＝放力（會倒）"   # always on screen (Esc returns to URDF 0, F12 releases torque)
-POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各自從目前位置開始 20 Hz 保持（不跳）。\n"
+POSE_HELP = ("按住 1 秒：對參與的關節送 /motor/enable，成功後各自從目前位置開始 20 Hz 保持（不跳；在限位外 3° 以內時先移到最近的限位）。\n"
              "送出姿勢：全部同時出發、同時到達；每顆每秒最多 min(15°, driver max_velocity)，目標夾進 driver 原始限位。\n"
              "拖移、載入姿勢、重置都只改預覽；只有「送出姿勢」會送命令。\n"
              "Esc＝回零點：每顆回到 URDF 0（每秒最多 10°）後保持，不送放掉。「放掉力矩」按住 1 秒＝每顆 Disable：放力，腿會掉。"
@@ -1970,7 +1973,7 @@ class MainWindow(QMainWindow):
 
     # ---- refresh (20 Hz, coalesced) ----------------------------------------------------------------
     def refresh(self) -> None:
-        self.controller.gui_heartbeat = self.controller.clock()   # the 20 Hz tick releases if this stops
+        self.controller.gui_heartbeat = self.controller.clock()   # if this stops, the 20 Hz tick freezes the holds (no Disable)
         self.pose.gui_heartbeat = self.pose.clock()
         now = self.now()
         self._refresh_top(now)
@@ -2079,8 +2082,12 @@ class MainWindow(QMainWindow):
             self.live_banner.msg.setText(f"放掉尚未確認：{'、'.join(slot_joint(j) for j in unconfirmed)}。"
                                          "driver 可能仍在出力，用實體急停")
         elif lost:
-            self.live_banner.msg.setText(f"回授中斷：{'、'.join(slot_joint(j) for j in lost)}。全部保持原位，沒有放掉；"
-                                         "回授回來後回零點中的關節接著回零點。放掉力矩請按住 1 秒「放掉力矩」")
+            # the driver drops the lost joint itself; its next refused /motor/set_command normally releases every hold
+            # (LiveController._hold_stopped / PoseController._hold_stopped)
+            self.live_banner.msg.setText(f"回授中斷：{'、'.join(slot_joint(j) for j in lost)}。GUI 沒有送放掉，其他關節保持原位；"
+                                         "回授中斷的關節會被 driver 放掉力矩（承重的腿會掉；停止命令送不到驅動器時是否仍出力 UNKNOWN，用實體急停）。"
+                                         "driver 拒絕這顆的下一個命令後，GUI 通常會對所有出力中的關節送放掉（其他承重的腿也會掉）。"
+                                         "放掉力矩請按住 1 秒「放掉力矩」")
         elif self.pose.link_lost:   # /motor_status stale: targets stop, the driver holds, the GUI sends no Disable
             self.live_banner.msg.setText("連線中斷：driver 保持原位，沒有送放掉。連線恢復後自動回零點；"
                                          "F12＝放力（送 Disable，連線中斷時可能送不到）。筆電連不上時用實體急停")

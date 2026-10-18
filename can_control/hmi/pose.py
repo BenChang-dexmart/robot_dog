@@ -480,10 +480,12 @@ class PoseController:
             lost = tuple(j for j in self.held if not (self.mv(j) is not None and self.mv(j).fresh))
             if lost != self._feedback_lost:
                 self._feedback_lost = lost
-                if lost:                                    # feedback loss: nothing is released, every member stays
+                if lost:   # feedback loss: the GUI sends no Disable; the driver releases the lost member itself, and the
+                    # next refused /motor/set_command of that member releases every member (_hold_stopped → release_all)
                     self._event("feedback_lost", joint=lost[0], origin="GUI", success=False,
                                 message=f"出力中的關節回授中斷：{'、'.join(slot_joint(j) for j in lost)}。"
-                                        "全部保持原位，沒有放掉；回授回來後接著回零點")
+                                        "GUI 沒有送放掉，其他關節保持原位；回授中斷的關節會被 driver 放掉力矩（承重的腿會掉）。"
+                                        "driver 拒絕這顆的下一個命令後，GUI 對所有參與的關節送放掉")
             frozen = bool(lost) or self._gui_frozen
             if frozen:                                      # the ramp stops; the members keep their last command
                 self._resume_zero = self._resume_zero or self.zeroing

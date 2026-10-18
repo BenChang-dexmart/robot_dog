@@ -21,7 +21,9 @@ Rules:
   (``link_lost``) and freezes each goal at the last commanded position; when the link is back the
   return to zero starts by itself (a driver restarted meanwhile reports requested_enable False or refuses the target:
   those joints are released with a Disable, see below);
-- a held joint whose own feedback is missing: nothing is released and every held joint stays in place (``feedback_lost``);
+- a held joint whose own feedback is missing (``feedback_lost``): the GUI sends no Disable and freezes every hold in
+  place, while the driver releases the lost joint itself (its feedback timeout); the next refused /motor/set_command
+  of that joint then normally releases every held joint (``_hold_stopped``, requested_enable False);
   a joint the driver itself drops (requested_enable False for 1 s) leaves its hold alone, the others keep holding;
 - a refused /motor/set_command does NOT release torque while the fresh /motor_status says requested_enable: the
   GUI falls back to the last accepted position and re-sends it; a second refusal within 1 s pauses the re-send
@@ -187,7 +189,7 @@ class LiveController:
         self._gen = 0                         # bumps on release/E-stop: late Enable replies are undone
         self.link_lost = False                # /motor_status stale while holding/live: targets stop, no Disable
         self._gui_frozen = False              # GUI heartbeat stale while holding: hold in place, return to zero on recovery
-        self._feedback_lost: tuple[str, ...] = ()   # held joints whose own feedback is missing: all hold in place
+        self._feedback_lost: tuple[str, ...] = ()   # held joints whose own feedback is missing: every hold freezes
         self._release_pending: dict[str, list[float]] = {}   # joint -> [first Disable time, last Disable sent]
         self._release_flagged: set[str] = set()              # pending joints already reported as unconfirmed
         self._enabled_at: dict[str, float] = {}              # joint -> clock of its last accepted Enable
@@ -640,10 +642,11 @@ class LiveController:
             lost = tuple(j for j in self._holds if not self._fresh(j))
             if lost != self._feedback_lost:
                 self._feedback_lost = lost
-                if lost:                                 # feedback loss: nothing is released, every held joint stays
+                if lost:   # feedback loss: the GUI sends no Disable; the driver releases the lost joint itself
                     self._event("feedback_lost", joint=lost[0], origin="GUI", success=False,
                                 message=f"出力中的關節回授中斷：{'、'.join(slot_joint(j) for j in lost)}。"
-                                        "全部保持原位，沒有放掉；回授回來後，回零點中的關節會接著回零點")
+                                        "GUI 沒有送放掉，其他關節保持原位；回授中斷的關節會被 driver 放掉力矩（承重的腿會掉）。"
+                                        "driver 拒絕這顆的下一個命令後，GUI 通常會對所有出力中的關節送放掉")
             frozen = bool(lost) or self._gui_frozen
             for joint, h in self._holds.items():
                 if h.paused:                             # refused twice: the driver holds; no re-send until a target
@@ -680,7 +683,8 @@ class LiveController:
                 del self._release_pending[joint]
                 self._release_flagged.discard(joint)
                 self._event("release_confirmed", joint=joint, origin="driver", success=True,
-                            message=f"driver 已接受放掉（停止命令是否已送出看 /diagnostics 的 armed_ids）：{slot_joint(joint)}")
+                            message=f"driver 已接受放掉（/diagnostics 的 armed_ids 不再列出這顆的 ID 時："
+                                    f"MIT 模式＝FD 已送出，CiA402 模式＝驅動器已確認關閉）：{slot_joint(joint)}")
                 continue
             if now - since > RELEASE_UNCONFIRMED_S and joint not in self._release_flagged:
                 self._release_flagged.add(joint)

@@ -710,8 +710,8 @@ class MainWindow(QMainWindow):
         self._refresh_selection()
 
     def release(self) -> None:
-        """Esc = release (global). Phase 1 holds nothing, so this does nothing; the phase-2 design stops the
-        20 Hz hold and sends Disable for every held joint. It never closes a dialog."""
+        """Esc (global). Phase 1 holds nothing, so this does nothing; in phase 2 (app.py on_esc) every holding joint
+        returns to URDF 0 and keeps holding; only 「放掉力矩」 and F12 send Disable. It never closes a dialog."""
 
     def software_estop(self) -> None:
         """F12. Phase 1: display only (MOCK); the live design calls /motor/e_stop."""
