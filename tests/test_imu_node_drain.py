@@ -51,7 +51,7 @@ def test_socketcan_frames_are_drained_by_a_slow_timer_not_a_2ms_poll(monkeypatch
     node = None
     try:
         node = imu_module.HI14ImuNode()
-        # 500 wake-ups/s of executor polling was ~0.7 of a core on an idle bus (HANDOFF section 4, 2026-09-30).
+        # 500 wake-ups/s of executor polling was ~0.7 of a core on an idle bus (measured 2026-09-30).
         assert node._poll_timer.timer_period_ns >= 5_000_000
         expected = {1: 1, 2: 1, 3: 1, 4: 1}
         deadline = time.monotonic() + 5.0
@@ -72,7 +72,7 @@ class IdleTransport(OneCycleTransport):
 
 @pytest.mark.parametrize("rate_hz, expected", [(50.0, 10), (100.0, 20), (200.0, 20)])
 def test_imu_publish_rate_parameter_decimates_the_tpdo4_stream(monkeypatch, rate_hz, expected):
-    """DRT2-11: /imu/data at imu_publish_rate_hz from a ~100 Hz TPDO stream; stamps stay the receive times."""
+    """/imu/data at imu_publish_rate_hz from a ~100 Hz TPDO stream; stamps stay the receive times."""
 
     monkeypatch.setattr(imu_module, "interface_exists", lambda channel: True)   # fake0 does not exist here
     monkeypatch.setattr(imu_module, "SocketCANTransport", IdleTransport)

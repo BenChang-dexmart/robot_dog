@@ -3,8 +3,8 @@
 No Qt, no ROS: send functions, event sink and clock are injected, like live.LiveController (the single-joint
 commit path, which stays unchanged). The 20 Hz re-send is a second CommandHold on the same send callbacks.
 
-Rules (operator decisions 2026-10-02, docs/design/2026-10-02_pose_mode_decisions.md):
-- MOCK source only (POSE_SOURCES) until Gate C2 "no FD for 19 s after the last MIT" is solved on the bench;
+Rules (2026-10-02):
+- MOCK source only (POSE_SOURCES) until the MIT-mode "no FD for 19 s after the last MIT" bench finding is solved;
   the ROS source opens only with the operator's explicit allow_ros (GUI flag --allow-pose-ros, default off) and
   then also needs the driver to report the motion policy with tx_authorized on every send and tick (the GUI never sets a TX policy);
   checked on every entry and send path, not only by the GUI button;
@@ -48,9 +48,10 @@ from .model import DriverStatus, MotorView, slot_joint, why_not_member   # noqa:
 POSE_SOURCES = ("MOCK",)    # always open; the real driver ("ROS") needs the operator's explicit --allow-pose-ros
 ROS_SOURCE = "ROS"
 MOTION_POLICY = "MOTION"   # the driver reports its policy verbatim; the GUI only reads it, never sets it
-GATE_REASON = ("姿勢模式只開放 MOCK：Gate C2「最後一個 MIT 之後 19 秒沒有 FD」還沒在實機解決；"
-               "ROS 要由操作員用 --allow-pose-ros 明確開啟")
-ROS_CAUTION = "ROS 實機・Gate C2 未解除：F12／Disable 可能不會立即放力，以實體急停為準"
+GATE_REASON = ("姿勢模式預設只開放模擬（MOCK）：未在實機驗證，MIT 模式曾觀察到停止命令（FD）延遲最多約 19 秒才送出，原因未查明。"
+               "連 driver 要在啟動 GUI 時加 --allow-pose-ros 明確開啟")
+ROS_CAUTION = ("實機・未驗證：F12／放掉力矩可能不會立即放力（MIT 模式曾延遲最多約 19 秒，原因未查明；CiA402 也未驗證），"
+               "以實體急停為準")
 NO_TX_REASON = "driver 的 TX policy 不是出力模式（MOTION）或沒有 TX 授權：不送命令"
 EDGE = 1e-6                 # inside the raw limits, as LiveController._set_goal
 
@@ -533,7 +534,7 @@ class PoseController:
             gui_side = reason == "service unavailable" or reason.startswith("send failed")   # CommandHold's own
             self._event("reply", joint=joint, service="/motor/set_command", success=False, message=reason,
                         origin="GUI" if gui_side else "driver")
-            if not self.status_fresh():   # link lost (operator decision 1): only this joint stops; the others keep holding
+            if not self.status_fresh():   # link lost (rule 1): only this joint stops; the others keep holding
                 self._freeze()            # the ramp must not run on past this joint while tick may already see fresh status
                 return                    # CommandHold already dropped this slot; the next send_pose restarts it
             self.release_all(f"{slot_name} 的保持停止：全部放力")
@@ -570,7 +571,7 @@ class PoseController:
                 self._disable(joint, reason)
 
     def estop(self) -> None:
-        """F12: software E-stop first, then a Disable per joint (the driver may not send FD, Gate C2)."""
+        """F12: software E-stop first, then a Disable per joint (the driver may not send FD, see GATE_REASON)."""
         with self._lock:
             joints = self._clear()
             self.last_release = "軟體急停（F12）"

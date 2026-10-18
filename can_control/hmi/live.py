@@ -3,7 +3,7 @@
 No Qt, no ROS: the caller injects the send functions, the event sink and the clock, so the safety rules are
 unit-tested (tests/test_hmi_live.py). The 20 Hz re-send is can_control.ros2.command_hold.CommandHold (reused).
 
-Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
+Rules:
 - preview edits never call anything here except through ``commit``/``commit_raw``/``confirm_enable``, which
   are only wired to explicit triggers;
 - a send needs: live mode, a /motor_status younger than STATUS_STALE_S, E-stop not latched, other holding joints
@@ -14,7 +14,7 @@ Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
   limits /motor_status reports by more than OUTSIDE_OK_RAD (the driver would refuse the first command and the
   joint would drop again); within it the first command is the nearest limit instead of the measured position;
 - only 「放掉力矩」 (``release_all``), 「放掉力矩」 of one joint (``release_joint``) and F12 (``estop``) send Disable to a
-  holding joint (Gate C2 saw no FD for 19 s after a hold release). Operator 2026-10-14: Esc, 「這顆回零點」 (``zero_joint``),
+  holding joint (a bench run in MIT mode once saw no FD for 19 s after a hold release, cause UNKNOWN). Operator 2026-10-14: Esc, 「這顆回零點」 (``zero_joint``),
   leaving live mode, page change, a refused/timed-out Enable and a frozen GUI RETURN every holding joint to URDF 0
   (``return_to_zero``, ``_zero_held``) at most RETURN_ZERO_RAD_S per joint, then hold there; a new target interrupts it;
 - a stale /motor_status (link loss) sends NO Disable and no targets: the driver holds the last position
@@ -25,7 +25,7 @@ Rules (design note docs/design/2026-10-01_hmi_phase2_note.md §3):
 - a refused /motor/set_command does NOT release torque while the fresh /motor_status says requested_enable: the
   GUI falls back to the last accepted position and re-sends it; a second refusal within 1 s pauses the re-send
   (the driver holds by itself) until the next operator target. While the status is stale (link loss) a refused or
-  unavailable /motor/set_command only pauses that joint (operator decision 1, 2026-10-14). requested_enable False or a
+  unavailable /motor/set_command only pauses that joint (rule 1, 2026-10-14). requested_enable False or a
   service failure while the status is fresh still release every held joint (operator 2026-10-13, ``target_rejected``/``hold_paused``);
 - a held joint whose requested_enable stays False for more than 1 s is released on the GUI side (driver released it);
 - every Disable stays pending until a fresh /motor_status shows requested_enable False: it is re-sent every 0.5 s
@@ -734,7 +734,7 @@ class LiveController:
                     and mv.mode != DISABLED_MODE):
                 self._target_refused(joint, reason)           # the driver still enables it and has a staged command
                 return
-            if not self.status_fresh():   # link lost (operator decision 1): only this joint stops; the others keep holding
+            if not self.status_fresh():   # link lost (rule 1): only this joint stops; the others keep holding
                 if (h := self._holds.get(joint)) is not None:
                     h.paused = True       # CommandHold already dropped this slot; no re-send until the next target
                 return

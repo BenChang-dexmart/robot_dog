@@ -1,7 +1,7 @@
 # CRA-373 減面網格來源紀錄（自動產生，勿手改）
 
 - 產生：2026-10-01T15:12:24，`python -m can_control.hmi.build_assets`，VTK 9.5.2
-- 來源（唯讀，repo 外）：`/home/ben.chang@dexmart.local/桌面/Dexmart/tech file/機器狗/中狗/02_URDF_模擬/CRA373_isaacsim`
+- 來源（唯讀，repo 外）：Dexmart 內部 CRA373 Isaac Sim 模型資料夾（`CRA373_isaacsim`，未隨附）
 - `cra373.urdf`：逐 byte 複製，SHA-256 `e24b80bbb38b8343bd14536a3b628ff20fb272b60a16999a7d9cd5004e175f38`（複製後重算相同）
 - 方法：`vtkSTLReader`（合併重合點）→ `vtkQuadricDecimation`（`VolumePreservationOn`，`TargetReduction = 1 - 目標/原始`）→ `vtkSTLWriter` 二進位。腳掌不減面。
 - 目標三角形數：{'base_link': 20000, 'hip': 4000, 'thigh': 4500, 'calf': 2000, 'foot': 0}

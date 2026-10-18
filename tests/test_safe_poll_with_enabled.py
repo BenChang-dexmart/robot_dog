@@ -1,7 +1,7 @@
 """Offline: the FD-only safe poll keeps running for the motors that are NOT enabled (2026-10-06).
 
-Hardware run 2026-10-06 11:00-11:17 (docs/evidence/2026-10-06_ros_rr_multi_live_motion_110013_logs/): the first
-Enable stopped the safe poll (decision A1, 2026-09-30); the drives answer only when polled (P-34), so every other
+Hardware run 2026-10-06 11:00-11:17 (RR leg): the first
+Enable stopped the safe poll (decision A1, 2026-09-30); the drives answer only when polled, so every other
 joint went stale after 0.35 s and its Enable was refused "motor is offline; fresh feedback is required". The fake
 drive below answers ONLY a frame addressed to it, like the real one; the older fakes kept feedback fresh forever,
 which is why the multi-joint live mode passed offline and failed on the bench.
@@ -159,7 +159,7 @@ def test_poll_still_releases_an_armed_motor_whose_enable_flag_was_cleared():
     w = World()
     w.poll_cycles(1)
     w.rt.enable_motor("RR_hip")
-    w.rt.manager.records[1].state.requested_enable = False   # cleared without FD (Gate C2 path)
+    w.rt.manager.records[1].state.requested_enable = False   # cleared without FD (armed-without-requested_enable path)
     w.bus.sent.clear()
     w.poll_cycles(1)
     assert w.fd_to(1) == 1                          # not skipped: this FD is the owed release

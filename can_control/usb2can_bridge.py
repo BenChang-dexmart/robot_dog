@@ -37,7 +37,7 @@ adapter channel X (the default TPDO1-4 COB-IDs, the same test as mit_hmi ``_is_t
 Pre-operational on channel X itself, not via the vcan: NMT command 0x80 with node ID 0, which addresses every node on
 that channel.  The first TPDO sends at once, then at most once per PREOP_GAP_S (1 s) per channel.  Nothing is sent at
 start-up.  Each queued send is logged at INFO with its channel.  Why: a CiA402 drive streams TPDO1 every 10 ms and the
-adapter drops one of two near-simultaneous frames (docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md).  UNVERIFIED on
+adapter drops one of two near-simultaneous frames (measured on hardware 2026-10-15).  UNVERIFIED on
 hardware: the broadcast reaches every drive on that channel, MIT-mode drives included; its effect on MIT, FC and FD
 frames is UNKNOWN.
 

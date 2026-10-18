@@ -203,7 +203,7 @@ class MotorDriverNode(Node):
         if backend == "socketcan":
             if not interface and not buses:
                 raise ValueError("motor_can_interface must be explicitly configured for socketcan backend")
-            # The PreToolUse guard checks the stamp only for launches Claude types; the driver checks it too so a
+            # The driver checks the fence stamp itself, so a
             # launch from any terminal cannot put changed TX-path code on a real bus without the fence tests.
             stamp_ok, stamp_detail = stamp_status()
             if not stamp_ok:
@@ -681,7 +681,7 @@ class MotorDriverNode(Node):
         self.motor_status_pub.publish(status_array)
 
     def _feedback_stamp(self, names, snapshots):
-        """ROS time at which the newest published feedback frame was received (DRT2-12), not the publish time.
+        """ROS time at which the newest published feedback frame was received, not the publish time.
 
         The runtime keeps receive times on time.monotonic (its default clock); the age of the newest frame is
         subtracted from the ROS clock, the same clock the IMU node stamps its frames with on receive. Joints in

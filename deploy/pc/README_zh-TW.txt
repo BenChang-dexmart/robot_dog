@@ -38,4 +38,8 @@ DEXMART 操作介面：Linux 電腦安裝（Ubuntu）
 常見狀況
   - 操作介面開了但沒有資料：IPC 是否開機、電腦和 IPC 是否在同一個網路、
     兩邊的 ROS_DOMAIN_ID 是否相同（預設 78）。詳見說明書第 9 節。
-  - 說明書位置：~/robot_dog/docs/manual/USER_MANUAL_zh-TW.md
+  - 說明書：交付資料夾的 1_四足控制軟體/manual/USER_MANUAL_zh-TW.md；
+    用這個安裝包安裝後，~/robot_dog/docs/manual/ 內的是同一份。
+  - 2026-10-18 之前安裝的 IPC（包括交付時的 IPC）上，~/robot_dog/docs/manual/
+    是舊版說明書：其中送訊模式的敘述（交付時為 FD_ONLY）不正確，交付的 IPC
+    是 MOTION（可以送出力命令）。以交付資料夾的說明書為準。

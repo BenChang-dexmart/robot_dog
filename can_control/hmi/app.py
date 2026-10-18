@@ -6,7 +6,6 @@
 The window never sets a TX policy, never opens CAN, never starts a driver. Every Enable(true) and motor command
 goes through live.LiveController (one commit path). VTK is imported only inside build_views(): if 3D cannot be
 built the window still opens with the status bar, the software E-stop, release and every other page.
-Design: docs/design/2026-10-01_hmi_phase2_note.md (phase 1: docs/design/2026-10-01_hmi_design_note.md).
 """
 
 from __future__ import annotations
@@ -418,7 +417,7 @@ OUTPUT_HELP = ("預覽：拉桿、輸入、目標＝實際都只改預覽，不�
                "即時：每顆第一次出力前按住 1 秒（送 /motor/enable），成功後從目前位置開始 20 Hz 保持（不跳）。\n"
                "整腿出力：按住 1 秒，這條腿已標定的關節依 hip→thigh→calf 逐顆 Enable；先全部檢查，任一顆失敗就整腿放力。\n"
                "出力中：拖目標窗的這顆或按「送出目標」，馬達每秒最多 15° 跟上；放開滑鼠＝停在當下目標並繼續出力。\n"
-               "Esc 回零點：出力中的關節回到 URDF 0 後保持，不送放掉；放掉力矩請按住 1 秒「放掉力矩」（driver 送 FD，放力矩）。")
+               "Esc 回零點：出力中的關節回到 URDF 0 後保持，不送放掉；放掉力矩請按住 1 秒「放掉力矩」（MIT 模式送 FD，CiA402 模式送 Disable Voltage；承重的腿會掉）。")
 
 
 def section_card() -> tuple[QFrame, QVBoxLayout]:
@@ -515,7 +514,7 @@ class Inspector(QWidget):
         ol.addWidget(self.release_one)
         self.drop = HoldButton("按住 1 秒：放掉力矩", kind="danger")   # 「放掉力矩」: every holding joint, Disable each
         self.drop.setMinimumHeight(38)
-        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（driver 送 FD，放力矩；承重的腿會掉）")
+        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（MIT 模式 driver 送 FD，CiA402 模式送 Disable Voltage）。放掉力矩，承重的腿會掉")
         ol.addWidget(self.drop)
         self.reason = label("", "reason", wrap=True)
         ol.addWidget(self.reason)
@@ -559,7 +558,8 @@ def member_help(source_label: str, allow_ros: bool) -> str:
     elif allow_ros:
         cal = ROS_CAUTION + "。"
     else:
-        cal = "接 ROS 時姿勢模式要由操作員用 --allow-pose-ros 開啟（Gate C2 還沒在實機解決）。"
+        cal = ("接 IPC 上的 driver 時，姿勢模式預設關閉，要在啟動 GUI 時加 --allow-pose-ros 才開啟。姿勢模式沒有在實機驗證；"
+               "MIT 模式曾觀察到停止命令（FD）延遲最多約 19 秒才送出，原因未查明（UNKNOWN）。")
     return ("參與＝driver 回報 config 啟用、有安全限位、已標定（direction／zero_offset）。其他關節只預覽。\n"
             "實際＝標定後的 URDF 關節角；未標定的關節不顯示（原始值不是 URDF 角）。\n" + cal)
 
@@ -594,7 +594,7 @@ class PoseStrip(QFrame):
             lay.addWidget(warn)
         lay.addStretch(1)
         self.drop = HoldButton("按住 1 秒：放掉力矩", kind="danger")   # 「放掉力矩」: every member, Disable each
-        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（driver 送 FD，放力矩；承重的腿會掉）")
+        self.drop.setToolTip("放掉全部出力中的關節：每顆送 Disable（MIT 模式 driver 送 FD，CiA402 模式送 Disable Voltage）。放掉力矩，承重的腿會掉")
         lay.addWidget(self.drop)
         self.action = QPushButton("結束姿勢模式")
         self.action.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -782,7 +782,7 @@ class DiagPage(QWidget):
         bus, bl = card("匯流排")
         self.bus = kv_grid(["backend", "介面", "TX policy", "TX 授權", "operstate", "CAN 狀態", "bitrate", "RX／TX 頻率",
                             "RX／TX 總數", "bus_error_count", "RX／TX 錯誤", "RX／TX 丟棄"], bl)
-        bl.addWidget(label("計數器：driver 讀不到介面統計時也填 0；gs_usb 沒有 berr 計數（HANDOFF §2.7）。", "reason", wrap=True))
+        bl.addWidget(label("計數器：driver 讀不到介面統計時也填 0；部分介面（例如 gs_usb、虛擬 CAN vcan）不提供匯流排錯誤計數，顯示 0 不代表沒有錯誤。", "reason", wrap=True))
         row.addWidget(bus, 1)
         tim, tl = card("時序")
         self.timing = kv_grid(["/motor_status 間隔", "最後一筆", "時間戳差", "IMU 最後一筆", "命令實際重送率"], tl, cols=1)
@@ -795,10 +795,11 @@ class DiagPage(QWidget):
         row.addWidget(tim, 1)
         lay.addLayout(row)
         poll, pl = card("安全輪詢")
-        pl.addWidget(label("/motor/safe_feedback_poll：driver 以每顆 5 Hz 只送 FD 取得回授。FD 會放力矩，承重的腿會掉；"
-                           "先確認沒有馬達承重。出力中停用。", "secondary", wrap=True))
+        pl.addWidget(label("/motor/safe_feedback_poll：driver 以每顆 5 Hz 讀取沒有出力的馬達的回授。MIT 模式：送 FD（退出馬達模式），"
+                           "會放掉力矩，承重的腿會掉。CiA402 模式：只讀取狀態與位置（6041h／6064h），不放掉力矩。"
+                           "按之前先確認沒有馬達承重。出力中停用。CiA402 模式下 driver 回覆的英文原文仍寫 FD only，以這段說明為準。", "secondary", wrap=True))
         prow = QHBoxLayout()
-        self.poll_on = QPushButton("開始安全輪詢（送 FD）")
+        self.poll_on = QPushButton("開始安全輪詢")
         self.poll_off = QPushButton("停止安全輪詢")
         for btn in (self.poll_on, self.poll_off):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -983,7 +984,7 @@ class LogPage(QWidget):
         self.path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.path)
         lay.addWidget(label("每天一個 JSON Lines 檔；記進出即時、確認、enable／disable、送出目標、回覆（原文）、被拒、急停、釋放。"
-                            "不記每次 20 Hz 重送。不是證據：整理後由操作員新增到 docs/evidence/。", "reason", wrap=True))
+                            "不記每次 20 Hz 重送。日誌是操作紀錄，不是測試或驗收的證明。", "reason", wrap=True))
         self.table = table(["時間", "事件", "關節", "service", "結果", "來源", "訊息"])
         lay.addWidget(self.table, 1)
 
@@ -3004,7 +3005,7 @@ class MainWindow(QMainWindow):
         reasons = []
         if not fresh:
             reasons.append("沒有新鮮回授：「擷取站立姿勢」與「量方向」停用（不會用舊的回授）。靜止的馬達可能不回授："
-                           "先確認沒有馬達承重，再到診斷頁開安全輪詢（送 FD）。")
+                           "到診斷頁開安全輪詢（MIT 模式會放掉力矩，先確認沒有馬達承重）。")
         if not has_zero:
             reasons.append("「量方向」要先擷取站立姿勢；「儲存」要先有站立姿勢或行程。")
         p.reason.setText("\n".join(reasons))
@@ -3153,7 +3154,8 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--mock", action="store_true", help="simulated driver, no ROS (MOCK)")
     src.add_argument("--ros", action="store_true", help="client of the running driver (sourced workspace)")
     ap.add_argument("--allow-pose-ros", action="store_true",
-                    help="open pose mode to the real driver (needs --ros; Gate C2 is still unresolved, operator's call)")
+                    help="open pose mode to the real driver (needs --ros; NOT verified on hardware: a stop frame was once "
+                         "delayed up to ~19 s in MIT mode, cause unknown; keep the physical E-stop at hand)")
     ap.add_argument("--size", default="1366x768")
     ap.add_argument("--log-dir", type=Path, help="operation log folder (default ~/dexmart_hmi_logs)")
     args = ap.parse_args(argv)

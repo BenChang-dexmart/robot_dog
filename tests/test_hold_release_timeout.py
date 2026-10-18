@@ -10,7 +10,7 @@ Premise of the ``_armed`` hypothesis: after the hold is released the scheduler k
 phase sweep without the fix: 156/3600 missed FDs when it stops answering, 0/3600 when every MIT is answered).
 Hardware must show which one happens (candump: does 0x16 follow each of the last MITs?).
 
-2026-10-01 Gate C re-run (docs/evidence/2026-10-01_ros_gate_c2_120256_logs/ADDENDUM_2026-10-01_hold_release_gap.md):
+2026-10-01 MIT single-motor bench re-run (hardware, ID 6):
 the last MIT frame at 12:10:06.693 was followed by 19 s without any ID 6 TX until the shutdown FD. These tests
 replay that sequence with a fake transport and a simulated clock (mock/offline, not hardware).
 """

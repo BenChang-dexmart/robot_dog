@@ -1,4 +1,4 @@
-"""Three-capture calibration of one joint (operator decision 2026-10-14). No Qt, no ROS; nothing is sent.
+"""Three-capture calibration of one joint (2026-10-14). No Qt, no ROS; nothing is sent.
 
 The operator captures three raw positions of one joint, each on its own button (each repeatable alone):
 

@@ -8,5 +8,5 @@ setup(name=package_name, version="0.1.0", packages=[], data_files=[
     (os.path.join("share", package_name, "launch"), glob("launch/*.launch.py")),
     (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
 ], install_requires=["setuptools"], zip_safe=True, maintainer="Dexmart",
-maintainer_email="ben.chang@dexmart.local", description="Mock-first quadruped ROS 2 bringup",
-license="Proprietary")
+description="Mock-first quadruped ROS 2 bringup",
+license="MIT")

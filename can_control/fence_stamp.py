@@ -1,7 +1,7 @@
 """Fence stamp: a record that the offline TX-policy fence tests passed for the current TX-path code.
 
 ``tests/conftest.py`` writes the stamp after a fully passing pytest session that ran every test in
-``tests/test_tx_policy_fence.py``. The PreToolUse guard (``.claude/hooks/can_guard.py``) allows a socketcan motor
+``tests/test_tx_policy_fence.py``. The motor driver (``motor_node.py``) accepts a socketcan motor
 launch only while the stamp matches the current content of ``FENCE_FILES``, so a change to the TX path cannot
 reach a real CAN bus untested. Offline only: this module never opens a CAN interface.
 

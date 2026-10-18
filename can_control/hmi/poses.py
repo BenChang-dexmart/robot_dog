@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 POSES_DIR = REPO / "config" / "poses"
 FORMAT = "dexmart-pose/1"
 NOTE = ("PROVISIONAL：URDF 關節角（rad），URDF 是 CAD 模型、不是硬體真值；"
-        "標定是存檔當下的來源值，未經 Gate 驗證。")
+        "標定是存檔當下的來源值，未在實機驗證。")
 
 
 class PoseError(ValueError):

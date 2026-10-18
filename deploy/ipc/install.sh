@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the DRT2-13 autostart on the IPC. Run on the IPC as: sudo deploy/ipc/install.sh
+# Install the boot-time autostart on the IPC. Run on the IPC as: sudo deploy/ipc/install.sh
 # Undo: sudo systemctl disable --now dexmart-robot dexmart-can
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -2,7 +2,7 @@
 
 numpy + stdlib only (no VTK, no Qt) so it can be unit-tested offline.
 The URDF is a CAD/sim model, not hardware truth: its zero pose, axis signs and limits
-are CAD values (docs/design/ui_inputs.md section 3).
+are CAD values.
 """
 
 from __future__ import annotations

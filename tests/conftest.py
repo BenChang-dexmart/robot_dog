@@ -1,8 +1,8 @@
 """Test-session hook: write the TX fence stamp (can_control/fence_stamp.py).
 
 The stamp is written only when every test (every parameter too) in tests/test_tx_policy_fence.py ran and
-passed (none deselected, skipped or left out by a node id, no --collect-only) and the whole session passed. The PreToolUse
-guard reads it before it allows a socketcan motor launch.
+passed (none deselected, skipped or left out by a node id, no --collect-only) and the whole session passed. The motor
+driver reads it before it accepts a socketcan motor launch.
 """
 
 from __future__ import annotations

@@ -44,7 +44,7 @@ class HI14ImuNode(Node):
         self.declare_parameter("feedback_timeout_sec", 0.25)
         self.declare_parameter("mock_rate_hz", 100.0)
         self.declare_parameter("diagnostic_rate_hz", 2.0)
-        # /imu/data rate (DRT2-11; operator 2026-10-08: 50 Hz = the motor control loop). The HI14 sends TPDO4 at about
+        # /imu/data rate (2026-10-08: 50 Hz = the motor control loop). The HI14 sends TPDO4 at about
         # 100 Hz; a sample is published when at least 90 % of the period has passed since the last one, so 50 Hz takes
         # every second sample and a rate at or above the TPDO rate publishes every sample.
         self.declare_parameter("imu_publish_rate_hz", 50.0)

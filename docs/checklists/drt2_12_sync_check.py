@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DRT2-12 check: /imu/data and /joint_states share one clock and are stamped when the CAN frame arrives.
+"""Timestamp check: /imu/data and /joint_states share one clock and are stamped when the CAN frame arrives.
 
 Receive-only ROS 2 subscriber; it sends nothing on CAN and calls no service. Run it next to a running driver
 (same ROS_DOMAIN_ID), for example:

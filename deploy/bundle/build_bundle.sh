@@ -20,8 +20,8 @@ APT_PKGS="$(grep -v '^#' "$HERE/apt-$TARGET.txt" | tr '\n' ' ')"
 VERSION="$(git -C "$REPO" describe --always --dirty --abbrev=7)-$(date +%Y%m%d)"
 export LC_ALL=C
 # Source tree shipped in the customer bundle (step 3): code, tests, config, deploy and the operator manual only.
-# Internal docs, evidence, design notes and .claude/ stay out. A path missing from git is simply not matched.
-SHIPPED_PATHS=(can_control ros2_ws config deploy tests resource setup.py setup.cfg package.xml requirements.txt
+# Internal notes and tool settings stay out. A path missing from git is simply not matched.
+SHIPPED_PATHS=(can_control ros2_ws config deploy tests resource setup.py setup.cfg package.xml requirements.txt LICENSE
   docs/manual docs/checklists/hmi_clean.sh docs/checklists/drt2_12_sync_check.py)
 
 rm -rf "$PAY"
@@ -83,9 +83,10 @@ echo "== 4/5 manifest and checksums"
 cp "$HERE/install.sh" "$PAY/install.sh"
 {
   echo "# Dexmart offline bundle"
-  echo "target: $TARGET ($ARCH, Ubuntu 22.04 jammy, ROS 2 Humble); other Ubuntu versions: online mode, see install.sh --help"
+  if [ "$TARGET" = pc ]; then OTHER="other Ubuntu versions: online mode, see install.sh --help"; else OTHER="offline only, no other Ubuntu version"; fi
+  echo "target: $TARGET ($ARCH, Ubuntu 22.04 jammy, ROS 2 Humble); $OTHER"
   echo "version: $VERSION"
-  echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname)"
+  echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "apt_requested: $APT_PKGS"
   echo
   echo "## pip wheels"

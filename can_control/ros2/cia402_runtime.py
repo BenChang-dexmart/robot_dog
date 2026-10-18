@@ -3,7 +3,9 @@
 Same public API as ``MitMotorRuntime`` (duck typing: motor_node.py and multibus_runtime.py call the same methods),
 different wire protocol: PJI106/OMS2 drives with 01-11 = 5 (CIA402_CAN), node n = COB 0x600+n (request) and
 0x580+n (reply), expedited 8-byte SDO frames. ``MitMotorRuntime`` is not changed. Offline-tested with a fake
-transport only; nothing here is verified on the bench.
+transport. Bench use so far: one joint at a time (Enable, POSITION, Disable, E-stop) on 2026-10-16 with an earlier
+revision of this file; this revision only adds the back-off for silent idle slots. Several joints at once, joints
+under load, QUICK_STOP_GRACE_S and the single 0x00 sent at shutdown are UNVERIFIED.
 
 Safety rules:
 - Every frame goes through ``Cia402MotorRuntime._send_locked``, the TX fence (``frame_allowed``).
@@ -51,7 +53,7 @@ CW_SETPOINT_CLEAR = 0x2F   # bit 4 (new set-point) low, bit 5 (change immediatel
 CW_SETPOINT_NEW = 0x3F     # bit 4 new set-point, bit 5 change immediately, plus enable operation
 
 SW_FAULT = 1 << 3
-# CiA402 statusword states (mask, value, name): a copy of _STATES in mit_hmi/src/dexmart/cia402.py (§17.1.4.2)
+# CiA402 statusword states (mask, value, name): a copy of _STATES in the Dexmart HMI tool's cia402 module (§17.1.4.2)
 _STATES = (
     (0x4F, 0x00, "not_ready_to_switch_on"),
     (0x4F, 0x40, "switch_on_disabled"),
@@ -161,7 +163,8 @@ class Cia402MotorRuntime:
         tx_policy: str | None = None,
         keepalive_hz: float = 0.0,
         max_position_step_rad: float = math.radians(10.0),
-        inc_per_output_rev: float = 180000.0,   # UNVERIFIED: desk eyeball 2026-10-16 (45000 inc ~ 90 deg)
+        inc_per_output_rev: float = 180000.0,   # measured against MIT p (one bench motor 180030; 11 motors fit
+        # 90000 + p*180000/2pi within 0.016 rad); not measured under load
         sdo_timeout_s: float = 0.05,
         profile_velocity_inc_s: int = 1000,
         profile_accel_inc_s2: int = 2000,

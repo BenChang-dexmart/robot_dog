@@ -775,7 +775,7 @@ def test_a_hold_failure_seen_stale_freezes_the_ramp_even_if_the_next_tick_is_fre
     assert all(on is not False for _, on in r.enables)     # nothing released
 
 
-# ---- return to URDF 0 (operator decisions 2026-10-14, pose mode) -----------------------------------------------
+# ---- return to URDF 0 (2026-10-14, pose mode) -------------------------------------------------------------------
 def test_zero_outside_the_limits_stops_at_the_nearest_limit_with_a_notice(monkeypatch):
     # decision 2 (pose): URDF 0 (raw -0.40) lies 1.1 deg below the range: nearest limit + notice
     monkeypatch.setitem(SLOTS["FR_calf_joint"], "limits", (-0.38, 0.29, 1.0))

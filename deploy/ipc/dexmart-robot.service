@@ -15,7 +15,8 @@ EnvironmentFile=/etc/dexmart/robot.env
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=HOME=/home/aaeon
 ExecStart=/home/aaeon/robot_dog/deploy/ipc/start_robot.sh
-# SIGINT like Ctrl+C: the motor driver's shutdown path sends FD (unless RX_ONLY) before it exits.
+# SIGINT like Ctrl+C: the motor driver's shutdown path sends one stop frame before it exits (MIT: FD, unless RX_ONLY;
+# CiA402: controlword 0x00 to the drives it enabled, MOTION only). A crash, SIGKILL or power loss sends nothing.
 KillSignal=SIGINT
 TimeoutStopSec=15
 # always: a driver exit ends the launch with status 0 (launch Shutdown), which on-failure would not restart

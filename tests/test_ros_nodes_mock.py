@@ -268,7 +268,7 @@ def test_motor_diagnostics_level_follows_the_bus_state_on_a_real_backend(harness
 
 
 def test_bus_health_note_is_logged_only_when_it_changes(harness):
-    # The 0.5 s interface poll repeats the same finding; Gate A (2026-09-30) logged 105 identical WARN lines
+    # The 0.5 s interface poll repeats the same finding; the first RX-only hardware run (2026-09-30) logged 105 identical WARN lines
     # in 60 s under RX_ONLY. Only a change is worth a line.
     motor = harness.motor
     assert motor._note_bus_health("can9", "unhealthy: ERROR-PASSIVE") is True
@@ -307,7 +307,7 @@ def test_imu_rx_thread_failure_is_sticky_and_reported_as_error(harness, monkeypa
 
 
 def test_joint_states_stamp_is_the_feedback_receive_time(harness):
-    """DRT2-12: /joint_states carries the receive time of the newest feedback frame, not the publish time."""
+    """/joint_states carries the receive time of the newest feedback frame, not the publish time."""
     from types import SimpleNamespace
 
     record = lambda name, at: SimpleNamespace(config=SimpleNamespace(joint_name=name),   # noqa: E731

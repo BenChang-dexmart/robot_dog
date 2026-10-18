@@ -600,7 +600,7 @@ class MainWindow(QMainWindow):
         return None
 
     def preview_range(self, joint: str) -> tuple[float, float]:
-        """Every joint is draggable in preview within its URDF limits (operator decision 2026-10-01)."""
+        """Every joint is draggable in preview within its URDF limits (design choice 2026-10-01)."""
         j = self.model.joints[joint]
         return j.lower, j.upper
 

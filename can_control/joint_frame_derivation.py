@@ -30,16 +30,16 @@ from typing import Any
 
 CODE_SPAN = 65535
 
-# --- Inputs, each with its source (docs/evidence/, 2026-09-29; manual bench, not ROS 2) -------------
+# --- Inputs, each with its source (bench records 2026-09-29; manual bench, not ROS 2) --------------
 # Motors that answered the 2026-09-29 FD scan; 5/11/12 did not and the operator says fewer than 12
-# motors exist (docs/HANDOFF.md, 2026-09-29/30).
+# motors exist (2026-09-29/30).
 PRESENT_MOTOR_IDS = frozenset({1, 2, 3, 4, 6, 7, 8, 9, 10})
 JOINT_BY_ID = {
     1: "RR_hip", 2: "RR_thigh", 3: "RR_calf", 4: "FR_hip", 5: "FR_thigh", 6: "FR_calf",
     7: "RL_hip", 8: "RL_thigh", 9: "RL_calf", 10: "FL_hip", 11: "FL_thigh", 12: "FL_calf",
 }
 # Drive range +-p_max (rad). ID 6: preflight (07-23=32) and A_HMI export 2026-09-30. IDs 2/3/8/9: A_HMI
-# exports 2026-09-30 (docs/evidence/2026-09-30_A_HMI_param_comparison.md): thigh 2/8 have 07-23=0
+# exports 2026-09-30 (A_HMI parameter comparison): thigh 2/8 have 07-23=0
 # (protocol default 12.5), calf 3/9 have 07-23=32 (3.2). Hips (1/7/4/10) were never read (A_HMI UART is
 # inaccessible): ID 1 estimate, ID 7 assumed default, 4 and 10 unknown.
 P_MAX = {1: (12.5, "ESTIMATE"), 2: (12.5, "A_HMI_2026-09-30"), 3: (3.2, "A_HMI_2026-09-30"),
@@ -50,7 +50,7 @@ READ_BASES = frozenset({"PREFLIGHT", "A_HMI_2026-09-30"})
 # ID 3 calf: 46400 = extended end, 33283 = folded end (operator-stated mechanical limits, 1523 samples).
 ID3_EXTENDED_END_CODE = 46400
 # ID 6 calf: hand-scan raw p envelope, extended end = low p (p increases = flex), inner envelope
-# common to 5 scans (2026-09-29_id6_bench_joint_limits.md section 2).
+# common to 5 scans (ID 6 bench joint-limit record 2026-09-29, section 2).
 ID6_EXTENDED_END_RAD = -1.0627
 # Direction of p relative to the leg motion: ID 3 p+ = extend (oral), ID 6 p+ = flex (manual scan).
 CALF_DIRECTION_FACTS = {3: ("extend", "ORAL_OPERATOR"), 6: ("flex", "MANUAL_SCAN")}

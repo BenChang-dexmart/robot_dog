@@ -1,7 +1,7 @@
 """Offline: the TX policy fence (MitMotorRuntime._send_locked) and the safe launch defaults.
 
 Fake transport; no SocketCAN and no hardware. A fully passing session that runs every test here writes the fence
-stamp (can_control/fence_stamp.py) that the PreToolUse guard requires before a socketcan motor launch.
+stamp (can_control/fence_stamp.py) that the motor driver requires before a socketcan motor launch.
 """
 
 from __future__ import annotations

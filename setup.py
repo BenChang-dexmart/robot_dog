@@ -17,9 +17,8 @@ setup(
     install_requires=["setuptools", "python-can>=4.6,<5"],
     zip_safe=True,
     maintainer="Dexmart",
-    maintainer_email="ben.chang@dexmart.local",
     description="Raw MIT PJI106 and HI14 ROS 2 drivers with a commissioning GUI",
-    license="Proprietary",
+    license="MIT",
     entry_points={"console_scripts": [
         "dexmart_motor_driver = can_control.ros2.motor_node:main",
         "dexmart_imu_driver = can_control.ros2.imu_node:main",

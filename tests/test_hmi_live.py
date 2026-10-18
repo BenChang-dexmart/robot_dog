@@ -855,7 +855,7 @@ def test_refused_first_command_is_released_when_the_driver_never_staged_it():
     assert not any(e["event"] == "hold_paused" for e in r.events)
 
 
-# ---- return to URDF 0 (operator decisions 2026-10-14) ---------------------------------------------------------
+# ---- return to URDF 0 (2026-10-14) -----------------------------------------------------------------------------
 ZERO_RATE = math.radians(10.0)
 
 

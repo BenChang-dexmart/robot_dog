@@ -1,7 +1,7 @@
 """Offline tests for the pure Raw MIT codec (no CAN, no hardware).
 
 The 7F FF 81 F0 00 33 37 FF vector is the documented Motor 6 regression vector
-(p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0) from CLAUDE.md.
+(p=0, v=+1 rad/s, Kp=0, Kd=1, tau_ff=0) from the vendor MIT-mode document.
 """
 
 from __future__ import annotations

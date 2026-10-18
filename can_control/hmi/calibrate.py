@@ -31,7 +31,7 @@ WRAP_JUMP_RAD = math.pi  # a raw-p jump larger than this between samples cannot 
 SHORT_TRAVEL_RAD = math.radians(10)   # a sweep shorter than this was probably not a full sweep
 MARGIN_DEG = 5.0
 # Directions inferred for the RR leg from the 2026-10-01 FD_ONLY hand scans and the URDF axes
-# (docs/design/2026-10-02_urdf_limits_from_bench_proposal.md section 2). DERIVED_UNVERIFIED: the bench measures them.
+# (design note 2026-10-02 on URDF limits from the bench). DERIVED_UNVERIFIED: the bench measures them.
 DERIVED_DIRECTIONS = {"RR_hip": -1, "RR_thigh": 1, "RR_calf": 1}
 
 

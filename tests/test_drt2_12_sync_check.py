@@ -1,4 +1,4 @@
-"""Offline: the DRT2-12 report logic (docs/checklists/drt2_12_sync_check.py). Synthetic stamps, no ROS, no CAN."""
+"""Offline: the timestamp-check report logic (docs/checklists/drt2_12_sync_check.py). Synthetic stamps, no ROS, no CAN."""
 
 from __future__ import annotations
 

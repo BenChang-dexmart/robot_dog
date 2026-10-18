@@ -7,6 +7,11 @@
   3_start_gui_mock.bat     啟動操作介面（模擬機器狗，不需要 IPC）
   setup_windows.ps1        1_setup.bat 實際執行的內容
   dexmart-pc-<版本>.run    離線安裝包（套件都在裡面）
+  dexmart-pc-<版本>.run.sha256
+                           檔案檢查碼（選用；在 Ubuntu 裡執行
+                           sha256sum -c dexmart-pc-*.run.sha256）
+  1_setup.bat 執行後會在這個資料夾多一個 distro.txt（記錄使用的 Ubuntu 名稱，
+  2_start_gui.bat 會讀它），不要刪。
 
 需求
   - Windows 11 22H2 以上
@@ -41,4 +46,8 @@
   - 要還原 WSL 設定：刪掉 .wslconfig 裡的 networkingMode 那一行（或用 .bak-<時間> 的備份蓋回去），
     再執行 wsl --shutdown。
 
-操作方式見 Ubuntu 裡的 ~/robot_dog/docs/manual/USER_MANUAL_zh-TW.md。
+操作方式見交付資料夾的 1_四足控制軟體/manual/USER_MANUAL_zh-TW.md；用這個安裝包
+安裝後，Ubuntu 裡的 ~/robot_dog/docs/manual/ 內是同一份。
+2026-10-18 之前安裝的 IPC（包括交付時的 IPC）上，~/robot_dog/docs/manual/ 是舊版
+說明書：其中送訊模式的敘述（交付時為 FD_ONLY）不正確，交付的 IPC 是 MOTION（可以
+送出力命令）。以交付資料夾的說明書為準。

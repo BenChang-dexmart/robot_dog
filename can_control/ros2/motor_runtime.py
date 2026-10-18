@@ -780,14 +780,14 @@ class MitMotorRuntime:
         return sent
 
     def _keepalive_locked(self, record: MotorRecord, now: float) -> None:
-        """Enabled with no staged command: keep the feedback fresh (operator decision A1, 2026-09-30).
+        """Enabled with no staged command: keep the feedback fresh (option A1, 2026-09-30).
 
         Nothing is sent while the feedback is fresh. Once it is older than ``_KEEPALIVE_AFTER_S`` the
         documented Enter Motor Mode frame (FC) is re-sent at no more than ``keepalive_hz``; this path can
         build no other payload and only runs under the MOTION policy. Feedback older than
         ``feedback_timeout_s`` fails closed like a commanded motor: disable and best-effort FD. The drive's
         response to a repeated FC is UNVERIFIED on hardware (the vendor documents do not specify feedback
-        timing); a Gate C check must confirm it before this is relied on.
+        timing); a single-motor hardware test must confirm it before this is relied on.
         """
 
         state, config = record.state, record.config
@@ -935,7 +935,7 @@ class MitMotorRuntime:
                     record = self.manager.get_motor_by_id(motor_id)
                     # An enabled motor (or one with a staged command) is never polled: the FD would release it.
                     # It answers its own MIT/FC frames. A motor armed without requested_enable is polled: that FD
-                    # is the release the scheduler owes it anyway (Gate C2 path).
+                    # is the release the scheduler owes it anyway (armed-without-requested_enable path).
                     if record is None or not (record.state.requested_enable
                                               or record.command.mode is not ControlMode.DISABLED):
                         # The only payload this path can construct is FD.
@@ -1033,7 +1033,7 @@ class MitMotorRuntime:
     def _retry_pending_fd_locked(self, now: float) -> None:
         """Re-send an FD that failed to go out: the motor may still be in motor mode.
 
-        2026-10-01 Gate C: 19 s without any FD after the last MIT frame; the failure path used to count the
+        2026-10-01 MIT bench test: 19 s without any FD after the last MIT frame; the failure path used to count the
         error and give up, because ``requested_enable`` was already cleared. At most 10 Hz, only for motors
         that are not enabled again, and only the FD payload (the same ``_send_exit_locked`` path).
         """

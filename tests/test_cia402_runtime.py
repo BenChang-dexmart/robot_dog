@@ -195,7 +195,7 @@ def test_default_config_is_not_calibrated_for_cia402():
 
 
 def test_repo_motor_config_cia402_calibration_matches_the_2026_10_16_measurement():
-    # docs/evidence/2026-10-16_dog_{rear,front}_mit_p_vs_cia402_inc.md; operator: slot 4 (FR_hip) not set
+    # hardware reads 2026-10-16 (rear and front legs, MIT p vs 6064h); slot 4 (FR_hip) deliberately not set
     configs = load_motor_configs(ROOT / "config/motors.json")
     for c in configs:
         if c.motor_id in (1, 2, 3, 7, 8, 9, 10, 11, 12):

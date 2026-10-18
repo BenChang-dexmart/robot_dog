@@ -1,7 +1,7 @@
 """Offline: parse_interface_status against the real ``ip -json -details -statistics`` output of the bench adapter.
 
 Fixture ``tests/fixtures/can0_gs_usb_error_passive_2026-09-30.json`` was captured 2026-09-30 17:5x from ``can0``
-(gs_usb, ERROR-PASSIVE, 321 error-passive transitions, RX 509 / TX 252) after ROS Gate A. iproute2 reports the
+(gs_usb, ERROR-PASSIVE, 321 error-passive transitions, RX 509 / TX 252) after the first RX-only ROS run. iproute2 reports the
 CAN controller counters under ``linkinfo.info_xstats``; the parser used to look elsewhere and reported
 ``bus_error_count`` as unknown. No CAN I/O here.
 """

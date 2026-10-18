@@ -3,8 +3,8 @@
   <name>dexmart_bringup</name>
   <version>0.1.0</version>
   <description>Mock-first launch and ROS parameters for the DEXMART quadruped.</description>
-  <maintainer email="ben.chang@dexmart.local">Dexmart</maintainer>
-  <license>Proprietary</license>
+  <maintainer email="ben.chang@dexmart.com.tw">Dexmart</maintainer>
+  <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>

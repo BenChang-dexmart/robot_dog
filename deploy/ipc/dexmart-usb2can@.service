@@ -5,7 +5,8 @@ Description=DEXMART USB2CAN board %i: serial -> vcan%i1 / vcan%i2 bridge, TX ENA
 BindsTo=dev-dexmart_usb2can%i.device
 After=dev-dexmart_usb2can%i.device
 # ordering only: units stop in reverse start order, so at reboot/poweroff the bridge stops AFTER the ROS driver,
-# and the driver's shutdown FD (unless RX_ONLY) still reaches the adapter.
+# and the driver's shutdown stop frame still reaches the adapter (MIT: FD, unless RX_ONLY; CiA402: controlword 0x00,
+# MOTION only, sent once). This ordering is UNVERIFIED on hardware.
 Before=dexmart-robot.service
 
 [Service]

@@ -18,7 +18,8 @@
     # Largest move of one staged POSITION/RAW_MIT target (rad); a program client must ramp. Bench value, UNVERIFIED.
     max_position_step_rad: 0.1745
     # motor_protocol (cia402 by default, or mit) is set by the launch argument and is not repeated here: node-scoped
-    # YAML values override launch arguments. CiA402 SDO constants below; inc_per_output_rev is UNVERIFIED (desk eyeball).
+    # YAML values override launch arguments. CiA402 SDO constants below. cia402_inc_per_output_rev: 180000, from comparing
+    # MIT p with 6064h on 11 motors (bench motor: 180030); not measured under load or against an external angle reference.
     cia402_inc_per_output_rev: 180000.0
     cia402_sdo_timeout_sec: 0.05
     cia402_profile_velocity_inc_s: 5000
@@ -33,6 +34,6 @@
     frame_id: imu_link
     feedback_timeout_sec: 0.25
     mock_rate_hz: 100.0
-    # /imu/data rate (DRT2-11): 50 Hz = the motor control loop; TPDO4 arrives at about 100 Hz.
+    # /imu/data rate: 50 Hz = the motor control loop; TPDO4 arrives at about 100 Hz.
     imu_publish_rate_hz: 50.0
     diagnostic_rate_hz: 2.0

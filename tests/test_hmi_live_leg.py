@@ -1,6 +1,6 @@
 """Offline: 「整腿出力」 (one 1 s hold enables the whole leg) and the limit pre-check before any Enable (2026-10-06).
 
-Bench run 2026-10-06 (docs/evidence/2026-10-06_ros_rr_multi_live_motion_110013_logs/): enabling one joint at a time
+Bench run 2026-10-06 (hardware, RR leg): enabling one joint at a time
 left the others limp, and an Enable at a position outside the configured limits was accepted, then the first
 command was refused "position safety limit exceeded" and the joint dropped again. No Qt, no ROS, no CAN.
 Joint names and limits are test fixtures.

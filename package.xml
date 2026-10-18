@@ -3,8 +3,8 @@
   <name>can_control</name>
   <version>0.2.0</version>
   <description>Reusable Raw MIT, SocketCAN, HI14 and ROS 2 driver application.</description>
-  <maintainer email="ben.chang@dexmart.local">Dexmart</maintainer>
-  <license>Proprietary</license>
+  <maintainer email="ben.chang@dexmart.com.tw">Dexmart</maintainer>
+  <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <depend>rclpy</depend>
   <depend>std_msgs</depend>
