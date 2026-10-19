@@ -135,7 +135,8 @@ scripts/hmi_linux.sh --backend soulde_serial --channel /dev/serial/by-id/usb-SOU
 
 ### 2.3 程式與分支
 
-- 分支 `bench-2026-10-01`，領先 `origin` 數個只改文件的 commit（未 push）；沒有合進 `master`。交付 tag `itri-delivery-20261014` ＝ `7b14341`。
+- 分支 `bench-2026-10-01`，領先 `origin` 數個只改文件的 commit（未 push）；沒有合進 `master`。
+- **2026-10-19 更新：** 依操作員決定，`bench-2026-10-01` 到 `66f5801`（雙語 README）已 push 到 `origin/bench-2026-10-01` 與 `origin/master`（fast-forward）；上一行是之前的狀態。交付 tag `itri-delivery-20261014` ＝ `7b14341`。
 - 另一個 repo `~/桌面/Dexmart/mit_hmi`：`master`，`ade641c` 已 push。
 
 ### 2.4 第二台 IPC（`nvidia-desktop`，Orin NX）
