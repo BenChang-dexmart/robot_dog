@@ -14,7 +14,8 @@
 - motor_id 6 是桌上那顆（§6 的桌上 node 6），無機構限制、無連桿（操作員 2026-10-19）。依操作員決定，`motors_motor6.json` 已填 direction 1、zero_offset 0、`cia402_inc_at_mit_zero` 90000、`cia402_inc_sign` 1（實測 ≈90002／+1，`docs/evidence/2026-10-16_node6_mit_p_vs_cia402_inc.md`）。限位定為「測試當下位置 ±0.52 rad（±30°）」，要上機讀位置後才填，目前為 null，`mapping_confirmed` 仍為 false。
 - `UNVERIFIED`／`UNKNOWN`：teleop 從未接實機；cia402 實機追蹤誤差是否在 0.15 rad 領先量內；JOY_LOST 後恢復時 driver step 參考值（上次送出的目標）與回授差太大會拒絕命令；手把關機但接收器仍插著時 `joy_node` 回報最後值或中立值——若是最後值且搖桿正推著，目標會持續增加直到 driver 限位（操作員 10-19 決定：先上機實測再決定是否加 deadman 鍵）。
 - **motor 6 位置與限位（2026-10-19 約 13:41，硬體，`FD_ONLY`）：** SOULDE USB2CAN 序號 397E35543035 通道 1（bridge `--tx --no-auto-preop` 由操作員啟動，`vcan01`）；statusword 0x0140（switch_on_disabled）；6064h = 135189 inc，p = 1.5774 rad（讀三次相同）；`candump` 只見 SDO upload（0x40，6041h／6064h，另對 601–60C 無回應的 ID）。操作員把 `motors_motor6.json` FR_calf 限位填 1.0574／2.0974（p±0.52）並設 `mapping_confirmed` true。重新上電後要重讀 p。bluetooth-motor 私有 underlay 改為 `--symlink-install`（複製安裝時 fence stamp 找不到 robot_dog 檔案，driver 拒絕 socketcan）。
-- **下一步（操作員）：** 啟動可出力的 driver（`vcan01`、cia402、`joint_config_path` 指向 `motors_motor6.json`）並 enable FR_calf，再開 teleop 低速（`max_rate_rad_s:=0.2`）測推桿、放開、B 鍵、拔接收器、推著搖桿關手把。
+- **桌上實測（2026-10-19 約 14:00–14:30，硬體，操作員執行可出力部分）：** motor 6 以 MOTION、cia402 由手把控制可動。操作員為桌上無連桿狀態把限位放寬到 ±3.2（`mit_p_max` 上限）、`max_velocity` 2.0，profile 參數放在 bluetooth-motor `config/driver_motor6.yaml`（`params_file`）；**裝機構前要改回真實限位**。停頓原因：safe poll 開著時 driver 每輪也輪詢不存在的 ID 1–5、7–12，每顆卡到逾時；enable 後要關 poll。B 急停：0.5 rad/s 轉動中按下即停。推著搖桿關手把：`js0` 消失、`/joy` 停送，0.3 s 內 JOY_LOST，馬達多走約 0.13 rad 後停；這支手把不需要 deadman 鍵（換手把要重測）。連續旋轉不支援（cia402 只有 POSITION，限位不能超過 ±3.2）。
+- **下一步：** 待操作員決定（候選：桌上多顆一條腿、RViz 顯示、rosbag 量延遲與停頓）。
 
 ## 0. 2026-10-16 先看這裡：CiA402（CAN）控制
 
