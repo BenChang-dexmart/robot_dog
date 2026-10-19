@@ -1,6 +1,18 @@
 # 當前工作與交接（Handoff）
 
-**最後更新：2026-10-18 晚（§0「10-18 新交付包」第 4 點；§0 開頭「10-16 收尾」與其餘段落為較早狀態）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+**最後更新：2026-10-19（新增「2026-10-19 藍牙手把控制」段；§0 起為 10-18 晚以前的狀態）。** 這份是易變狀態：使用前先核對日期與 `git status`。2026-09-29 到 2026-10-15 的完整過程紀錄原文封存在 `docs/archive/HANDOFF_2026-09-29_to_2026-10-15.md`，需要追溯時看那裡與 `git log`。硬體結果與 Verified/Unverified 矩陣在 `docs/progress/` 與 `docs/evidence/`；架構與 Gate 在 `docs/PROJECT_PLAN.md`；被取代的結論在 `docs/PROJECT_MEMORY.md`。其他文件（`PROJECT_MEMORY`、`docs/evidence/`、`docs/checklists/`、`docs/design/`）引用的舊章節（§2.x、§3 Gate C2、§5 日期條目、§6）指的是封存檔。
+
+## 2026-10-19 藍牙手把控制（新工作線 `/data/Dexmart/bluetooth-motor`）
+
+**目標（操作員 2026-10-19）：** 用 BTEAM 藍牙手把經 ROS 2 控制馬達。短期 1 顆（motor_id 6，操作員：「無連桿」），長期 12 顆（操作方式 `TBD`）。
+- 獨立本地 git repo，未 push。設計 `docs/superpowers/specs/2026-10-19-joystick-teleop-design.md`，計畫 `docs/superpowers/plans/2026-10-19-joystick-teleop.md`，使用與台架步驟見該 repo `README.md`。
+- 架構：`joy_node` → `joystick_teleop`（新）→ `/motor_commands`（POSITION）→ 本 repo 的 `dexmart_motor_driver`（**未修改**，`motor_protocol` cia402）。teleop 不 enable、不送 POSITION 以外的模式；左搖桿上下增量移動目標（滿桿 0.5 rad/s），目標最多領先回授 0.15 rad；B 鍵呼叫 `/motor/e_stop`，解鎖只由操作員；`/joy` 逾時 0.3 s 停發（driver `hold`）。
+- 設定檔在 bluetooth-motor，以 `joint_config_path` 傳給 driver，**本 repo 的 `config/motors.json` 沒動**：`motors_motor6.json`（實機用，只啟用 slot 6 FR_calf，`direction`／`zero_offset`／限位／`cia402_inc_*` 為 null、`mapping_confirmed` false，driver 會拒絕 enable）；`motors_mock.json`（假值 ±1.0 rad，launch 在 backend 非 mock 時拒絕載入）。
+- 手把（硬體，唯讀，操作員操作）：接收器在本機為 `/dev/input/js0`，SDL 名稱「Xbox Wireless Controller」（同日另一次為「ZhiXu Gamepad」）。左搖桿上下 = axis 1（上推 +1.0），**B = button 0**、A = 1、LB = 4（A／B 與標準 Xbox 相反）。
+- 檢查（全部 mock／離線，沒有硬體、沒有 CAN）：pytest 22 passed；`scripts/mock_e2e.sh`（mock driver）exit 0：推桿目標 0.77→1.14、FR_calf 回授 0.99、停發 `/joy` 進 JOY_LOST、按 B 後 `estop_latched: True`。最後審查 4 個重要問題已修（各有先失敗的測試）；4 個次要問題延後（見該 repo 歷史）。
+- 本機環境：**本 repo 的 `ros2_ws/install` 已失效**（10-04 build，symlink 指向 `/home/ben.chang@dexmart.local/…`，`dexmart_msgs` 無法 import、`can_control` 找不到）。bluetooth-motor 另在 `bluetooth-motor/underlay/` 從本 repo `ros2_ws/src` build 一份（本 repo 檔案未動）。是否重 build 本 repo 的 install 由操作員決定。系統 python 以 `pip --user` 裝了 `python-can` 4.6.1（操作員同意）。
+- `UNVERIFIED`／`UNKNOWN`：motor_id 6 是否就是 §6 的桌上 node 6（`scratch/bench_5_7/motors_desk_id6.json`）`UNKNOWN`；teleop 從未接實機；cia402 實機追蹤誤差是否在 0.15 rad 領先量內；JOY_LOST 後恢復時 driver step 參考值（上次送出的目標）與回授差太大會拒絕命令；手把關機但接收器仍插著時 `joy_node` 回報最後值或中立值——若是最後值且搖桿正推著，目標會持續增加直到 driver 限位（操作員 10-19 決定：先上機實測再決定是否加 deadman 鍵）。
+- **下一步（操作員）：** 以 `RX_ONLY` 讀回授＋手轉量 motor 6 的方向、零點、限位與 `cia402_inc_*`，填入 `motors_motor6.json` 並設 `mapping_confirmed`；之後由操作員啟動可出力的 driver 並 enable，低速（`max_rate_rad_s:=0.2`）測推桿、放開、B 鍵、拔接收器、推著搖桿關手把。
 
 ## 0. 2026-10-16 先看這裡：CiA402（CAN）控制
 
@@ -87,7 +99,7 @@ scripts/hmi_linux.sh --backend soulde_serial --channel /dev/serial/by-id/usb-SOU
 
 - **工研院驗收：週五 2026-10-16**（操作員 2026-10-12 決定）。範圍：整隻狗、AAEON IPC、IMU、交付資料（安裝包、說明書、報告、Dexmart HMI）。軟體支援 12 顆馬達；交付時狗上裝 10 顆，右前腿 5、6 號待接（馬達在工研院，操作員 2026-10-13）。右前腿 4、5、6 號由工研院照 `docs/manual/MOTOR_5_6_SETUP_zh-TW.md` 校準（操作員 2026-10-13 決定）。
 - 工研院可能不用 GUI，改用自己的 ROS 2 程式（例如 Isaac Sim，未測）。報告 3.5 節與說明書 5.7 節寫了直接控制的方法。
-- **驗收之後的目標：`TBD`**，開始前問操作員。
+- **驗收之後的目標：`TBD`**，開始前問操作員。2026-10-19 操作員開了新工作線「藍牙手把控制馬達」，見文首「2026-10-19 藍牙手把控制」段。
 - **2026-10-15 15:00 操作員：「機器狗專案告一段落」。** 同日下午 Jira DRT2-9～15 全部轉「完成」，各附一頁 PDF 報告（`scratch/drt2_reports/`，不進 git）。本機未提交：本檔、`docs/evidence/2026-10-15_aaeon_autostart_wired_check_1338.md`、`…_1351_cleanup.md`。下次開工先問操作員目標，不要從這裡推斷。
 
 ## 2. 目前狀態
