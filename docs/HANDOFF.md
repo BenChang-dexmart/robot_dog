@@ -11,8 +11,9 @@
 - 手把（硬體，唯讀，操作員操作）：接收器在本機為 `/dev/input/js0`，SDL 名稱「Xbox Wireless Controller」（同日另一次為「ZhiXu Gamepad」）。左搖桿上下 = axis 1（上推 +1.0），**B = button 0**、A = 1、LB = 4（A／B 與標準 Xbox 相反）。
 - 檢查（全部 mock／離線，沒有硬體、沒有 CAN）：pytest 22 passed；`scripts/mock_e2e.sh`（mock driver）exit 0：推桿目標 0.77→1.14、FR_calf 回授 0.99、停發 `/joy` 進 JOY_LOST、按 B 後 `estop_latched: True`。最後審查 4 個重要問題已修（各有先失敗的測試）；4 個次要問題延後（見該 repo 歷史）。
 - 本機環境：**本 repo 的 `ros2_ws/install` 已失效**（10-04 build，symlink 指向 `/home/ben.chang@dexmart.local/…`，`dexmart_msgs` 無法 import、`can_control` 找不到）。bluetooth-motor 另在 `bluetooth-motor/underlay/` 從本 repo `ros2_ws/src` build 一份（本 repo 檔案未動）。是否重 build 本 repo 的 install 由操作員決定。系統 python 以 `pip --user` 裝了 `python-can` 4.6.1（操作員同意）。
-- `UNVERIFIED`／`UNKNOWN`：motor_id 6 是否就是 §6 的桌上 node 6（`scratch/bench_5_7/motors_desk_id6.json`）`UNKNOWN`；teleop 從未接實機；cia402 實機追蹤誤差是否在 0.15 rad 領先量內；JOY_LOST 後恢復時 driver step 參考值（上次送出的目標）與回授差太大會拒絕命令；手把關機但接收器仍插著時 `joy_node` 回報最後值或中立值——若是最後值且搖桿正推著，目標會持續增加直到 driver 限位（操作員 10-19 決定：先上機實測再決定是否加 deadman 鍵）。
-- **下一步（操作員）：** 以 `RX_ONLY` 讀回授＋手轉量 motor 6 的方向、零點、限位與 `cia402_inc_*`，填入 `motors_motor6.json` 並設 `mapping_confirmed`；之後由操作員啟動可出力的 driver 並 enable，低速（`max_rate_rad_s:=0.2`）測推桿、放開、B 鍵、拔接收器、推著搖桿關手把。
+- motor_id 6 是桌上那顆（§6 的桌上 node 6），無機構限制、無連桿（操作員 2026-10-19）。依操作員決定，`motors_motor6.json` 已填 direction 1、zero_offset 0、`cia402_inc_at_mit_zero` 90000、`cia402_inc_sign` 1（實測 ≈90002／+1，`docs/evidence/2026-10-16_node6_mit_p_vs_cia402_inc.md`）。限位定為「測試當下位置 ±0.52 rad（±30°）」，要上機讀位置後才填，目前為 null，`mapping_confirmed` 仍為 false。
+- `UNVERIFIED`／`UNKNOWN`：teleop 從未接實機；cia402 實機追蹤誤差是否在 0.15 rad 領先量內；JOY_LOST 後恢復時 driver step 參考值（上次送出的目標）與回授差太大會拒絕命令；手把關機但接收器仍插著時 `joy_node` 回報最後值或中立值——若是最後值且搖桿正推著，目標會持續增加直到 driver 限位（操作員 10-19 決定：先上機實測再決定是否加 deadman 鍵）。
+- **下一步（操作員）：** 以 `RX_ONLY` 讀 motor 6 目前位置 p，`motors_motor6.json` 限位填 p±0.52 並設 `mapping_confirmed`（重新上電後要重讀 p）；之後由操作員啟動可出力的 driver 並 enable，低速（`max_rate_rad_s:=0.2`）測推桿、放開、B 鍵、拔接收器、推著搖桿關手把。
 
 ## 0. 2026-10-16 先看這裡：CiA402（CAN）控制
 
